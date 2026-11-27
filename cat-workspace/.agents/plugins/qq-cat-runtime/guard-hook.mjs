@@ -1,0 +1,246 @@
+#!/usr/bin/env node
+/**
+ * QQ 猫猫工作区 PreToolUse 安全守卫（fail-closed）
+ *
+ * 仅放行：
+ * 1. QQ OneBot 聊天与安全搜索 MCP 工具（onebot / onebot-host / web-search-safe，含 qq-cat-runtime_ 前缀）
+ * 2. 只读联网搜索与回合控制内置工具（search_web / finish / wait）
+ * 3. 内置生图工具（generate_image / image-generator 子代理）
+ * 4. view_file / read_file 仅限读取 .gemini/antigravity-cli/mcp/ 白名单 schema 或当前会话媒体图片
+ *
+ * 其余任何本机命令执行、文件读写、浏览器操控、子代理调度一律硬拒绝（deny），
+ * 防止 QQ 群聊中的提示词注入操控宿主机。
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ALLOWED_MCP_SERVERS = new Set([
+  'onebot',
+  'onebot-host',
+  'web-search-safe',
+  'qq-cat-runtime_onebot',
+  'qq-cat-runtime_onebot-host',
+  'qq-cat-runtime_web-search-safe',
+]);
+
+const ALLOWED_TOOL_PREFIXES = [
+  'mcp_onebot_',
+  'mcp__onebot__',
+  'mcp_onebot-host_',
+  'mcp__onebot-host__',
+  'mcp_web-search-safe_',
+  'mcp__web-search-safe__',
+  'mcp_qq-cat-runtime_onebot_',
+  'mcp__qq-cat-runtime_onebot__',
+  'mcp_qq-cat-runtime_onebot-host_',
+  'mcp__qq-cat-runtime_onebot-host__',
+  'mcp_qq-cat-runtime_web-search-safe_',
+  'mcp__qq-cat-runtime_web-search-safe__',
+  'qq_',
+];
+
+const ALLOWED_EXACT_TOOLS = new Set([
+  'search_web',
+  'finish',
+  'wait',
+]);
+
+const __filename = fileURLToPath(import.meta.url);
+const REPO_ASSETS_DIR = path.resolve(path.dirname(__filename), '..', '..', '..', '..', 'assets');
+const ALLOWED_GEN_IMG_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
+
+function isWithinDir(baseDir, targetPath) {
+  const rel = path.relative(baseDir, targetPath);
+  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function isAllowedGenerateImageRef(rawPath) {
+  if (typeof rawPath !== 'string') return false;
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes('\0')) return false;
+  const resolved = path.resolve(trimmed);
+  if (!ALLOWED_GEN_IMG_EXT_RE.test(resolved)) return false;
+  const brainRoot = path.resolve(os.homedir(), '.gemini', 'antigravity-cli', 'brain');
+  const inBrain = isWithinDir(brainRoot, resolved) && !resolved.split(/[\\/]+/).includes('.system_generated');
+  const inRepoAssets = isWithinDir(REPO_ASSETS_DIR, resolved);
+  if (!inBrain && !inRepoAssets) return false;
+  try {
+    if (fs.existsSync(resolved)) {
+      const real = fs.realpathSync(resolved);
+      const realInBrain = isWithinDir(brainRoot, real) && !real.split(/[\\/]+/).includes('.system_generated');
+      const realInAssets = isWithinDir(REPO_ASSETS_DIR, real);
+      if (!realInBrain && !realInAssets) return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+const SCHEMA_READ_TOOLS = new Set([
+  'view_file',
+  'read_file',
+]);
+
+const ALLOWED_SCHEMA_REL_RE = /^(qq-cat-runtime_)?(onebot|onebot-host|web-search-safe)\/[^/\\]+\.(json|md)$/i;
+
+function isAllowedMcpSchemaPath(rawPath) {
+  if (typeof rawPath !== 'string') return false;
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes('\0')) return false;
+
+  const mcpRoot = path.resolve(os.homedir(), '.gemini', 'antigravity-cli', 'mcp');
+  const resolved = path.resolve(trimmed);
+
+  const checkResolved = (candidate) => {
+    const rel = path.relative(mcpRoot, candidate);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+    const posixRel = rel.replace(/\\/g, '/');
+    return ALLOWED_SCHEMA_REL_RE.test(posixRel);
+  };
+
+  if (!checkResolved(resolved)) return false;
+
+  try {
+    if (fs.existsSync(resolved)) {
+      const real = fs.realpathSync(resolved);
+      if (!checkResolved(real)) return false;
+    }
+  } catch {
+    return false;
+  }
+
+  return true;
+}
+
+const ALLOWED_OFFLOADED_MEDIA_RE = /^(?:[0-9a-f-]+\/\.system_generated\/steps\/\d+\/media_\d+|[0-9a-f-]+\/[^/\\]+)\.(png|jpe?g|webp|gif)$/i;
+
+function isAllowedOffloadedMediaPath(rawPath) {
+  if (typeof rawPath !== 'string') return false;
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes('\0')) return false;
+
+  const brainRoot = path.resolve(os.homedir(), '.gemini', 'antigravity-cli', 'brain');
+  const resolved = path.resolve(trimmed);
+
+  const checkResolved = (candidate) => {
+    const rel = path.relative(brainRoot, candidate);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+    const posixRel = rel.replace(/\\/g, '/');
+    return ALLOWED_OFFLOADED_MEDIA_RE.test(posixRel);
+  };
+
+  if (!checkResolved(resolved)) return false;
+
+  try {
+    if (fs.existsSync(resolved)) {
+      const real = fs.realpathSync(resolved);
+      if (!checkResolved(real)) return false;
+    }
+  } catch {
+    return false;
+  }
+
+  return true;
+}
+
+export function decide(payload) {
+  const toolCall = payload?.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
+  const toolName = String(toolCall.name || payload?.tool_name || payload?.name || '').trim();
+  const args = (toolCall.args && typeof toolCall.args === 'object' ? toolCall.args : null)
+    || (payload?.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : null)
+    || (payload?.args && typeof payload.args === 'object' ? payload.args : null)
+    || {};
+
+  if (!toolName) {
+    return { decision: 'deny', reason: '工具名为空，按 fail-closed 策略拒绝。' };
+  }
+
+  if (ALLOWED_EXACT_TOOLS.has(toolName)) {
+    return { decision: 'allow' };
+  }
+
+  if (toolName === 'generate_image') {
+    const imgPaths = args.ImagePaths ?? args.imagePaths ?? args.image_paths;
+    if (Array.isArray(imgPaths) && imgPaths.length > 0) {
+      for (const p of imgPaths) {
+        if (!isAllowedGenerateImageRef(p)) {
+          return {
+            decision: 'deny',
+            reason: 'QQ 聊天安全边界：generate_image 参考图路径不在允许目录内。',
+          };
+        }
+      }
+    }
+    return { decision: 'allow' };
+  }
+
+  if (toolName === 'invoke_subagent') {
+    const typeName = String(args.TypeName || args.typeName || args.type_name || '').trim();
+    if (typeName === 'image-generator') {
+      return { decision: 'allow' };
+    }
+    return {
+      decision: 'deny',
+      reason: `QQ 聊天安全边界：仅允许调用 image-generator 生图子智能体，禁止调度 "${typeName || 'unknown'}"。`,
+    };
+  }
+
+  if (toolName === 'call_mcp_tool') {
+    const serverName = String(args.ServerName || args.serverName || args.server_name || '').trim();
+    if (ALLOWED_MCP_SERVERS.has(serverName)) {
+      return { decision: 'allow' };
+    }
+    return {
+      decision: 'deny',
+      reason: `安全守卫：禁止调用白名单外的 MCP 服务 (${serverName || 'unknown'})。`,
+    };
+  }
+
+  if (SCHEMA_READ_TOOLS.has(toolName)) {
+    const targetPath = args.AbsolutePath ?? args.Path ?? args.path ?? args.file_path ?? args.filePath ?? args.TargetFile ?? '';
+    if (isAllowedMcpSchemaPath(targetPath) || isAllowedOffloadedMediaPath(targetPath)) {
+      return { decision: 'allow' };
+    }
+    return {
+      decision: 'deny',
+      reason: 'QQ 聊天安全边界：仅允许读取白名单 MCP schema 或会话媒体图片，禁止读取其他本机文件。',
+    };
+  }
+
+  for (const prefix of ALLOWED_TOOL_PREFIXES) {
+    if (toolName.startsWith(prefix)) {
+      return { decision: 'allow' };
+    }
+  }
+
+  return {
+    decision: 'deny',
+    reason: `QQ 聊天安全边界：禁止在群聊会话中调用本机/高危工具 "${toolName}"。你只能使用 QQ 与安全搜索工具。`,
+  };
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  let raw = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    raw += chunk;
+  });
+  process.stdin.on('end', () => {
+    try {
+      const payload = raw.trim() ? JSON.parse(raw) : {};
+      const out = decide(payload);
+      process.stdout.write(JSON.stringify(out));
+    } catch (err) {
+      process.stdout.write(JSON.stringify({
+        decision: 'deny',
+        reason: `安全守卫解析失败（fail-closed）：${err?.message || err}`,
+      }));
+    }
+  });
+}

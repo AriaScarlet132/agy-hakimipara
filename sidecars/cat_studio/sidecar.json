@@ -1,0 +1,21 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "on-failure",
+  "display_name": "QQ 猫猫控制台",
+  "description": "Antigravity QQ 猫猫常驻桥接服务与客户端内嵌管理面板，支持接入任意标准 OneBot v11 机器人（NapCat / Lagrange / LLOneBot）。",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  },
+  "ui_config": {
+    "display_name": "QQ 猫猫控制台",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "QQ 猫猫控制台"
+      }
+    ]
+  }
+}

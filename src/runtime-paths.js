@@ -1,0 +1,140 @@
+/**
+ * 运行时数据目录与隔离沙箱初始化模块
+ *
+ * 设计目标：
+ * 1. 当作为 Antigravity 客户端插件（Sidecar）运行时，配置、会话状态、角色卡与隔离工作区统一存放在
+ *    ~/.gemini/antigravity-qq-cat/ 下，与插件源码仓库彻底分离：
+ *    - 升级/重装插件不会丢失用户的白名单、Token、黑话词库与猫猫记忆；
+ *    - 插件源码仓库内永远不产生 config.json 或 state/，从根源杜绝个人隐私与 API 泄露。
+ * 2. 支持通过环境变量 QQ_CAT_DATA_DIR 覆盖数据目录（方便多开或单元测试沙箱隔离）。
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+/** 插件/代码包根目录（只读模板、静态控制台页面、MCP 脚本与内置贴纸所在位置） */
+export const CODE_ROOT = path.resolve(__dirname, '..');
+
+/** 解析可写运行时数据目录 */
+export function resolveDataDir(explicitDir = '') {
+  const fromArg = String(explicitDir || '').trim();
+  if (fromArg) return path.resolve(fromArg);
+
+  const fromEnv = String(process.env.QQ_CAT_DATA_DIR || '').trim();
+  if (fromEnv) return path.resolve(fromEnv);
+
+  // 若当前代码目录位于 ~/.gemini/config/plugins/ 下，或由 Antigravity Sidecar 拉起，默认使用 ~/.gemini/antigravity-qq-cat
+  const normalizedRoot = CODE_ROOT.replace(/\\/g, '/').toLowerCase();
+  const isPluginInstall = normalizedRoot.includes('/.gemini/config/plugins/')
+    || Boolean(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || process.env.ANTIGRAVITY_SIDECAR_PORT || process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR);
+
+  if (isPluginInstall) {
+    return path.join(os.homedir(), '.gemini', 'antigravity-qq-cat');
+  }
+
+  // 在源码仓库直跑 node src/bridge.js 且仓库已有 config.json 时兼容本地目录；否则同样使用 ~/.gemini/antigravity-qq-cat
+  if (fs.existsSync(path.join(CODE_ROOT, 'config.json'))) {
+    return CODE_ROOT;
+  }
+  return path.join(os.homedir(), '.gemini', 'antigravity-qq-cat');
+}
+
+/**
+ * 确保运行时数据目录、默认 config.json、默认角色卡与隔离 cat-workspace 已就绪。
+ * 幂等安全：已存在的用户文件绝不覆盖（仅刷新隔离沙箱的 MCP 脚本路径与守卫钩子，确保插件搬迁后仍指向最新代码）。
+ */
+export function ensureRuntimeInitialized(dataDir = resolveDataDir()) {
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(path.join(dataDir, 'state'), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, 'audio'), { recursive: true });
+
+  // 1. 初始化 config.json
+  const cfgPath = path.join(dataDir, 'config.json');
+  const examplePath = path.join(CODE_ROOT, 'config.example.json');
+  if (!fs.existsSync(cfgPath) && fs.existsSync(examplePath)) {
+    const raw = JSON.parse(fs.readFileSync(examplePath, 'utf8').replace(/^\uFEFF/, ''));
+    // 默认端口设为 3120，避免与用户本机可能已有的 3000/3001/3100 服务冲突
+    if (!raw.consolePort || raw.consolePort === 3100) {
+      raw.consolePort = 3120;
+    }
+    fs.writeFileSync(cfgPath, `${JSON.stringify(raw, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  }
+
+  // 2. 初始化默认角色卡（仅在目标不存在时复制，保留用户自定义修改）
+  const srcRolesDir = path.join(CODE_ROOT, 'roles');
+  const dstRolesDir = path.join(dataDir, 'roles');
+  fs.mkdirSync(dstRolesDir, { recursive: true });
+  if (fs.existsSync(srcRolesDir)) {
+    for (const entry of fs.readdirSync(srcRolesDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+      const dstFile = path.join(dstRolesDir, entry.name);
+      if (!fs.existsSync(dstFile)) {
+        fs.copyFileSync(path.join(srcRolesDir, entry.name), dstFile);
+      }
+    }
+  }
+
+  // 首次初始化时若未选择角色，默认启用「小猫」人格卡
+  const roleStatePath = path.join(dataDir, 'state', 'current-role.json');
+  if (!fs.existsSync(roleStatePath) && fs.existsSync(path.join(dstRolesDir, '小猫.md'))) {
+    fs.writeFileSync(roleStatePath, `${JSON.stringify({ role: '小猫', mode: 'active' }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  }
+
+  // 3. 初始化/同步隔离沙箱工作区 cat-workspace
+  const dstCatWs = path.join(dataDir, 'cat-workspace');
+  const dstPluginDir = path.join(dstCatWs, '.agents', 'plugins', 'qq-cat-runtime');
+  fs.mkdirSync(dstPluginDir, { recursive: true });
+
+  const srcAgentsMd = path.join(CODE_ROOT, 'cat-workspace', 'AGENTS.md');
+  const dstAgentsMd = path.join(dstCatWs, 'AGENTS.md');
+  if (!fs.existsSync(dstAgentsMd) && fs.existsSync(srcAgentsMd)) {
+    fs.copyFileSync(srcAgentsMd, dstAgentsMd);
+  }
+
+  // 同步运行时插件守卫脚本与 MCP 路由（注入当前 CODE_ROOT 与 QQ_CAT_DATA_DIR，支持任意安装位置）
+  for (const fn of ['plugin.json', 'hooks.json', 'guard-hook.mjs']) {
+    const srcFile = path.join(CODE_ROOT, 'cat-workspace', '.agents', 'plugins', 'qq-cat-runtime', fn);
+    if (fs.existsSync(srcFile)) {
+      fs.copyFileSync(srcFile, path.join(dstPluginDir, fn));
+    }
+  }
+
+  // 当数据目录就是 CODE_ROOT（仓库源码目录）时保留干净的相对模板，不写本机绝对路径；
+  // 当数据目录位于外部（如 ~/.gemini/antigravity-qq-cat）时写入精确的运行时路由与环境变量。
+  if (path.resolve(dataDir) !== path.resolve(CODE_ROOT)) {
+    const nodeCmd = process.execPath || 'node';
+    const mcpConfig = {
+      mcpServers: {
+        onebot: {
+          command: nodeCmd,
+          args: [path.join(CODE_ROOT, 'src', 'mcp-onebot-safe.js')],
+          env: { QQ_CAT_DATA_DIR: dataDir },
+        },
+        'onebot-host': {
+          command: nodeCmd,
+          args: [path.join(CODE_ROOT, 'src', 'mcp-host-server.js')],
+          env: { QQ_CAT_DATA_DIR: dataDir },
+        },
+        'web-search-safe': {
+          command: nodeCmd,
+          args: [path.join(CODE_ROOT, 'src', 'mcp-web-search-safe.js')],
+          env: { QQ_CAT_DATA_DIR: dataDir },
+        },
+      },
+    };
+    fs.writeFileSync(path.join(dstPluginDir, 'mcp_config.json'), `${JSON.stringify(mcpConfig, null, 2)}\n`, 'utf8');
+  }
+
+  return {
+    codeRoot: CODE_ROOT,
+    dataDir,
+    configPath: cfgPath,
+    stateDir: path.join(dataDir, 'state'),
+    rolesDir: dstRolesDir,
+    catWorkspaceDir: dstCatWs,
+  };
+}

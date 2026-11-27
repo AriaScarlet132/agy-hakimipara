@@ -1,0 +1,1484 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { spawn as nodeSpawn, execFile as nodeExecFile } from 'node:child_process';
+
+export const AGY_EFFORT_OPTIONS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+const EFFORT_LABELS = {
+  low: { name: '低 (Low)', description: '快速响应，轻度思考' },
+  medium: { name: '中 (Medium)', description: '均衡速度与推理质量' },
+  high: { name: '高 (High)', description: '深度思考，适合复杂语境' },
+  xhigh: { name: '极高 (XHigh)', description: '超深推理预算' },
+  max: { name: '最大 (Max)', description: '最高思考预算' },
+};
+
+const SENSITIVE_ARG_KEY_RE = /(?:^|[_-])(token|secret|password|passwd|apikey|api_key|authorization|cookie|credential)$/i;
+const MODEL_HAS_EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/i;
+
+export function classifyAgyModelGroup(id, name = '') {
+  const s = String(id || '').toLowerCase();
+  const n = String(name || '').toLowerCase();
+  if (s.startsWith('gemini-4-neon')) return 'Gemini 4 Neon';
+  if (s.startsWith('gemini-4-carbon')) return 'Gemini 4 Carbon';
+  if (s.startsWith('gemini-4-argon')) return 'Gemini 4 Argon';
+  if (s.startsWith('gemini-4-hydrogen')) return 'Gemini 4 Hydrogen';
+  if (s.startsWith('gemini-3.8-flash') || s.includes('flash')) return 'Gemini 3.8 Flash';
+  if (s.includes('orchestrator') || n.includes('orchestrator')) return 'Gemini Orchestrator';
+  if (s.startsWith('gemini')) return 'Gemini';
+  if (s.startsWith('claude-opus')) return 'Claude Opus';
+  if (s.startsWith('claude-sonnet')) return 'Claude Sonnet';
+  if (s.startsWith('claude')) return 'Claude';
+  if (s.startsWith('gpt-oss')) return 'GPT-OSS';
+  if (s.startsWith('gpt')) return 'GPT';
+  return '其他模型';
+}
+
+export const FALLBACK_AGY_MODELS = [
+  { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)', group: 'Gemini 4 Neon' },
+  { id: 'gemini-4-neon-xhigh', name: 'Gemini 4 Neon (XHigh)', group: 'Gemini 4 Neon' },
+  { id: 'gemini-4-neon-medium', name: 'Gemini 4 Neon (Medium)', group: 'Gemini 4 Neon' },
+  { id: 'gemini-4-neon-low', name: 'Gemini 4 Neon (Low)', group: 'Gemini 4 Neon' },
+  { id: 'gemini-4-carbon-medium', name: 'Gemini 4 Carbon (Medium)', group: 'Gemini 4 Carbon' },
+  { id: 'gemini-4-carbon-high', name: 'Gemini 4 Carbon (High)', group: 'Gemini 4 Carbon' },
+  { id: 'gemini-4-carbon-low', name: 'Gemini 4 Carbon (Low)', group: 'Gemini 4 Carbon' },
+  { id: 'gemini-4-argon-medium', name: 'Gemini 4 Argon (Medium)', group: 'Gemini 4 Argon' },
+  { id: 'gemini-4-argon-high', name: 'Gemini 4 Argon (High)', group: 'Gemini 4 Argon' },
+  { id: 'gemini-4-argon-low', name: 'Gemini 4 Argon (Low)', group: 'Gemini 4 Argon' },
+  { id: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen (High)', group: 'Gemini 4 Hydrogen' },
+  { id: 'gemini-4-hydrogen-xhigh', name: 'Gemini 4 Hydrogen (XHigh)', group: 'Gemini 4 Hydrogen' },
+  { id: 'gemini-4-hydrogen-medium', name: 'Gemini 4 Hydrogen (Medium)', group: 'Gemini 4 Hydrogen' },
+  { id: 'gemini-4-hydrogen-low', name: 'Gemini 4 Hydrogen (Low)', group: 'Gemini 4 Hydrogen' },
+  { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)', group: 'Gemini Orchestrator' },
+  { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)', group: 'Gemini Orchestrator' },
+  { id: 'gemini-pro-orchestrator-argon', name: 'Orchestrator (Argon)', group: 'Gemini Orchestrator' },
+  { id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)', group: 'Gemini 3.8 Flash' },
+  { id: 'gemini-3.8-flash-medium', name: 'Gemini 3.8 Flash (Medium)', group: 'Gemini 3.8 Flash' },
+  { id: 'gemini-3.8-flash-low', name: 'Gemini 3.8 Flash (Low)', group: 'Gemini 3.8 Flash' },
+  { id: 'claude-opus-5-5-low', name: 'Claude Opus 5.5 (Low)', group: 'Claude Opus' },
+  { id: 'claude-opus-5-5-medium', name: 'Claude Opus 5.5 (Medium)', group: 'Claude Opus' },
+  { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)', group: 'Claude Opus' },
+  { id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)', group: 'Claude Sonnet' },
+  { id: 'claude-sonnet-5-5-medium', name: 'Claude Sonnet 5.5 (Medium)', group: 'Claude Sonnet' },
+  { id: 'claude-sonnet-5-5-high', name: 'Claude Sonnet 5.5 (High)', group: 'Claude Sonnet' },
+  { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)', group: 'GPT-OSS' },
+];
+
+export function resolveAgyBinary(configuredPath = '') {
+  const explicit = String(configuredPath || '').trim();
+  if (explicit) return explicit;
+
+  const fromEnv = String(process.env.AGY_BIN || process.env.AGY_BINARY_PATH || '').trim();
+  if (fromEnv) return fromEnv;
+
+  const isWin = process.platform === 'win32';
+  const exeName = isWin ? 'agy.exe' : 'agy';
+  const candidates = [];
+
+  if (isWin) {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    candidates.push(path.join(localAppData, 'agy', 'bin', 'agy.exe'));
+    candidates.push(path.join(os.homedir(), '.local', 'bin', 'agy.exe'));
+  } else {
+    candidates.push(path.join(os.homedir(), '.local', 'bin', 'agy'));
+    candidates.push('/usr/local/bin/agy');
+    candidates.push('/opt/homebrew/bin/agy');
+  }
+
+  const pathEnv = String(process.env.PATH || '');
+  for (const dir of pathEnv.split(path.delimiter)) {
+    const trimmed = dir.trim();
+    if (!trimmed) continue;
+    candidates.push(path.join(trimmed, exeName));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // ignore inaccessible entries
+    }
+  }
+
+  return candidates[0] || exeName;
+}
+
+export function parseAgyModelsOutput(stdout) {
+  const text = String(stdout ?? '');
+  const seen = new Set();
+  const models = [];
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || !line.includes('\t')) continue;
+    const tabIdx = line.indexOf('\t');
+    const id = line.slice(0, tabIdx).trim();
+    const name = line.slice(tabIdx + 1).trim();
+    if (!id || !/^[A-Za-z0-9._:/-]+$/.test(id)) continue;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    models.push({
+      id,
+      name: name || id,
+      group: classifyAgyModelGroup(id, name),
+    });
+  }
+  return models;
+}
+
+export function normalizeAgyToolName(toolName, toolInfo) {
+  const rawName = String(toolName || toolInfo?.name || '').trim();
+  const params = toolInfo?.parameters && typeof toolInfo.parameters === 'object' ? toolInfo.parameters : {};
+
+  if (rawName === 'call_mcp_tool') {
+    const rawServer = String(params.ServerName || params.serverName || params.server_name || '').trim();
+    const mcpTool = String(params.ToolName || params.toolName || params.tool_name || '').trim();
+    const cleanServer = rawServer.replace(/^qq-cat-runtime_/, '');
+    if (cleanServer && mcpTool) {
+      return `mcp__${cleanServer}__${mcpTool}`;
+    }
+    if (mcpTool) return mcpTool;
+    return rawName;
+  }
+
+  const dunderMatch = rawName.match(/^mcp__qq-cat-runtime_([^_]+)__(.+)$/);
+  if (dunderMatch) {
+    return `mcp__${dunderMatch[1]}__${dunderMatch[2]}`;
+  }
+
+  const singleMatch = rawName.match(/^mcp_qq-cat-runtime_(onebot-host|onebot|web-search-safe)_(.+)$/);
+  if (singleMatch) {
+    return `mcp__${singleMatch[1]}__${singleMatch[2]}`;
+  }
+
+  return rawName || 'unknown_tool';
+}
+
+function extractToolArgs(rawToolName, toolInfo) {
+  const params = toolInfo?.parameters;
+  if (!params || typeof params !== 'object') return {};
+  if (rawToolName === 'call_mcp_tool') {
+    if (params.Arguments !== undefined) return params.Arguments;
+    if (params.arguments !== undefined) return params.arguments;
+  }
+  return params;
+}
+
+function sanitizeForLive(value, depth = 0) {
+  if (depth > 6) return '[…]';
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'string') {
+    return value.length > 4000 ? `${value.slice(0, 4000)}…(截断，共 ${value.length} 字符)` : value;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (Array.isArray(value)) {
+    return value.slice(0, 50).map((item) => sanitizeForLive(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (SENSITIVE_ARG_KEY_RE.test(k)) {
+        out[k] = '[REDACTED]';
+      } else {
+        out[k] = sanitizeForLive(v, depth + 1);
+      }
+    }
+    return out;
+  }
+  return String(value);
+}
+
+function normalizeAgyUsage(raw, model) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const inputRaw = Number(raw.input_tokens ?? raw.inputTokens ?? 0) || 0;
+  const cacheRead = Number(raw.cache_read_tokens ?? raw.cacheReadTokens ?? 0) || 0;
+  const cacheWrite = Number(raw.cache_write_tokens ?? raw.cache_creation_tokens ?? raw.cacheWriteTokens ?? 0) || 0;
+  const output = Number(raw.output_tokens ?? raw.outputTokens ?? 0) || 0;
+  const thinking = Number(raw.thinking_tokens ?? raw.reasoning_tokens ?? raw.reasoningTokens ?? 0) || 0;
+  const total = Number(raw.total_tokens ?? raw.totalTokens ?? 0) || 0;
+
+  let uncachedInput = inputRaw;
+  if (cacheRead > 0 && inputRaw >= cacheRead && total > 0) {
+    const diffInclusive = Math.abs((inputRaw + output + thinking) - total);
+    const diffExclusive = Math.abs((inputRaw + cacheRead + output + thinking) - total);
+    if (diffInclusive <= diffExclusive) {
+      uncachedInput = Math.max(0, inputRaw - cacheRead);
+    }
+  }
+
+  return {
+    model: model || undefined,
+    inputTokens: Math.max(0, Math.round(uncachedInput)),
+    cacheReadTokens: Math.max(0, Math.round(cacheRead)),
+    cacheWriteTokens: Math.max(0, Math.round(cacheWrite)),
+    outputTokens: Math.max(0, Math.round(output)),
+    reasoningTokens: Math.max(0, Math.round(thinking)),
+    // Keep snake_case mirrors for live viewer convenience
+    input_tokens: Math.max(0, Math.round(inputRaw)),
+    cache_read_tokens: Math.max(0, Math.round(cacheRead)),
+    output_tokens: Math.max(0, Math.round(output)),
+    thinking_tokens: Math.max(0, Math.round(thinking)),
+    total_tokens: Math.max(0, Math.round(total || (uncachedInput + cacheRead + cacheWrite + output))),
+  };
+}
+
+function normalizeEffortValue(effort, fallback = '') {
+  if (effort === undefined || effort === null) return fallback;
+  const s = String(effort).trim().toLowerCase();
+  if (!s || s === 'none' || s === 'off' || s === 'default') return 'none';
+  if (AGY_EFFORT_OPTIONS.includes(s)) return s;
+  return fallback;
+}
+
+function promptContentToText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  const parts = [];
+  for (const block of content) {
+    if (!block) continue;
+    if (typeof block === 'string') {
+      parts.push(block);
+    } else if (block.type === 'text' && typeof block.text === 'string') {
+      parts.push(block.text);
+    } else if (block.type === 'image' || block.type === 'image_url') {
+      parts.push('[附带图片：请通过 qq_get_message_images 工具查看]');
+    }
+  }
+  return parts.join('\n').trim();
+}
+
+function atomicWriteJson(filePath, data) {
+  if (!filePath) return;
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${Math.random().toString(16).slice(2, 10)}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmp, filePath);
+}
+
+function readJsonSafe(filePath) {
+  if (!filePath) return null;
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+export class AgyApiClient {
+  constructor({
+    binaryPath = '',
+    workspaceDir = process.cwd(),
+    stateFile = '',
+    defaultModel = 'gemini-3.8-flash-medium',
+    defaultEffort = 'medium',
+    turnTimeoutMs = 600000,
+    log = () => {},
+    resolveKey = () => '',
+    spawnImpl = nodeSpawn,
+    execFileImpl = nodeExecFile,
+    maxLiveHistory = 500,
+    modelsCacheTtlMs = 5 * 60 * 1000,
+  } = {}) {
+    this.binaryPath = resolveAgyBinary(binaryPath);
+    this.workspaceDir = path.resolve(String(workspaceDir || process.cwd()));
+    this.stateFile = stateFile ? path.resolve(String(stateFile)) : '';
+    this.defaultModel = String(defaultModel || 'gemini-3.8-flash-medium').trim();
+    this.defaultEffort = normalizeEffortValue(defaultEffort, 'medium');
+    this.turnTimeoutMs = Number.isFinite(Number(turnTimeoutMs)) && Number(turnTimeoutMs) > 0
+      ? Number(turnTimeoutMs)
+      : 600000;
+    this.log = typeof log === 'function' ? log : () => {};
+    this.resolveKey = typeof resolveKey === 'function' ? resolveKey : () => '';
+    this._spawn = spawnImpl;
+    this._execFile = execFileImpl;
+    this._maxLiveHistory = Math.max(50, Number(maxLiveHistory) || 500);
+    this._modelsCacheTtlMs = Math.max(1000, Number(modelsCacheTtlMs) || 300000);
+
+    this._rpcSeq = 0;
+    this._liveSeq = 0;
+    this._liveHistory = [];
+    this._liveListeners = new Set();
+    this._muxConsumers = new Set();
+    this._desiredFollows = new Set();
+
+    this._workspacesById = new Map();
+    this._workspacesByPath = new Map();
+    this._sessions = new Map();
+    this._settings = new Map();
+    this._modelsCache = null;
+    this._modelsFetchedAt = 0;
+    this._modelsSource = 'fallback';
+    this._modelsInFlight = null;
+
+    this._loadState();
+  }
+
+  _nextRpcId() {
+    this._rpcSeq += 1;
+    return `agy-rpc-${this._rpcSeq}`;
+  }
+
+  _ok(value) {
+    return { rpcId: this._nextRpcId(), result: { ok: true, value } };
+  }
+
+  _err(code, message) {
+    return { rpcId: this._nextRpcId(), result: { ok: false, error: { code: String(code), message: String(message) } } };
+  }
+
+  _binaryExists() {
+    if (!this.binaryPath) return false;
+    try {
+      return fs.existsSync(this.binaryPath) && fs.statSync(this.binaryPath).isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  _resolveSessionKey(sessionId) {
+    if (!sessionId) return '';
+    try {
+      return String(this.resolveKey(sessionId) || '');
+    } catch {
+      return '';
+    }
+  }
+
+  _loadState() {
+    if (!this.stateFile) return;
+    const data = readJsonSafe(this.stateFile);
+    if (!data || typeof data !== 'object' || !data.sessions || typeof data.sessions !== 'object') return;
+    for (const [sessionId, rec] of Object.entries(data.sessions)) {
+      if (!sessionId || !rec || typeof rec !== 'object') continue;
+      this._sessions.set(sessionId, {
+        sessionId,
+        workspaceId: String(rec.workspaceId || 'ws-default'),
+        cwd: String(rec.cwd || this.workspaceDir),
+        agentPreset: String(rec.agentPreset || 'qq-chat-v2'),
+        conversationId: typeof rec.conversationId === 'string' && rec.conversationId ? rec.conversationId : null,
+        model: typeof rec.model === 'string' && rec.model ? rec.model : this.defaultModel,
+        effort: normalizeEffortValue(rec.effort, this.defaultEffort),
+        queue: [],
+        running: false,
+        activeTurn: null,
+        currentTool: null,
+        turnSeq: Number.isFinite(Number(rec.turnSeq)) ? Number(rec.turnSeq) : 0,
+        eventSeq: Number.isFinite(Number(rec.eventSeq)) ? Number(rec.eventSeq) : 0,
+        createdAt: Number(rec.createdAt) || Date.now(),
+        updatedAt: Number(rec.updatedAt) || Date.now(),
+      });
+    }
+  }
+
+  _saveState() {
+    if (!this.stateFile) return;
+    const sessions = {};
+    for (const [sessionId, s] of this._sessions.entries()) {
+      sessions[sessionId] = {
+        conversationId: s.conversationId || null,
+        model: s.model || this.defaultModel,
+        effort: s.effort ?? this.defaultEffort,
+        workspaceId: s.workspaceId || 'ws-default',
+        cwd: s.cwd || this.workspaceDir,
+        agentPreset: s.agentPreset || 'qq-chat-v2',
+        turnSeq: s.turnSeq || 0,
+        eventSeq: s.eventSeq || 0,
+        createdAt: s.createdAt || Date.now(),
+        updatedAt: s.updatedAt || Date.now(),
+      };
+    }
+    try {
+      atomicWriteJson(this.stateFile, {
+        version: 1,
+        updatedAt: Date.now(),
+        sessions,
+      });
+    } catch (error) {
+      this.log(`[agy-client] 保存会话映射失败: ${error?.message ?? error}`);
+    }
+  }
+
+  _ensureSessionRecord(sessionId, overrides = {}) {
+    const sid = String(sessionId || '').trim();
+    if (!sid) throw new Error('sessionId is required');
+    let session = this._sessions.get(sid);
+    if (!session) {
+      const now = Date.now();
+      session = {
+        sessionId: sid,
+        workspaceId: String(overrides.workspaceId || 'ws-default'),
+        cwd: String(overrides.cwd || this.workspaceDir),
+        agentPreset: String(overrides.agentPreset || 'qq-chat-v2'),
+        conversationId: null,
+        model: String(overrides.model || this.defaultModel),
+        effort: normalizeEffortValue(overrides.effort, this.defaultEffort),
+        queue: [],
+        running: false,
+        activeTurn: null,
+        currentTool: null,
+        turnSeq: 0,
+        eventSeq: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this._sessions.set(sid, session);
+      this._saveState();
+    } else {
+      let dirty = false;
+      if (overrides.workspaceId && session.workspaceId !== overrides.workspaceId) {
+        session.workspaceId = String(overrides.workspaceId);
+        dirty = true;
+      }
+      if (overrides.cwd && session.cwd !== overrides.cwd) {
+        session.cwd = String(overrides.cwd);
+        dirty = true;
+      }
+      if (overrides.agentPreset && session.agentPreset !== overrides.agentPreset) {
+        session.agentPreset = String(overrides.agentPreset);
+        dirty = true;
+      }
+      if (dirty) {
+        session.updatedAt = Date.now();
+        this._saveState();
+      }
+    }
+    return session;
+  }
+
+  // ── Base / Control ──────────────────────────────────────────────────────────
+
+  resolveBase() {
+    return `agy-cli://${this.workspaceDir}`;
+  }
+
+  rebind(_nextBase) {
+    return false;
+  }
+
+  async respond(_message, _signal) {
+    return this._ok({ acknowledged: true });
+  }
+
+  async stopSessionWork(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId) {
+      throw new Error('sessionId is required');
+    }
+    const session = this._sessions.get(sessionId);
+    if (!session) return { removed: 0, stopped: false };
+
+    const removed = session.queue.length;
+    session.queue.length = 0;
+
+    let stopped = removed > 0;
+    const active = session.activeTurn;
+    if (active && !active.finished) {
+      active.aborted = true;
+      stopped = true;
+      this._killProcess(active.child);
+      if (active.donePromise) {
+        try {
+          await Promise.race([
+            active.donePromise,
+            new Promise((resolve) => setTimeout(resolve, 3500)),
+          ]);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    session.updatedAt = Date.now();
+    return { removed, stopped };
+  }
+
+  _killProcess(child) {
+    if (!child || child.killed) return;
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      // ignore
+    }
+    const timer = setTimeout(() => {
+      try {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill('SIGKILL');
+        }
+      } catch {
+        // ignore
+      }
+    }, 1500);
+    timer.unref?.();
+  }
+
+  // ── Model Discovery & Switching ─────────────────────────────────────────────
+
+  async fetchAvailableModels({ force = false } = {}) {
+    const now = Date.now();
+    if (!force && Array.isArray(this._modelsCache) && this._modelsCache.length > 0 && (now - this._modelsFetchedAt) < this._modelsCacheTtlMs) {
+      return {
+        models: this._modelsCache.map((m) => ({ ...m })),
+        source: this._modelsSource,
+      };
+    }
+
+    if (!force && this._modelsInFlight) {
+      return this._modelsInFlight;
+    }
+
+    const run = (async () => {
+      try {
+        const stdout = await new Promise((resolve, reject) => {
+          this._execFile(
+            this.binaryPath,
+            ['models'],
+            {
+              cwd: this.workspaceDir,
+              timeout: 15000,
+              maxBuffer: 2 * 1024 * 1024,
+              windowsHide: true,
+              encoding: 'utf8',
+            },
+            (err, out) => {
+              if (err) return reject(err);
+              resolve(String(out ?? ''));
+            }
+          );
+        });
+        const parsed = parseAgyModelsOutput(stdout);
+        if (parsed.length > 0) {
+          this._modelsCache = parsed;
+          this._modelsFetchedAt = Date.now();
+          this._modelsSource = 'agy-cli';
+          return {
+            models: parsed.map((m) => ({ ...m })),
+            source: 'agy-cli',
+          };
+        }
+        throw new Error('agy models returned no parseable models');
+      } catch (error) {
+        this.log(`[agy-client] 拉取 agy models 失败，使用内置清单: ${error?.message ?? error}`);
+        this._modelsSource = 'fallback';
+        if (!this._modelsCache || force) {
+          this._modelsCache = FALLBACK_AGY_MODELS.map((m) => ({ ...m }));
+          this._modelsFetchedAt = Date.now();
+        }
+        return {
+          models: this._modelsCache.map((m) => ({ ...m })),
+          source: 'fallback',
+        };
+      }
+    })();
+
+    this._modelsInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (this._modelsInFlight === run) this._modelsInFlight = null;
+    }
+  }
+
+  setDefaultModel({ model, effort } = {}) {
+    if (typeof model === 'string' && model.trim()) {
+      this.defaultModel = model.trim();
+    }
+    if (effort !== undefined) {
+      this.defaultEffort = normalizeEffortValue(effort, this.defaultEffort);
+    }
+    const now = Date.now();
+    for (const session of this._sessions.values()) {
+      session.model = this.defaultModel;
+      session.effort = this.defaultEffort;
+      session.updatedAt = now;
+    }
+    this._saveState();
+    this._emitLive({
+      type: 'model_changed',
+      sessionId: '',
+      key: '',
+      model: this.defaultModel,
+      effort: this.defaultEffort,
+    });
+    return { model: this.defaultModel, effort: this.defaultEffort };
+  }
+
+  // ── Live Viewer API ─────────────────────────────────────────────────────────
+
+  subscribeLive(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this._liveListeners.add(fn);
+    return () => {
+      this._liveListeners.delete(fn);
+    };
+  }
+
+  getLiveHistory({ key = '', limit = 150 } = {}) {
+    const filterKey = String(key || '').trim();
+    const maxItems = Math.max(1, Math.min(this._maxLiveHistory, Number(limit) || 150));
+    const list = filterKey
+      ? this._liveHistory.filter((item) => item.key === filterKey || item.type === 'model_changed')
+      : this._liveHistory;
+    return list.slice(-maxItems);
+  }
+
+  getLiveStatus() {
+    let activeTurns = 0;
+    const sessions = [];
+    for (const s of this._sessions.values()) {
+      if (s.running) activeTurns += 1;
+      sessions.push({
+        sessionId: s.sessionId,
+        key: this._resolveSessionKey(s.sessionId),
+        conversationId: s.conversationId || null,
+        model: s.model || this.defaultModel,
+        effort: s.effort ?? this.defaultEffort,
+        running: Boolean(s.running),
+        queued: s.queue.length,
+        currentTool: s.currentTool || null,
+        updatedAt: s.updatedAt,
+      });
+    }
+    sessions.sort((a, b) => b.updatedAt - a.updatedAt);
+    return {
+      backend: 'agy-cli',
+      binaryPath: this.binaryPath,
+      binaryExists: this._binaryExists(),
+      workspaceDir: this.workspaceDir,
+      defaultModel: this.defaultModel,
+      defaultEffort: this.defaultEffort,
+      modelsSource: this._modelsSource,
+      activeTurns,
+      sessions,
+    };
+  }
+
+  _emitLive(fields) {
+    this._liveSeq += 1;
+    const sessionId = String(fields.sessionId || '');
+    const key = fields.key !== undefined ? String(fields.key) : this._resolveSessionKey(sessionId);
+    const entry = {
+      seq: this._liveSeq,
+      ts: Date.now(),
+      ...fields,
+      sessionId,
+      key,
+    };
+    this._liveHistory.push(entry);
+    if (this._liveHistory.length > this._maxLiveHistory) {
+      this._liveHistory.splice(0, this._liveHistory.length - this._maxLiveHistory);
+    }
+    for (const fn of this._liveListeners) {
+      try {
+        fn(entry);
+      } catch {
+        // ignore listener errors
+      }
+    }
+    return entry;
+  }
+
+  // ── DSH-Compatible RPC Facades ──────────────────────────────────────────────
+
+  async callUnary(method, payload = {}, _signal) {
+    const endpoint = String(method || '').replace(/\./g, '/');
+
+    if (endpoint === 'session/modelCatalog' || endpoint === 'session/models') {
+      const { models } = await this.fetchAvailableModels();
+      const efforts = AGY_EFFORT_OPTIONS.map((id) => ({
+        id,
+        name: EFFORT_LABELS[id]?.name || id,
+        description: EFFORT_LABELS[id]?.description || '',
+      }));
+      return this._ok({
+        groups: [
+          {
+            id: 'antigravity',
+            name: 'Antigravity CLI (Ultra)',
+            models: models.map((m) => ({
+              id: m.id,
+              name: m.name,
+              group: m.group,
+              reasoning: {
+                defaultEffort: AGY_EFFORT_OPTIONS.includes(this.defaultEffort) ? this.defaultEffort : 'medium',
+                efforts,
+              },
+            })),
+          },
+        ],
+      });
+    }
+
+    if (endpoint === 'session/projections') {
+      const sid = String(payload?.sessionId || '');
+      const session = this._sessions.get(sid);
+      if (!session) return this._ok(null);
+      return this._ok({
+        asOfSeq: session.eventSeq || 0,
+        values: {
+          inbox: {
+            'next-turn': session.queue.map((q) => ({ id: q.requestId })),
+            'next-step': [],
+          },
+          modelSelection: {
+            lastUsed: {
+              provider: 'antigravity',
+              model: session.model || this.defaultModel,
+              reasoningEffort: session.effort,
+            },
+          },
+        },
+      });
+    }
+
+    if (endpoint === 'session/cancel') {
+      const sid = String(payload?.sessionId || '');
+      if (!sid) return this._err('session/invalid', 'sessionId is required');
+      const res = await this.stopSessionWork(sid);
+      return this._ok({ cancelled: true, ...res });
+    }
+
+    if (endpoint === 'session/list') return this.sessions.list(payload);
+    if (endpoint === 'session/create') return this.sessions.create(payload);
+    if (endpoint === 'session/selectModel') return this.sessions.selectModel(payload);
+    if (endpoint === 'session/prompt') return this.sessions.prompt(payload);
+    if (endpoint === 'workspace/create') return this.workspace.create(payload);
+    if (endpoint === 'workspace/rename') return this.workspace.rename(payload);
+    if (endpoint === 'workspace/archiveSession') return this.workspace.archiveSession(payload);
+    if (endpoint === 'agentPresets/list') return this.agentPresets.list(payload);
+    if (endpoint === 'settings/describe') return this.settings.describe(payload);
+    if (endpoint === 'settings/update') return this.settings.update(payload);
+
+    return this._err('method/not-found', `unsupported agy-client method: ${method}`);
+  }
+
+  agentPresets = {
+    list: async () => this._ok({
+      presets: [
+        { id: 'qq-chat-v2', name: 'QQ 二代仿真猫猫 (AGY)', isDefault: false },
+        { id: 'qq-chat', name: 'QQ 聊天猫猫 (AGY)', isDefault: false },
+        { id: 'standard', name: '标准模式 (AGY)', isDefault: true },
+      ],
+    }),
+  };
+
+  settings = {
+    describe: async () => {
+      const namespaces = [
+        {
+          ns: 'agent-presets',
+          user: { default: 'standard' },
+          value: { default: 'standard' },
+        },
+      ];
+      for (const [ns, data] of this._settings.entries()) {
+        if (ns === 'agent-presets') continue;
+        namespaces.push({
+          ns,
+          user: { ...data },
+          value: { ...data },
+        });
+      }
+      return this._ok({ namespaces });
+    },
+    update: async (payload = {}) => {
+      const ns = String(payload?.ns || '').trim();
+      if (!ns) return this._err('settings/invalid', 'ns is required');
+      const patch = payload?.patch && typeof payload.patch === 'object' ? payload.patch : {};
+      const prev = this._settings.get(ns) || {};
+      const next = { ...prev, ...patch };
+      this._settings.set(ns, next);
+      return this._ok({ ns, value: next });
+    },
+  };
+
+  workspace = {
+    create: async (payload = {}) => {
+      const rawPath = String(payload?.path || this.workspaceDir);
+      const normPath = path.resolve(rawPath);
+      const existing = this._workspacesByPath.get(normPath);
+      if (existing) {
+        return this._ok({ created: false, workspace: { ...existing } });
+      }
+      const ws = {
+        workspaceId: `agy-ws-${this._workspacesById.size + 1}`,
+        path: normPath,
+        title: String(payload?.title || 'QQ 聊天'),
+      };
+      this._workspacesById.set(ws.workspaceId, ws);
+      this._workspacesByPath.set(normPath, ws);
+      return this._ok({ created: true, workspace: { ...ws } });
+    },
+    rename: async (payload = {}) => {
+      const workspaceId = String(payload?.workspaceId || '');
+      const title = String(payload?.title || '');
+      const ws = this._workspacesById.get(workspaceId);
+      if (ws) ws.title = title;
+      return this._ok({ workspace: ws ? { ...ws } : { workspaceId, title } });
+    },
+    archiveSession: async (payload = {}) => {
+      const sessionId = String(payload?.sessionId || '');
+      if (!sessionId) return this._err('session/invalid', 'sessionId is required');
+      await this.stopSessionWork(sessionId);
+      this._desiredFollows.delete(sessionId);
+      this._sessions.delete(sessionId);
+      this._saveState();
+      return this._ok({ archived: true, sessionId });
+    },
+  };
+
+  sessions = {
+    list: async () => {
+      const items = [];
+      for (const s of this._sessions.values()) {
+        items.push({
+          sessionId: s.sessionId,
+          workspaceId: s.workspaceId,
+          cwd: s.cwd || this.workspaceDir,
+          agentPreset: s.agentPreset,
+          origin: 'root',
+          conversationId: s.conversationId || null,
+          model: s.model || this.defaultModel,
+          effort: s.effort ?? this.defaultEffort,
+        });
+      }
+      return this._ok({ items });
+    },
+    create: async (payload = {}) => {
+      const workspaceId = String(payload?.workspaceId || 'ws-default');
+      const ws = this._workspacesById.get(workspaceId);
+      const sessionId = String(payload?.sessionId || `agy-session-${randomUUID()}`);
+      const session = this._ensureSessionRecord(sessionId, {
+        workspaceId,
+        cwd: ws?.path || this.workspaceDir,
+        agentPreset: payload?.agentPreset || 'qq-chat-v2',
+      });
+      return this._ok({
+        sessionId: session.sessionId,
+        session: {
+          sessionId: session.sessionId,
+          workspaceId: session.workspaceId,
+          agentPreset: session.agentPreset,
+        },
+      });
+    },
+    selectModel: async (payload = {}) => {
+      const sessionId = String(payload?.sessionId || '');
+      if (!sessionId) return this._err('session/invalid', 'sessionId is required');
+      const session = this._ensureSessionRecord(sessionId);
+      const provider = String(payload?.provider || 'antigravity');
+      const nextModel = typeof payload?.model === 'string' && payload.model.trim()
+        ? payload.model.trim()
+        : (session.model || this.defaultModel);
+      const nextEffort = payload?.reasoningEffort !== undefined
+        ? normalizeEffortValue(payload.reasoningEffort, 'none')
+        : (session.effort ?? this.defaultEffort);
+
+      session.model = nextModel;
+      session.effort = nextEffort;
+      session.updatedAt = Date.now();
+      this._saveState();
+
+      this._emitSessionEvent(sessionId, 'model/selection', {
+        provider,
+        model: nextModel,
+        reasoningEffort: nextEffort === 'none' ? undefined : nextEffort,
+      });
+
+      return this._ok({
+        sessionId,
+        selected: {
+          provider,
+          model: nextModel,
+          reasoningEffort: nextEffort === 'none' ? null : nextEffort,
+        },
+      });
+    },
+    prompt: async (payload = {}) => {
+      const sessionId = String(payload?.sessionId || '');
+      if (!sessionId) return this._err('session/invalid', 'sessionId is required');
+      const promptText = promptContentToText(payload?.content ?? payload?.text ?? '');
+      if (!promptText) return this._err('session/empty-prompt', 'prompt content is empty');
+      const requestId = typeof payload?.requestId === 'string' && payload.requestId
+        ? payload.requestId
+        : randomUUID();
+      const session = this._ensureSessionRecord(sessionId);
+      session.queue.push({
+        requestId,
+        promptText,
+        enqueuedAt: Date.now(),
+      });
+      session.updatedAt = Date.now();
+      this._drainSessionQueue(sessionId);
+      return this._ok({
+        accepted: true,
+        requestId,
+        sessionId,
+      });
+    },
+  };
+
+  // ── Event Multiplexer ───────────────────────────────────────────────────────
+
+  events = {
+    follow: (sessionId) => {
+      if (!sessionId) return;
+      this._desiredFollows.add(String(sessionId));
+    },
+    forget: (sessionId) => {
+      if (!sessionId) return;
+      this._desiredFollows.delete(String(sessionId));
+    },
+    mux: (_payload, signal, onOpen) => this._openMuxStream(signal, onOpen),
+    host: (_payload, signal, onOpen) => this._openMuxStream(signal, onOpen),
+  };
+
+  _openMuxStream(signal, onOpen) {
+    const gen = this._muxGenerator(signal, onOpen);
+    return {
+      [Symbol.asyncIterator]: () => gen,
+      follow: (sessionId) => this.events.follow(sessionId),
+      forget: (sessionId) => this.events.forget(sessionId),
+    };
+  }
+
+  async *_muxGenerator(signal, onOpen) {
+    const inbox = [];
+    let wake = null;
+    let ended = false;
+    const consumer = {
+      push: (envelope) => {
+        if (ended) return;
+        inbox.push(envelope);
+        if (wake) {
+          const fn = wake;
+          wake = null;
+          fn();
+        }
+      },
+      end: () => {
+        if (ended) return;
+        ended = true;
+        if (wake) {
+          const fn = wake;
+          wake = null;
+          fn();
+        }
+      },
+    };
+    this._muxConsumers.add(consumer);
+    const onAbort = () => consumer.end();
+    if (signal) {
+      if (signal.aborted) {
+        this._muxConsumers.delete(consumer);
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    try {
+      onOpen?.();
+      while (!ended) {
+        while (inbox.length > 0) {
+          yield inbox.shift();
+        }
+        if (ended) break;
+        await new Promise((resolve) => {
+          wake = resolve;
+        });
+      }
+    } finally {
+      ended = true;
+      this._muxConsumers.delete(consumer);
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  _emitSessionEvent(sessionId, type, data) {
+    const session = this._sessions.get(sessionId);
+    const seq = session ? (session.eventSeq = (session.eventSeq || 0) + 1) : ++this._rpcSeq;
+    const envelope = {
+      rpcId: `agy-ev-${sessionId}-${seq}`,
+      payload: {
+        type: 'session/event',
+        sessionId,
+        event: {
+          seq,
+          time: Date.now(),
+          type,
+          data,
+        },
+      },
+    };
+    if (this._desiredFollows.size === 0 || this._desiredFollows.has(sessionId)) {
+      for (const consumer of this._muxConsumers) {
+        consumer.push(envelope);
+      }
+    }
+    return envelope;
+  }
+
+  // ── Turn Queue & Subprocess Runner ──────────────────────────────────────────
+
+  _drainSessionQueue(sessionId) {
+    const session = this._sessions.get(sessionId);
+    if (!session || session.running || session.queue.length === 0) return;
+    const job = session.queue.shift();
+    session.running = true;
+    session.currentTool = null;
+    session.updatedAt = Date.now();
+
+    const donePromise = this._runTurn(session, job)
+      .catch((error) => {
+        this.log(`[agy-client] 会话 ${sessionId} 回合执行异常: ${error?.message ?? error}`);
+      })
+      .finally(() => {
+        session.running = false;
+        session.activeTurn = null;
+        session.currentTool = null;
+        session.updatedAt = Date.now();
+        if (this._sessions.has(sessionId) && session.queue.length > 0) {
+          queueMicrotask(() => this._drainSessionQueue(sessionId));
+        }
+      });
+
+    if (session.activeTurn) {
+      session.activeTurn.donePromise = donePromise;
+    }
+  }
+
+  async _runTurn(session, job, isRetryWithoutConversation = false) {
+    const sessionId = session.sessionId;
+    const turnNumber = isRetryWithoutConversation ? session.turnSeq : (session.turnSeq = (session.turnSeq || 0) + 1);
+    const turnId = `t-${sessionId}-${turnNumber}-${Date.now().toString(36)}`;
+    const turnModel = session.model || this.defaultModel;
+    const turnEffort = session.effort ?? this.defaultEffort;
+    const startedAt = Date.now();
+    const promptPreview = job.promptText.length > 240 ? `${job.promptText.slice(0, 240)}…` : job.promptText;
+    const usedConversationId = session.conversationId || null;
+
+    const MAX_CLI_PROMPT_CHARS = 24000;
+    const promptForCli = job.promptText.length > MAX_CLI_PROMPT_CHARS
+      ? `${job.promptText.slice(0, MAX_CLI_PROMPT_CHARS)}\n\n[提示：上下文过长已截断，未读消息请调用 qq_get_unread_messages 读取]`
+      : job.promptText;
+
+    const cliArgs = [
+      '--output-format', 'stream-json',
+      '--model', turnModel,
+    ];
+    // 模型 ID 已携带强度后缀（如 -low/-medium/-high/-xhigh/-max）时不重复传 --effort，避免 agy.exe 冲突报错
+    if (!MODEL_HAS_EFFORT_SUFFIX_RE.test(turnModel) && turnEffort && AGY_EFFORT_OPTIONS.includes(turnEffort)) {
+      cliArgs.push('--effort', turnEffort);
+    }
+    if (usedConversationId) {
+      cliArgs.push('--conversation', usedConversationId);
+    }
+    cliArgs.push(
+      '--dangerously-skip-permissions',
+      '--disable-slash-commands',
+    );
+    if (Number.isFinite(this.turnTimeoutMs) && this.turnTimeoutMs > 0) {
+      const secs = Math.max(10, Math.ceil(this.turnTimeoutMs / 1000));
+      cliArgs.push('--print-timeout', `${secs}s`);
+    }
+    // agy.exe 的 --print/-p 必须显式绑定值且不消费 stdin，使用 --print=<text> 传递多行提示词
+    cliArgs.push(`--print=${promptForCli}`);
+
+    const turnState = {
+      turnNumber,
+      turnId,
+      child: null,
+      aborted: false,
+      finished: false,
+      donePromise: null,
+    };
+    session.activeTurn = turnState;
+
+    if (!isRetryWithoutConversation) {
+      this._emitSessionEvent(sessionId, 'model/selection', {
+        provider: 'antigravity',
+        model: turnModel,
+        reasoningEffort: turnEffort === 'none' ? undefined : turnEffort,
+      });
+      this._emitSessionEvent(sessionId, 'turn/start', { turn: turnNumber });
+      this._emitLive({
+        type: 'turn_start',
+        sessionId,
+        turnId,
+        model: turnModel,
+        effort: turnEffort,
+        conversationId: usedConversationId,
+        promptPreview,
+      });
+    }
+
+    const stepTextByIndex = new Map();
+    const emittedAssistantSteps = new Set();
+    const emittedToolCalls = new Map(); // stepIndex -> { callId, toolName }
+    const emittedToolResults = new Set();
+    let emittedAnyAssistantText = false;
+    let emittedAnyUsage = false;
+    let finalResult = null;
+    let stderrText = '';
+    let spawnError = null;
+    let timedOut = false;
+
+    const maybeUpdateConversationId = (convId) => {
+      if (typeof convId === 'string' && convId.trim() && session.conversationId !== convId.trim()) {
+        session.conversationId = convId.trim();
+        session.updatedAt = Date.now();
+        this._saveState();
+      }
+    };
+
+    const emitToolCallForStep = (stepIndex, rawToolName, toolInfo) => {
+      if (emittedToolCalls.has(stepIndex)) return emittedToolCalls.get(stepIndex);
+      const normalizedToolName = normalizeAgyToolName(rawToolName, toolInfo);
+      const callId = `${turnId}-s${stepIndex}`;
+      const rawArgs = extractToolArgs(rawToolName, toolInfo);
+      const record = { callId, toolName: normalizedToolName };
+      emittedToolCalls.set(stepIndex, record);
+      session.currentTool = normalizedToolName;
+      session.updatedAt = Date.now();
+
+      this._emitSessionEvent(sessionId, 'tool/call', {
+        turn: turnNumber,
+        step: stepIndex,
+        callId,
+        name: normalizedToolName,
+        arguments: rawArgs,
+      });
+      this._emitLive({
+        type: 'tool_call',
+        sessionId,
+        turnId,
+        model: turnModel,
+        toolName: normalizedToolName,
+        args: sanitizeForLive(rawArgs),
+      });
+      return record;
+    };
+
+    const handleNdjsonLine = (line) => {
+      const trimmed = line.trim();
+      if (!trimmed || !trimmed.startsWith('{')) return;
+      let msg;
+      try {
+        msg = JSON.parse(trimmed);
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== 'object') return;
+
+      if (msg.event === 'init') {
+        const convId = msg.conversation_id || msg.init?.conversation_id || null;
+        maybeUpdateConversationId(convId);
+        const initModel = msg.init?.model || turnModel;
+        this._emitLive({
+          type: 'init',
+          sessionId,
+          turnId,
+          model: initModel,
+          effort: turnEffort,
+          conversationId: session.conversationId || convId,
+        });
+        return;
+      }
+
+      if (msg.event === 'step_update' && msg.step_update && typeof msg.step_update === 'object') {
+        const su = msg.step_update;
+        maybeUpdateConversationId(su.conversation_id || msg.conversation_id);
+        const stepIndex = Number.isFinite(Number(su.step_index)) ? Number(su.step_index) : 0;
+        const stepType = String(su.step_type || '');
+        const state = String(su.state || '').toUpperCase();
+
+        if (typeof su.thinking_delta === 'string' && su.thinking_delta.length > 0) {
+          this._emitLive({
+            type: 'thinking_delta',
+            sessionId,
+            turnId,
+            model: turnModel,
+            delta: su.thinking_delta,
+          });
+        }
+
+        if (typeof su.text_delta === 'string' && su.text_delta.length > 0) {
+          const prev = stepTextByIndex.get(stepIndex) || '';
+          stepTextByIndex.set(stepIndex, prev + su.text_delta);
+          this._emitLive({
+            type: 'text_delta',
+            sessionId,
+            turnId,
+            model: turnModel,
+            delta: su.text_delta,
+          });
+        }
+
+        if (stepType === 'tool') {
+          const rawToolName = String(su.tool_name || su.tool_info?.name || '');
+          const toolInfo = su.tool_info && typeof su.tool_info === 'object' ? su.tool_info : {};
+          const hasMcpParams = rawToolName !== 'call_mcp_tool'
+            || Boolean(toolInfo.parameters && (toolInfo.parameters.ServerName || toolInfo.parameters.serverName || toolInfo.parameters.ToolName || toolInfo.parameters.toolName));
+
+          if (state === 'ACTIVE') {
+            if (rawToolName && hasMcpParams) {
+              emitToolCallForStep(stepIndex, rawToolName, toolInfo);
+            }
+          } else if (state === 'DONE' || state === 'ERROR') {
+            const callRec = emitToolCallForStep(stepIndex, rawToolName, toolInfo);
+            if (!emittedToolResults.has(stepIndex)) {
+              emittedToolResults.add(stepIndex);
+              if (session.currentTool === callRec.toolName) {
+                session.currentTool = null;
+              }
+              session.updatedAt = Date.now();
+              const isError = state === 'ERROR' || Boolean(toolInfo.error);
+              const errMessage = toolInfo.error
+                ? (typeof toolInfo.error === 'string' ? toolInfo.error : String(toolInfo.error.message || toolInfo.error.type || 'tool error'))
+                : '';
+              const rawOutput = toolInfo.output !== undefined
+                ? (typeof toolInfo.output === 'string' ? toolInfo.output : JSON.stringify(toolInfo.output))
+                : '';
+              const displayOutput = rawOutput || errMessage;
+
+              this._emitSessionEvent(sessionId, 'tool/result', {
+                turn: turnNumber,
+                step: stepIndex,
+                message: {
+                  source: { callId: callRec.callId },
+                  isError,
+                  error: isError ? (errMessage || displayOutput || 'tool failed') : undefined,
+                  content: [
+                    {
+                      type: 'text',
+                      text: displayOutput,
+                      isError,
+                    },
+                  ],
+                },
+              });
+              this._emitLive({
+                type: 'tool_result',
+                sessionId,
+                turnId,
+                model: turnModel,
+                toolName: callRec.toolName,
+                output: sanitizeForLive(displayOutput),
+                isError,
+                error: isError ? (errMessage || displayOutput) : undefined,
+                durationSeconds: Number.isFinite(Number(su.duration_seconds)) ? Number(su.duration_seconds) : undefined,
+              });
+            }
+          }
+          return;
+        }
+
+        if (stepType === 'agent_response' && state === 'DONE' && !emittedAssistantSteps.has(stepIndex)) {
+          emittedAssistantSteps.add(stepIndex);
+          const text = stepTextByIndex.get(stepIndex) || '';
+          const normUsage = normalizeAgyUsage(su.usage, turnModel);
+          if (text || normUsage) {
+            if (text) emittedAnyAssistantText = true;
+            if (normUsage) emittedAnyUsage = true;
+            this._emitSessionEvent(sessionId, 'assistant/message', {
+              turn: turnNumber,
+              step: stepIndex,
+              model: turnModel,
+              provider: 'antigravity',
+              usage: normUsage,
+              message: {
+                role: 'assistant',
+                content: text ? [{ type: 'text', text }] : [],
+              },
+            });
+          }
+        }
+        return;
+      }
+
+      if (msg.event === 'result' && msg.result && typeof msg.result === 'object') {
+        finalResult = msg.result;
+        maybeUpdateConversationId(finalResult.conversation_id || msg.conversation_id);
+      }
+    };
+
+    const exitCode = await new Promise((resolve) => {
+      let child;
+      try {
+        child = this._spawn(this.binaryPath, cliArgs, {
+          cwd: this.workspaceDir,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+          env: { ...process.env },
+        });
+      } catch (error) {
+        spawnError = error;
+        resolve(-1);
+        return;
+      }
+
+      turnState.child = child;
+      let stdoutBuf = '';
+
+      const hardTimeoutMs = this.turnTimeoutMs + 15000;
+      const hardTimer = setTimeout(() => {
+        timedOut = true;
+        this._killProcess(child);
+      }, hardTimeoutMs);
+      hardTimer.unref?.();
+
+      child.stdout?.setEncoding('utf8');
+      child.stdout?.on('data', (chunk) => {
+        stdoutBuf += chunk;
+        let idx;
+        while ((idx = stdoutBuf.indexOf('\n')) !== -1) {
+          const line = stdoutBuf.slice(0, idx);
+          stdoutBuf = stdoutBuf.slice(idx + 1);
+          handleNdjsonLine(line);
+        }
+      });
+
+      child.stderr?.setEncoding('utf8');
+      child.stderr?.on('data', (chunk) => {
+        if (stderrText.length < 8192) stderrText += chunk;
+      });
+
+      child.stdin?.on('error', () => {
+        // ignore EPIPE if child exits before consuming stdin
+      });
+      try {
+        child.stdin?.end();
+      } catch {
+        // ignore
+      }
+
+      let settled = false;
+      const finish = (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(hardTimer);
+        if (stdoutBuf.trim()) {
+          handleNdjsonLine(stdoutBuf);
+          stdoutBuf = '';
+        }
+        resolve(code);
+      };
+
+      child.on('error', (error) => {
+        spawnError = error;
+        finish(-1);
+      });
+      child.on('close', (code) => {
+        finish(typeof code === 'number' ? code : -1);
+      });
+    });
+
+    const durationSeconds = Number.isFinite(Number(finalResult?.duration_seconds))
+      ? Number(finalResult.duration_seconds)
+      : Number(((Date.now() - startedAt) / 1000).toFixed(3));
+
+    const resultStatus = String(finalResult?.status || '').toUpperCase();
+    const resultErrorText = String(finalResult?.error?.message || finalResult?.error || stderrText.trim() || '');
+
+    // If a resumed conversation ID is no longer valid and no tool ran, retry once with a fresh conversation.
+    if (
+      !isRetryWithoutConversation
+      && !turnState.aborted
+      && !timedOut
+      && usedConversationId
+      && emittedToolCalls.size === 0
+      && !emittedAnyAssistantText
+      && (exitCode !== 0 || (resultStatus && resultStatus !== 'SUCCESS'))
+      && /conversation.*not found|invalid conversation|unknown conversation/i.test(resultErrorText)
+    ) {
+      this.log(`[agy-client] 会话 ${sessionId} 的 conversationId (${usedConversationId}) 已失效，自动新建对话重试`);
+      session.conversationId = null;
+      this._saveState();
+      return this._runTurn(session, job, true);
+    }
+
+    turnState.finished = true;
+
+    if (turnState.aborted) {
+      this._emitLive({
+        type: 'turn_aborted',
+        sessionId,
+        turnId,
+        model: turnModel,
+        effort: turnEffort,
+        conversationId: session.conversationId,
+        status: 'ABORTED',
+        durationSeconds,
+      });
+      this._emitSessionEvent(sessionId, 'turn/end', {
+        turn: turnNumber,
+        reason: { kind: 'aborted', message: 'turn aborted by user or session reset' },
+      });
+      return;
+    }
+
+    const resultResponse = typeof finalResult?.response === 'string' ? finalResult.response : '';
+    const normFinalUsage = normalizeAgyUsage(finalResult?.usage, turnModel);
+
+    // Emit assistant/message from final result if not already emitted at step level (prevents duplicate text/usage)
+    if ((resultResponse && !emittedAnyAssistantText) || (normFinalUsage && !emittedAnyUsage)) {
+      const content = (resultResponse && !emittedAnyAssistantText)
+        ? [{ type: 'text', text: resultResponse }]
+        : [];
+      const finalStep = Math.max(1, emittedAssistantSteps.size + emittedToolCalls.size + 1);
+      this._emitSessionEvent(sessionId, 'assistant/message', {
+        turn: turnNumber,
+        step: finalStep,
+        model: turnModel,
+        provider: 'antigravity',
+        usage: !emittedAnyUsage ? normFinalUsage : undefined,
+        message: {
+          role: 'assistant',
+          content,
+        },
+      });
+    }
+
+    const succeeded = !spawnError && !timedOut && exitCode === 0 && (!resultStatus || resultStatus === 'SUCCESS');
+
+    if (succeeded) {
+      this._emitLive({
+        type: 'turn_end',
+        sessionId,
+        turnId,
+        model: turnModel,
+        effort: turnEffort,
+        conversationId: session.conversationId,
+        status: resultStatus || 'SUCCESS',
+        durationSeconds,
+        response: resultResponse || [...stepTextByIndex.values()].join(''),
+        usage: normFinalUsage || undefined,
+      });
+      this._emitSessionEvent(sessionId, 'turn/end', {
+        turn: turnNumber,
+        reason: { kind: 'completed' },
+      });
+    } else {
+      const errMsg = spawnError
+        ? `agy 启动失败: ${spawnError.message}`
+        : timedOut
+          ? `agy 回合超时 (${Math.ceil(this.turnTimeoutMs / 1000)}s)`
+          : (resultErrorText || `agy 进程异常退出 (exit=${exitCode}, status=${resultStatus || 'ERROR'})`);
+      this._emitLive({
+        type: 'turn_error',
+        sessionId,
+        turnId,
+        model: turnModel,
+        effort: turnEffort,
+        conversationId: session.conversationId,
+        status: resultStatus || (timedOut ? 'TIMEOUT' : 'ERROR'),
+        durationSeconds,
+        error: errMsg,
+      });
+      this._emitSessionEvent(sessionId, 'turn/end', {
+        turn: turnNumber,
+        reason: { kind: 'error', message: errMsg, error: { message: errMsg } },
+      });
+    }
+  }
+}

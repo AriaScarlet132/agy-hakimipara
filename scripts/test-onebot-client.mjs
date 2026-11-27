@@ -1,0 +1,491 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import {
+  OneBotClient,
+  ONEBOT_PRESETS,
+  normalizeOneBotConfig,
+  probeOneBotConnection,
+  text,
+  at,
+  reply,
+  image,
+} from '../src/onebot-client.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+// Minimal RFC 6455 frame helpers for mock OneBot peer
+function encodeFrame(payloadStr, masked = false) {
+  const payload = Buffer.from(payloadStr, 'utf8');
+  const len = payload.length;
+  const maskBit = masked ? 0x80 : 0;
+  let header;
+  if (len < 126) {
+    header = Buffer.from([0x81, maskBit | len]);
+  } else {
+    header = Buffer.alloc(4);
+    header[0] = 0x81;
+    header[1] = maskBit | 126;
+    header.writeUInt16BE(len, 2);
+  }
+  if (!masked) return Buffer.concat([header, payload]);
+  const maskKey = crypto.randomBytes(4);
+  const maskedPayload = Buffer.alloc(len);
+  for (let i = 0; i < len; i += 1) maskedPayload[i] = payload[i] ^ maskKey[i & 3];
+  return Buffer.concat([header, maskKey, maskedPayload]);
+}
+
+function attachFrameReader(socket, isServer, onText) {
+  let buf = Buffer.alloc(0);
+  socket.on('data', (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    while (buf.length >= 2) {
+      const b0 = buf[0];
+      const b1 = buf[1];
+      const opcode = b0 & 0x0f;
+      const masked = (b1 & 0x80) !== 0;
+      let len = b1 & 0x7f;
+      let offset = 2;
+      if (len === 126) {
+        if (buf.length < 4) return;
+        len = buf.readUInt16BE(2);
+        offset = 4;
+      } else if (len === 127) {
+        if (buf.length < 10) return;
+        len = Number(buf.readBigUInt64BE(2));
+        offset = 10;
+      }
+      const maskBytes = masked ? 4 : 0;
+      if (buf.length < offset + maskBytes + len) return;
+      let payload = buf.subarray(offset + maskBytes, offset + maskBytes + len);
+      if (masked) {
+        const key = buf.subarray(offset, offset + 4);
+        const out = Buffer.alloc(len);
+        for (let i = 0; i < len; i += 1) out[i] = payload[i] ^ key[i & 3];
+        payload = out;
+      }
+      buf = buf.subarray(offset + maskBytes + len);
+      if (opcode === 0x8) {
+        socket.end();
+        return;
+      }
+      if (opcode === 0x9) {
+        // Pong
+        const pong = Buffer.from([0x8a, isServer ? 0 : 0x80, ...(isServer ? [] : [0, 0, 0, 0])]);
+        socket.write(pong);
+        continue;
+      }
+      if (opcode === 0x1) {
+        onText(payload.toString('utf8'));
+      }
+    }
+  });
+}
+
+function handleMockAction(reqObj) {
+  const { action, params, echo } = reqObj;
+  if (action === 'get_login_info') {
+    return { status: 'ok', retcode: 0, data: { user_id: 20001, nickname: '测试小猫' }, echo };
+  }
+  if (action === 'get_version_info') {
+    return { status: 'ok', retcode: 0, data: { app_name: 'MockNapCat', app_version: '4.0.0', protocol_version: 'v11' }, echo };
+  }
+  if (action === 'get_status') {
+    return { status: 'ok', retcode: 0, data: { online: true, good: true }, echo };
+  }
+  if (action === 'get_group_list') {
+    return {
+      status: 'ok',
+      retcode: 0,
+      data: [
+        { group_id: 30001, group_name: '反重力吸猫群', member_count: 42 },
+        { group_id: 30002, group_name: '开发交流群', member_count: 18 },
+      ],
+      echo,
+    };
+  }
+  if (action === 'get_friend_list') {
+    return {
+      status: 'ok',
+      retcode: 0,
+      data: [{ user_id: 40001, nickname: '铲屎官', remark: '主人' }],
+      echo,
+    };
+  }
+  if (action === 'send_group_msg' || action === 'send_private_msg' || action === 'send_msg') {
+    return { status: 'ok', retcode: 0, data: { message_id: 9001, sent: params }, echo };
+  }
+  return { status: 'ok', retcode: 0, data: { action, params }, echo };
+}
+
+function createMockForwardServer({ expectedToken = '' } = {}) {
+  const clients = new Set();
+  const server = http.createServer(async (req, res) => {
+    if (expectedToken) {
+      const auth = String(req.headers.authorization || '');
+      if (auth !== `Bearer ${expectedToken}`) {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ status: 'failed', retcode: 1403, message: 'unauthorized' }));
+        return;
+      }
+    }
+    let raw = '';
+    for await (const c of req) raw += c;
+    const params = raw ? JSON.parse(raw) : {};
+    const action = new URL(req.url, 'http://127.0.0.1').pathname.replace(/^\/+/, '');
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(handleMockAction({ action, params })));
+  });
+
+  server.on('upgrade', (req, socket) => {
+    if (expectedToken) {
+      const auth = String(req.headers.authorization || '');
+      const qTok = new URL(req.url, 'http://127.0.0.1').searchParams.get('access_token') || '';
+      if (auth !== `Bearer ${expectedToken}` && qTok !== expectedToken) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+    }
+    const key = req.headers['sec-websocket-key'];
+    const accept = crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n'
+      + 'Upgrade: websocket\r\n'
+      + 'Connection: Upgrade\r\n'
+      + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+    );
+    clients.add(socket);
+    socket.on('close', () => clients.delete(socket));
+    attachFrameReader(socket, true, (msg) => {
+      const reqObj = JSON.parse(msg);
+      const replyObj = handleMockAction(reqObj);
+      socket.write(encodeFrame(JSON.stringify(replyObj), false));
+    });
+  });
+
+  return {
+    server,
+    broadcastEvent(ev) {
+      const frame = encodeFrame(JSON.stringify(ev), false);
+      for (const s of clients) s.write(frame);
+    },
+    async listen() {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      return server.address().port;
+    },
+    async close() {
+      for (const s of clients) s.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+function dialReverseMockBot({ port, wsPath = '/onebot/v11/ws', token = '', selfId = '20001' }) {
+  return new Promise((resolve, reject) => {
+    const key = crypto.randomBytes(16).toString('base64');
+    const headers = {
+      Connection: 'Upgrade',
+      Upgrade: 'websocket',
+      'Sec-WebSocket-Version': '13',
+      'Sec-WebSocket-Key': key,
+      'X-Self-ID': selfId,
+      'X-Client-Role': 'Universal',
+    };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    const req = http.request({ host: '127.0.0.1', port, path: wsPath, headers });
+    req.on('response', (res) => {
+      reject(new Error(`Unexpected HTTP ${res.statusCode}`));
+    });
+    req.on('upgrade', (_res, socket, head) => {
+      if (head?.length) socket.unshift(head);
+      attachFrameReader(socket, false, (msg) => {
+        const reqObj = JSON.parse(msg);
+        const replyObj = handleMockAction(reqObj);
+        socket.write(encodeFrame(JSON.stringify(replyObj), true));
+      });
+      resolve({
+        socket,
+        sendEvent(ev) {
+          socket.write(encodeFrame(JSON.stringify(ev), true));
+        },
+        close() {
+          socket.destroy();
+        },
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const s = http.createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const port = s.address().port;
+      s.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
+
+let passed = 0;
+async function test(name, fn) {
+  await fn();
+  passed += 1;
+  console.log(`  PASS: ${name}`);
+}
+
+console.log('Running OneBot v11 protocol & bridge E2E tests...');
+
+await test('segment builders & config normalization', async () => {
+  assert.ok(ONEBOT_PRESETS.length >= 5);
+  assert.deepEqual(text('喵'), [{ type: 'text', data: { text: '喵' } }]);
+  assert.deepEqual(at(10001), [{ type: 'at', data: { qq: '10001' } }]);
+  assert.deepEqual(reply(88), [{ type: 'reply', data: { id: '88' } }]);
+  assert.equal(image('https://example.com/a.png')[0].type, 'image');
+
+  const norm = normalizeOneBotConfig({ mode: 'ws-reverse', reversePath: 'onebot/v11/ws/' });
+  assert.equal(norm.mode, 'ws-reverse');
+  assert.equal(norm.reversePath, '/onebot/v11/ws');
+});
+
+await test('Forward WebSocket + Bearer Token + Event middleware + probeOneBotConnection', async () => {
+  const mock = createMockForwardServer({ expectedToken: 'tok-forward-99' });
+  const port = await mock.listen();
+  const bot = new OneBotClient({
+    mode: 'ws',
+    wsUrl: `ws://127.0.0.1:${port}`,
+    accessToken: 'tok-forward-99',
+    reconnect: false,
+  });
+
+  try {
+    // Wrong token probe must fail cleanly
+    const badProbe = await probeOneBotConnection({
+      mode: 'ws',
+      wsUrl: `ws://127.0.0.1:${port}`,
+      accessToken: 'wrong-token',
+    });
+    assert.equal(badProbe.ok, false);
+
+    // Correct token probe must succeed and return login + version
+    const okProbe = await probeOneBotConnection({
+      mode: 'hybrid',
+      wsUrl: `ws://127.0.0.1:${port}`,
+      httpUrl: `http://127.0.0.1:${port}`,
+      accessToken: 'tok-forward-99',
+    });
+    assert.equal(okProbe.ok, true);
+    assert.equal(okProbe.self.nickname, '测试小猫');
+    assert.equal(okProbe.httpReachable, true);
+
+    await bot.connect();
+    assert.equal(bot.isConnected, true);
+
+    const login = await bot.getLoginInfo();
+    assert.equal(login.user_id, 20001);
+
+    let gotGroupMsg = null;
+    bot.onGroupMessage((ev) => { gotGroupMsg = ev; });
+    mock.broadcastEvent({
+      post_type: 'message',
+      message_type: 'group',
+      group_id: 30001,
+      user_id: 40001,
+      raw_message: '你好猫猫',
+      message: [{ type: 'text', data: { text: '你好猫猫' } }],
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(gotGroupMsg?.raw_message, '你好猫猫');
+
+    const sent = await bot.sendGroupMessage(30001, [text('喵呜！')]);
+    assert.equal(sent.message_id, 9001);
+  } finally {
+    bot.close();
+    await mock.close();
+  }
+});
+
+await test('Reverse WebSocket upgrade + 401 token rejection + HTTP fallback + live reconfigure', async () => {
+  const mockHttp = createMockForwardServer({ expectedToken: 'tok-hybrid-77' });
+  const httpPort = await mockHttp.listen();
+
+  const bot = new OneBotClient({
+    mode: 'ws-reverse',
+    reversePath: '/onebot/v11/ws',
+    accessToken: 'rev-secret-123',
+    reconnect: false,
+  });
+  bot.on('error', () => {});
+
+  const hostServer = http.createServer((_req, res) => { res.writeHead(404); res.end(); });
+  hostServer.on('upgrade', (req, socket, head) => {
+    if (!bot.handleUpgrade(req, socket, head)) socket.destroy();
+  });
+  await new Promise((r) => hostServer.listen(0, '127.0.0.1', r));
+  const revPort = hostServer.address().port;
+
+  let peer = null;
+  try {
+    // Unauthorized reverse WS client must get HTTP 401
+    await assert.rejects(
+      () => dialReverseMockBot({ port: revPort, token: 'bad-token' }),
+      /401/
+    );
+    assert.equal(bot.isConnected, false);
+
+    // Authorized reverse WS client connects and serves actions + events
+    peer = await dialReverseMockBot({ port: revPort, token: 'rev-secret-123' });
+    assert.equal(bot.isConnected, true);
+
+    const groups = await bot.call('get_group_list', {});
+    assert.equal(groups.length, 2);
+    assert.equal(groups[0].group_name, '反重力吸猫群');
+
+    let receivedNotice = null;
+    bot.onNotice('notify', (ev) => { receivedNotice = ev; });
+    peer.sendEvent({ post_type: 'notice', notice_type: 'notify', sub_type: 'poke', target_id: 20001 });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(receivedNotice?.sub_type, 'poke');
+
+    // Hot reconfigure from ws-reverse -> hybrid (with WS offline, verifying HTTP fallback!)
+    await bot.reconfigure({
+      mode: 'hybrid',
+      wsUrl: 'ws://127.0.0.1:1',
+      httpUrl: `http://127.0.0.1:${httpPort}`,
+      accessToken: 'tok-hybrid-77',
+    });
+    const viaHttp = await bot.getLoginInfo();
+    assert.equal(viaHttp.nickname, '测试小猫');
+  } finally {
+    peer?.close();
+    bot.close();
+    await new Promise((r) => hostServer.close(r));
+    await mockHttp.close();
+  }
+});
+
+await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onboarding APIs + Sidecar UI', async () => {
+  const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-cat-bridge-e2e-'));
+  const bridgePort = await getFreePort();
+  const sidecarPort = await getFreePort();
+  const consoleToken = 'test-console-token-abcdef1234567890';
+
+  fs.writeFileSync(
+    path.join(tmpDataDir, 'config.json'),
+    JSON.stringify({
+      consolePort: bridgePort,
+      consoleToken,
+      ownerQQ: '',
+      allow: { groups: [], private: [], allowAllWhenEmpty: false },
+      onebot: {
+        preset: 'napcat-reverse',
+        mode: 'ws-reverse',
+        reversePath: '/onebot/v11/ws',
+        wsUrl: '',
+        httpUrl: '',
+        accessToken: 'e2e-ob-tok',
+      },
+    }, null, 2),
+    'utf8'
+  );
+
+  const child = spawn(process.execPath, [path.join(ROOT, 'src', 'bridge.js')], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      QQ_CAT_DATA_DIR: tmpDataDir,
+      QQ_CAT_SIDECAR_PORT: String(sidecarPort),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let logs = '';
+  child.stdout.on('data', (d) => { logs += d.toString('utf8'); });
+  child.stderr.on('data', (d) => { logs += d.toString('utf8'); });
+
+  let peer = null;
+  try {
+    // Poll until bridge HTTP server is ready
+    let ready = false;
+    for (let i = 0; i < 40; i += 1) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${bridgePort}/api/status`, {
+          headers: { 'x-console-token': consoleToken },
+          signal: AbortSignal.timeout(1000),
+        });
+        if (res.ok) {
+          ready = true;
+          break;
+        }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    assert.ok(ready, `Bridge failed to boot in time. Logs:\n${logs}`);
+
+    // 1. Unauthenticated request to main port must return 401
+    const unauth = await fetch(`http://127.0.0.1:${bridgePort}/api/status`);
+    assert.equal(unauth.status, 401);
+
+    // 2. Sidecar port serves console HTML without X-Frame-Options: DENY and injects __CAT_SIDECAR__
+    const sidecarHtmlRes = await fetch(`http://127.0.0.1:${sidecarPort}/`);
+    assert.equal(sidecarHtmlRes.status, 200);
+    assert.equal(sidecarHtmlRes.headers.get('x-frame-options'), null);
+    const sidecarHtml = await sidecarHtmlRes.text();
+    assert.ok(sidecarHtml.includes('window.__CAT_SIDECAR__'));
+    assert.ok(sidecarHtml.includes('机器人接入'));
+
+    // 3. Connect mock NapCat reverse WS client into bridgePort
+    peer = await dialReverseMockBot({ port: bridgePort, token: 'e2e-ob-tok' });
+    await new Promise((r) => setTimeout(r, 150));
+
+    // 4. Verify /api/onebot/config, /api/onebot/test, /api/onebot/contacts, /api/onebot/proxy
+    const obCfgRes = await fetch(`http://127.0.0.1:${bridgePort}/api/onebot/config`, {
+      headers: { 'x-console-token': consoleToken },
+    });
+    const obCfg = await obCfgRes.json();
+    assert.equal(obCfg.ok, true);
+    assert.equal(obCfg.health.connected, true);
+    assert.equal(obCfg.reverseWsUrl, `ws://127.0.0.1:${bridgePort}/onebot/v11/ws`);
+    assert.ok(Array.isArray(obCfg.presets) && obCfg.presets.length >= 5);
+
+    const contactsRes = await fetch(`http://127.0.0.1:${bridgePort}/api/onebot/contacts`, {
+      headers: { 'x-console-token': consoleToken },
+    });
+    const contacts = await contactsRes.json();
+    assert.equal(contacts.ok, true);
+    assert.equal(contacts.groups.length, 2);
+    assert.equal(contacts.friends[0].nickname, '铲屎官');
+
+    const proxyRes = await fetch(`http://127.0.0.1:${bridgePort}/api/onebot/proxy`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-console-token': consoleToken,
+      },
+      body: JSON.stringify({ action: 'get_login_info', params: {} }),
+    });
+    const proxyJson = await proxyRes.json();
+    assert.equal(proxyJson.ok, true);
+    assert.equal(proxyJson.data.nickname, '测试小猫');
+  } finally {
+    peer?.close();
+    child.kill();
+    await new Promise((resolve) => {
+      child.once('exit', resolve);
+      setTimeout(resolve, 2000);
+    });
+    fs.rmSync(tmpDataDir, { recursive: true, force: true });
+  }
+});
+
+console.log(`\nAll ${passed} OneBot & bridge E2E tests passed!`);

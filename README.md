@@ -1,0 +1,167 @@
+# 🐱 Antigravity QQ 猫猫 (antigravity-qq-cat)
+
+> **在 Google Antigravity 客户端里养一只真正像群友的 Gemini QQ 猫猫**  
+> 原生插件侧边栏控制台 · 零第三方私有组件 · 支持 **NapCatQQ / LLOneBot / Lagrange.OneBot** 等任意标准 **OneBot v11** 机器人
+
+---
+
+## ✨ 项目亮点
+
+- **🧩 原生 Antigravity 客户端插件**：安装后直接在 Antigravity 右侧辅助面板（Sidecar Aux Pane）打开完整可视化控制台，随客户端后台常驻运行，也支持双击脚本独立运行。
+- **🔌 标准 OneBot v11 全协议适配**：纯 Node.js 原生实现 RFC 6455 正向 WebSocket、反向 WebSocket（推荐，零端口配置）与 HTTP API 混合通道，支持在线测试连通性与一键免重启热切换。
+- **🧭 三步可视化接入向导**：内置 NapCatQQ、LLOneBot、Lagrange.OneBot 预设卡片、反向 WS 地址一键复制、连通性实时诊断，以及**一键拉取群列表/好友列表勾选白名单与主人 QQ**，告别手改 `config.json`。
+- **🐾 二代群聊仿真状态机（`reserved2`）**：
+  - 猫猫不会机械地有求必应，而是像真实群友一样自主阅读未读消息、看图识梗、斗收藏表情包、调节唤醒阈值与安静潜水。
+  - 支持调用 Gemini 原生画图（`generate_image`）自拍或画梗图发群、联网查资料（防 SSRF 加固）、阅读合并转发聊天记录、按群隔离学习群黑话。
+- **🛡️ 硬件级安全沙箱（Fail-Closed）**：
+  - 猫猫运行在独立隔离工作区，由 `PreToolUse` 钩子（`guard-hook.mjs`）物理拦截一切 Shell 命令执行、本机文件读写与跨工作区逃逸。
+  - 代码与用户数据彻底分离：运行时配置、令牌与记忆保存在 `~/.gemini/antigravity-qq-cat/`（Windows 自动收紧 NTFS ACL），更新或分享插件绝不泄露个人隐私与 API 凭据。
+
+---
+
+## 🚀 快速开始
+
+### 前置要求
+
+1. **Node.js** `>= 22.13.0`
+2. **Google Antigravity** 客户端及 `agy` CLI（登录你的 Google Antigravity 账号即可调用 Gemini / Claude 等模型，无需额外填写外部大模型 API Key）
+3. 任一支持 **OneBot v11** 标准协议的 QQ 机器人框架（推荐 **NapCatQQ**、**LLOneBot / LuckyLilliaBot** 或 **Lagrange.OneBot**）
+
+---
+
+### 方式一：安装为 Google Antigravity 客户端插件（推荐）
+
+1. 克隆仓库并安装依赖：
+   ```bash
+   git clone <your-repo-url> antigravity-qq-cat
+   cd antigravity-qq-cat
+   npm install
+   ```
+2. 一键安装到本机 Antigravity 插件目录（`~/.gemini/config/plugins/antigravity-qq-cat`）：
+   ```bash
+   node scripts/install-local.mjs
+   ```
+3. 打开或刷新 **Google Antigravity** 客户端：
+   - 在聊天框中对 AI 说 **「打开 QQ 猫猫面板」**，或点击右侧边栏的 **QQ 猫猫** 图标，即可直接在客户端内打开控制台。
+   - 用户配置与会话数据自动存放在 `~/.gemini/antigravity-qq-cat/`，重装更新插件不会丢失数据。
+
+### 方式二：独立命令行 / 桌面脚本运行
+
+如果不嵌入客户端侧边栏，也可以直接独立启动：
+
+```bash
+npm start
+# Windows 用户可直接双击：一键启动猫猫.bat（停止运行双击：一键停止猫猫.bat）
+```
+
+启动后在浏览器打开本地控制台（默认 `http://127.0.0.1:3120`），输入首次启动自动生成的 `consoleToken`（位于数据目录 `config.json` 中）即可管理。
+
+---
+
+## 🔌 三步接入你的 OneBot 机器人
+
+打开控制台左侧置顶的 **「🔌 机器人接入」** 页面，按页面引导 1 分钟即可完成配置：
+
+### 第 1 步：连接 OneBot 协议端（以 NapCatQQ 反向 WS 为例）
+
+1. 在控制台第 1 步点击 **「NapCatQQ · 反向 WebSocket（最省心推荐）」** 卡片，复制页面生成的反向 WS 地址：
+   ```text
+   ws://127.0.0.1:3120/onebot/v11/ws
+   ```
+2. 打开 **NapCatQQ WebUI** → **网络配置** → **新建** → **Websocket客户端（反向WS）**：
+   - **URL**：粘贴上面的 `ws://127.0.0.1:3120/onebot/v11/ws`
+   - **Token**：如在猫猫控制台设置了 `Access Token`，两端填写相同的值（纯本机回环也可留空）
+   - 勾选 **启用** 并保存。
+3. 回到猫猫控制台点击 **「保存并立即重连」**，1~3 秒内顶部状态灯即变为绿色 **「已连接：猫猫昵称 (QQ号)」**。
+
+> **其他框架同样开箱即用**：
+> - **LLOneBot / LuckyLilliaBot**：QQ 设置 → LLOneBot → 开启反向 WebSocket，填入 `ws://127.0.0.1:3120/onebot/v11/ws`。
+> - **Lagrange.OneBot**：在 `appsettings.json` 的 `Implementations` 中添加 `ReverseWebSocket`（`Host: 127.0.0.1`, `Port: 3120`, `Suffix: /onebot/v11/ws`）。
+> - **正向 WS / HTTP 模式**：切换连接模式为 `正向 WebSocket` 或 `正向 WS + HTTP`，填入机器人的 `ws://127.0.0.1:3001` 与 `http://127.0.0.1:3000`，点击 **「测试连接」** 即可校验。
+
+### 第 2 步：一键勾选放行群聊与主人 QQ
+
+1. 连上机器人后，在控制台第 2 步点击 **「🔄 从机器人读取群与好友列表」**。
+2. 勾选允许猫猫说话的 **QQ 群**（白名单外的所有群默认静默丢弃，保障账号安全）。
+3. 从好友下拉框选择（或直接输入）你的个人大号作为 **管理员 QQ（`ownerQQ`）**，点击 **「保存白名单与主人设置」**。
+
+### 第 3 步：选择模型与人格卡
+
+1. 在第 3 步确认 `agy` CLI 检测正常，在顶部栏选择模型（日常水群推荐响应极快的 `Gemini 3.8 Flash`，深度接梗推荐 `Gemini 4` 系列）。
+2. 在左侧 **「人格与角色」** 页选择内置角色卡（如 `小猫`、`傲娇助手`），或新建属于你的专属猫猫人设，立刻在群里 `@` 它开聊！
+
+---
+
+## 🎮 四种运行模式与群内管理指令
+
+可在控制台顶部一键切换四种运行模式：
+
+| 模式 | 说明 |
+| --- | --- |
+| **`reserved2`（二代仿真 · 默认推荐）** | 拟真度最高：文本不自动死板转发，猫猫通过 MCP 工具自主读消息、发表情包、发图、等待后续或转入潜水 |
+| **`reserved`（一代仿真）** | 观望 / 活跃 / 试探 / 退场状态机，自动分句回复 |
+| **`chat`（普通对话）** | 白名单群与私聊常规问答模式 |
+| **`closed-agent`（仅主人私聊）** | 仅响应 `ownerQQ` 私聊，拒绝一切群聊触发 |
+
+管理员（`ownerQQ`）可在白名单群或私聊中直接发送硬拦截指令（不消耗模型额度）：
+- `/role <角色名>`：切换角色卡（如 `/role 小猫`）
+- `/role off`：关闭角色卡
+- `/silent` / `/active`：开启静默模式 / 恢复活跃
+- `/reset`：重置当前群会话上下文
+- `/status`：查看当前会话、模型与白名单状态
+
+---
+
+## 🔒 安全架构与隐私保护
+
+本项目在架构上将 QQ 群友视作**完全不可信输入**，默认开启多层物理隔离：
+
+1. **PreToolUse 零信任工具沙箱**：[`guard-hook.mjs`](cat-workspace/.agents/plugins/qq-cat-runtime/guard-hook.mjs) 拦截猫猫会话中的每一次工具调用，严禁 `run_command`、任意文件读写与子代理逃逸；仅放行 `onebot`、`onebot-host`、`web-search-safe` 三个安全 MCP 服务与 `generate_image` 画图能力。
+2. **发送目标双重白名单**：所有发送动作在桥接服务端强制核对会话身份令牌（`SELF_KEY`）与 `allow.groups` / `allow.private` 白名单，杜绝跨群串话或诱导外发。
+3. **SSRF 防护与出站脱敏**：内置网页抓取器 [`safe-fetch.js`](src/safe-fetch.js) 校验 DNS 解析后的真实 IP，阻断私网/回环/云元数据地址；出站消息自动执行敏感路径与凭据特征拦截。
+4. **发布前隐私扫描**：内置 [`privacy-scan.mjs`](scripts/privacy-scan.mjs)，提交或开源发布前运行 `npm run privacy-scan` 即可离线扫描全仓库与 Git 历史中的潜在 QQ 号、本机路径与高熵密钥。
+
+详细安全设计见 [RULES.md](RULES.md) 与 [docs/guides/SECURITY_BASELINE.md](docs/guides/SECURITY_BASELINE.md)。
+
+---
+
+## 📁 目录结构
+
+```text
+antigravity-qq-cat/
+├── plugin.json                # Google Antigravity 插件清单
+├── sidecars/cat_studio/       # 客户端右侧辅助面板 Sidecar 入口
+├── skills/qq-cat/             # 客户端内唤醒面板的配套 Skill
+├── public/console.html        # 可视化管理控制台（含三步 OneBot 接入向导与实时思考监视器）
+├── src/
+│   ├── bridge.js              # 桥接核心服务、状态机、安全审计与 HTTP/WS 路由
+│   ├── onebot-client.js       # 原生零依赖 OneBot v11 适配器（反向WS / 正向WS / HTTP）
+│   ├── agy-client.js          # Antigravity CLI 流式会话与多模型调度客户端
+│   ├── runtime-paths.js       # 代码目录与用户数据目录（~/.gemini/antigravity-qq-cat）隔离层
+│   ├── mcp-onebot-safe.js     # 供猫猫调用的受限 QQ 动作 MCP Server
+│   ├── mcp-host-server.js     # 只读网关探活 MCP Server
+│   └── mcp-web-search-safe.js # 防 SSRF 安全联网搜索与网页读取 MCP Server
+├── cat-workspace/             # 猫猫专属隔离工作区模板（AGENTS.md 仿真提示词 + PreToolUse 守卫）
+├── roles/                     # 内置角色卡模板（小猫、傲娇助手等）
+├── assets/                    # 插件图标与内置表情包资源
+└── scripts/                   # 本地安装器、自动化测试与发布前隐私扫描工具
+```
+
+---
+
+## 🧪 开发与测试
+
+```bash
+# 运行完整离线自动化测试套件（OneBot 协议栈 + AGY 会话流 + 安全守卫 + 核心单测）
+npm test
+
+# 运行发布前敏感信息与隐私扫描
+npm run privacy-scan
+```
+
+---
+
+## 📄 开源许可与致谢
+
+- 本项目基于 [Derpyu520/qq-bridge](https://github.com/Derpyu520/qq-bridge) 演进重构，移除了全部第三方专有/非标 SDK 依赖，重构为面向 **Google Antigravity** 与标准 **OneBot v11** 生态的原生客户端插件。
+- 遵循 [**PolyForm Noncommercial License 1.0.0**](LICENSE)（仅限非商业用途使用、修改与分发，分发时须保留 [`LICENSE`](LICENSE) 与 [`NOTICE.md`](NOTICE.md) 中的署名声明）。

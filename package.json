@@ -1,0 +1,25 @@
+{
+  "name": "antigravity-qq-cat",
+  "version": "1.0.0",
+  "private": false,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "description": "在 Google Antigravity 里养一只会看图、斗图、画图、潜水的 QQ 猫猫 —— 支持接入 NapCat / Lagrange / LLOneBot 等任意标准 OneBot v11 机器人。",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node src/bridge.js",
+    "test": "node scripts/test-onebot-client.mjs && node scripts/test-agy-client.mjs && node scripts/test-md-to-plain.mjs && node scripts/test-v2-wait.mjs && node scripts/test-qq-model-view.mjs && node scripts/test-forward.mjs && node scripts/test-role-card.mjs && node scripts/test-token-usage.mjs",
+    "test:onebot": "node scripts/test-onebot-client.mjs",
+    "test:agy": "node scripts/test-agy-client.mjs",
+    "privacy-scan": "node scripts/privacy-scan.mjs",
+    "privacy-scan:history": "node scripts/privacy-scan.mjs --tracked-only --history",
+    "harden-acl": "node scripts/harden-state-acl.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "js-yaml": "^4.3.2",
+    "zod": "^4.6.7"
+  }
+}
