@@ -33,13 +33,13 @@
 
 1. 克隆仓库并安装依赖：
    ```bash
-   git clone <your-repo-url> antigravity-qq-cat
+   git clone https://github.com/LeisureLake/antigravity-qq-cat.git
    cd antigravity-qq-cat
    npm install
    ```
 2. 一键安装到本机 Antigravity 插件目录（`~/.gemini/config/plugins/antigravity-qq-cat`）：
    ```bash
-   node scripts/install-local.mjs
+   npm run install:plugin
    ```
 3. 打开或刷新 **Google Antigravity** 客户端：
    - 在聊天框中对 AI 说 **「打开 QQ 猫猫面板」**，或点击右侧边栏的 **QQ 猫猫** 图标，即可直接在客户端内打开控制台。

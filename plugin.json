@@ -2,8 +2,10 @@
   "name": "antigravity-qq-cat",
   "displayName": "QQ 猫猫 (OneBot Bridge)",
   "version": "1.0.0",
-  "description": "在 Antigravity 客户端里养猫：内置可视化面板，一键接入 NapCat / Lagrange / LLOneBot 等任意标准 OneBot v11 机器人，支持看图、斗图、AI 生图与群聊自主潜水。",
+  "description": "在 Antigravity 客户端里养猫（免装 CLI 开箱即用）：内置可视化面板，一键接入 NapCatQQ / OpenQQ / SnowLuma / LLOneBot / Lagrange 等任意标准 OneBot v11 机器人，支持看图、斗图、AI 生图与群聊自主潜水。",
   "logo": "assets/logo.svg",
+  "homepage": "https://github.com/LeisureLake/antigravity-qq-cat",
+  "repository": "https://github.com/LeisureLake/antigravity-qq-cat",
   "suggestedPrompts": [
     "打开 QQ 猫猫控制台面板，配置我的 OneBot 机器人",
     "查看我的 QQ 猫猫在线状态与群聊白名单",

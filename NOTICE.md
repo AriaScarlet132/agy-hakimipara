@@ -12,7 +12,7 @@
 ### 1.1 著作权归属与上游致谢
 
 - 上游基础代码（`qq-bridge`）著作权由 **Derpyu520 and qq-bridge contributors** 享有。
-- 本项目的 Google Antigravity 客户端插件化改造、原生 OneBot v11 协议栈实现、可视化接入向导与 `agy` CLI 沙箱适配由 `antigravity-qq-cat` 贡献者完成。
+- 本项目的 Google Antigravity 客户端插件化改造、免 CLI 客户端内置 `Language Server` 引擎驱动、原生 OneBot v11 协议栈实现、全框架配置导入向导与双引擎安全沙箱适配由 `antigravity-qq-cat` 贡献者完成。
 - 本软件整体依 **PolyForm Noncommercial License 1.0.0**（SPDX 标识符：`PolyForm-Noncommercial-1.0.0`）授权。许可全文见 [`LICENSE`](LICENSE)，官方文本见 <https://polyformproject.org/licenses/noncommercial/1.0.0>。
 
 Required Notice:
@@ -62,7 +62,7 @@ Required Notice:
 
 | 目的地 | 传输的数据 | 默认状态 | 控制方式 |
 | --- | --- | --- | --- |
-| 本机 `agy` CLI（Google Antigravity） | 白名单会话内的聊天上下文、图片与工具返回结果 | 启用 | 在控制台暂停会话或停止插件 |
+| 本机 Google Antigravity 客户端内置引擎 / `agy` CLI | 白名单会话内的聊天上下文、图片与工具返回结果 | 启用 | 在控制台暂停会话或停止插件 |
 | 用户配置的 OneBot v11 端点（默认本机 `127.0.0.1`） | 收发的 QQ 消息段、表情与只读群/好友查询动作 | 启用 | 在控制台「机器人接入」页修改或断开 |
 | `web_search`（自定义搜索 API 或 Bing 回退） | 搜索关键词（含群黑话自动研究词条） | 启用 | 关闭黑话自动研究或不配置搜索 API |
 | `web_fetch` / 媒体下载 | 模型查阅的公网网页 URL 或聊天图片 CDN 地址 | 启用 | 由 `src/safe-fetch.js` 强制拦截一切内网、回环及保留 IP |

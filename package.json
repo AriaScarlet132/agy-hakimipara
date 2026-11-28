@@ -3,13 +3,34 @@
   "version": "1.0.0",
   "private": false,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "description": "在 Google Antigravity 里养一只会看图、斗图、画图、潜水的 QQ 猫猫 —— 支持接入 NapCat / Lagrange / LLOneBot 等任意标准 OneBot v11 机器人。",
+  "homepage": "https://github.com/LeisureLake/antigravity-qq-cat",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LeisureLake/antigravity-qq-cat.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LeisureLake/antigravity-qq-cat/issues"
+  },
+  "description": "在 Google Antigravity 客户端里养一只会看图、斗图、画图、潜水的 QQ 猫猫 —— 原生免 CLI 内嵌面板，支持接入 NapCatQQ / OpenQQ / SnowLuma / LLOneBot / Lagrange.OneBot 等任意标准 OneBot v11 机器人。",
+  "keywords": [
+    "antigravity",
+    "antigravity-plugin",
+    "onebot",
+    "onebot-v11",
+    "qq-bot",
+    "napcat",
+    "openqq",
+    "llonebot",
+    "lagrange",
+    "mcp"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
   },
   "scripts": {
     "start": "node src/bridge.js",
+    "install:plugin": "node scripts/install-local.mjs",
     "test": "node scripts/test-onebot-client.mjs && node scripts/test-agy-client.mjs && node scripts/test-md-to-plain.mjs && node scripts/test-v2-wait.mjs && node scripts/test-qq-model-view.mjs && node scripts/test-forward.mjs && node scripts/test-role-card.mjs && node scripts/test-token-usage.mjs",
     "test:onebot": "node scripts/test-onebot-client.mjs",
     "test:agy": "node scripts/test-agy-client.mjs",
