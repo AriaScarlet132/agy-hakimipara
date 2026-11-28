@@ -1443,6 +1443,10 @@ function allowed(kind, id, cfg) {
   const s = String(id);
   const denyList = cfg.deny[kind] ?? cfg.deny[kind + 's'] ?? [];
   if (denyList.map(String).includes(s)) return false;
+  // 管理员（ownerQQ）默认允许一对一私聊，无需重复手动填入 allow.private
+  if (kind === 'private' && cfg.ownerQQ != null && String(cfg.ownerQQ).trim() !== '' && s === String(cfg.ownerQQ).trim()) {
+    return true;
+  }
   const allowList = cfg.allow[kind] ?? cfg.allow[kind + 's'] ?? [];
   if (allowList.length > 0) return allowList.map(String).includes(s);
   return cfg.allowAllWhenEmpty;
@@ -13379,10 +13383,16 @@ async function main() {
               }
               // reserved2 防遗忘：每次唤醒回合结束时，若 AI 没有调用 qq_set_wake_config 设置下一次唤醒条件，
               // 则发送提醒；连续未设置达到上限后重置为默认唤醒配置。静默/后台提醒回合已在上方 continue，不触发。
+              const hadExplicitMarkRead = markReadCalledKeys.has(key);
               if (pendingWakeKeys.has(key)) {
                 pendingWakeKeys.delete(key);
                 disarmPendingWakeLease(key);
-                if (wakeConfigUpdatedKeys.has(key) || markReadCalledKeys.has(key)) {
+                if (key.startsWith('private:')) {
+                  // 私聊每条新消息都会 100% 触发唤醒，无需强制追问唤醒条件或阻塞 5 分钟沉睡观察窗口
+                  wakeConfigUpdatedKeys.delete(key);
+                  markReadCalledKeys.delete(key);
+                  wakeConfigMissCount.delete(key);
+                } else if (wakeConfigUpdatedKeys.has(key) || markReadCalledKeys.has(key)) {
                   ensureWakeableV2(getSocialV2State(key), { key });
                   wakeConfigUpdatedKeys.delete(key);
                   markReadCalledKeys.delete(key);
@@ -13528,8 +13538,20 @@ async function main() {
                     }
                   }
                 } else if (currentMode === 'reserved2') {
-                  log(`[reserved2] AI 内部输出（不自动转发）(${key}): ${plain.slice(0, 80)}`);
-                  appendActivity(`${key} [reserved2] AI 内部输出：${plain.slice(0, 80)}${plain.length > 80 ? '…' : ''}`);
+                  const cleanedPrivate = plain.replace(/^\[abuse\|gpt\]\s*/i, '').trim();
+                  if (key.startsWith('private:') && !hadExplicitMarkRead && cleanedPrivate && !/^(?:已收尾|进入潜水)/.test(cleanedPrivate)) {
+                    if (!shouldBlockSilentReply(key)) {
+                      log(`[reserved2] 私聊未调发送工具，自动兜底转发文本回复 (${key}) ${cleanedPrivate.length} 字`);
+                      appendActivity(`${key} [reserved2] 私聊兜底回复：${cleanedPrivate.slice(0, 80)}${cleanedPrivate.length > 80 ? '…' : ''}`);
+                      await sendToQQ(key, cleanedPrivate, { ai: true });
+                      const pst = getSocialV2State(key);
+                      pst.unread = [];
+                      saveSocialV2State();
+                    }
+                  } else {
+                    log(`[reserved2] AI 内部输出（不自动转发）(${key}): ${plain.slice(0, 80)}`);
+                    appendActivity(`${key} [reserved2] AI 内部输出：${plain.slice(0, 80)}${plain.length > 80 ? '…' : ''}`);
+                  }
                 } else {
                   if (shouldBlockSilentReply(key)) {
                     log(`静默模式，拦截在途回复 (${key})`);

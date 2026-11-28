@@ -77,9 +77,12 @@ function getConfig() {
 
 function getAccess() {
   const c = getConfig();
+  const owner = c.ownerQQ != null && String(c.ownerQQ).trim() !== '' ? String(c.ownerQQ).trim() : '';
+  const allowPrivate = (c.allow?.private ?? []).map(String);
+  if (owner && !allowPrivate.includes(owner)) allowPrivate.push(owner);
   return {
     allowGroups: (c.allow?.groups ?? []).map(String),
-    allowPrivate: (c.allow?.private ?? []).map(String),
+    allowPrivate,
     denyGroups: (c.deny?.groups ?? []).map(String),
     denyPrivate: (c.deny?.private ?? []).map(String),
     allowAllWhenEmpty: c.allowAllWhenEmpty === true
