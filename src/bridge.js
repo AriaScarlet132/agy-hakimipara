@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { GEN1_ROLE_LINE_RE, parseRoleSections, roleCharStats, roleSectionReport, selectRoleText } from './role-card.js';
 import { fileURLToPath } from 'node:url';
-import { OneBotClient, ONEBOT_PRESETS, ONEBOT_MODES, normalizeOneBotConfig, probeOneBotConnection, text } from './onebot-client.js';
+import { OneBotClient, ONEBOT_PRESETS, ONEBOT_MODES, normalizeOneBotConfig, probeOneBotConnection, inspectLocalOneBotConfigFile, text } from './onebot-client.js';
 import { unwrap, createTurnCollector } from './turn-collector.js';
 import { AgyApiClient, AGY_EFFORT_OPTIONS, resolveAgyBinary } from './agy-client.js';
 import { CODE_ROOT, ensureRuntimeInitialized } from './runtime-paths.js';
@@ -468,6 +468,16 @@ function presetStatus(name) {
     installed: fs.existsSync(catAgentsMdPath()),
     requiresRestart: false,
   };
+}
+
+function presetPromptWarnings(content) {
+  const s = String(content ?? '');
+  const warns = [];
+  if (s.length < 200) warns.push('沙箱提示词较短，请确认未误删核心安全边界说明');
+  if (!/onebot|qq_send_message|qq_mark_read/i.test(s)) {
+    warns.push('提示词中未见常用 QQ MCP 工具说明（如 qq_send_message / qq_mark_read），二代仿真可能不知如何发言');
+  }
+  return warns;
 }
 
 // 回复审计：agent 回复若命中以下特征（本机路径/凭据），硬性拦截不发送。
@@ -1716,7 +1726,13 @@ async function main() {
         try {
           const listData = await bot.call('fetch_custom_face', { count }, { timeoutMs: 10000 });
           if (Array.isArray(listData)) {
-            fetchedRaw = listData.map((item, idx) => (typeof item === 'string' ? { id: `qqface-${idx}`, url: item } : item));
+            fetchedRaw = listData.map((item, idx) => {
+              if (typeof item === 'string') {
+                const hash = crypto.createHash('sha1').update(item).digest('hex').slice(0, 12);
+                return { id: `qqface-${hash}`, url: item };
+              }
+              return item || { id: `qqface-${idx}` };
+            });
             via = 'fetch_custom_face';
           }
         } catch {}
@@ -3837,13 +3853,19 @@ async function main() {
         return;
       }
       const isSidecarReq = Boolean(req.__isSidecarPort);
-      const SECURITY_HEADERS = {
-        ...(isSidecarReq ? {} : { 'X-Frame-Options': 'DENY' }),
-        'Content-Security-Policy': "default-src 'self' data: blob:; img-src 'self' data: blob: https: http:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'",
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
-        'Referrer-Policy': 'no-referrer'
-      };
+      const SECURITY_HEADERS = isSidecarReq
+        ? {
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer',
+          }
+        : {
+            'X-Frame-Options': 'DENY',
+            'Content-Security-Policy': "default-src 'self' data: blob:; img-src 'self' data: blob: https: http:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'",
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer',
+          };
       const sendJson = (obj, status = 200, { safeError = false } = {}) => {
         // 内部异常只写本机日志；上游错误和文件系统错误可能含路径、响应体或堆栈。
         if (status >= 500 && obj?.ok === false && !safeError) {
@@ -4065,7 +4087,7 @@ async function main() {
           return;
         }
         const origin = req.headers['origin'];
-        if (origin && !(isSidecarReq && String(origin).startsWith('plugin://'))) {
+        if (origin && !isSidecarReq) {
           let originHost = '';
           try { originHost = new URL(String(origin)).host; } catch {}
           if (![`127.0.0.1:${boundPort}`, `localhost:${boundPort}`, `[::1]:${boundPort}`].includes(originHost)) {
@@ -4306,6 +4328,12 @@ async function main() {
           sendJson(probeRes);
           return;
         }
+        if (req.method === 'POST' && url.pathname === '/api/onebot/import-local') {
+          const body = await readBody();
+          const detected = inspectLocalOneBotConfigFile(body.path ?? '');
+          sendJson(detected, detected.ok ? 200 : 404);
+          return;
+        }
         if (req.method === 'GET' && url.pathname === '/api/onebot/contacts') {
           if (!bot.isConnected && !cfg.onebot?.httpUrl) {
             sendJson({ ok: false, connected: false, error: 'OneBot 机器人尚未连接，请先完成第 2 步连接后再拉取群与好友列表' });
@@ -4453,7 +4481,7 @@ async function main() {
           const rs = readRoleState();
           if (body.role && typeof body.role === 'string') {
             const name = sanitizeRoleName(body.role);
-            if (!fs.existsSync(path.join(ROOT, 'roles', name + '.md'))) {
+            if (!fs.existsSync(roleFilePath(name))) {
               sendJson({ ok: false, error: `角色「${name}」不存在（roles/${name}.md）` }, 400);
               return;
             }

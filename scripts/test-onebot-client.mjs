@@ -11,6 +11,7 @@ import {
   ONEBOT_PRESETS,
   normalizeOneBotConfig,
   probeOneBotConnection,
+  inspectLocalOneBotConfigFile,
   text,
   at,
   reply,
@@ -246,8 +247,11 @@ async function test(name, fn) {
 
 console.log('Running OneBot v11 protocol & bridge E2E tests...');
 
-await test('segment builders & config normalization', async () => {
-  assert.ok(ONEBOT_PRESETS.length >= 5);
+await test('segment builders, OpenQQ & SnowLuma presets, and local config file importer', async () => {
+  const presetIds = ONEBOT_PRESETS.map((p) => p.id);
+  assert.ok(presetIds.includes('openqq-reverse'), 'missing openqq-reverse preset');
+  assert.ok(presetIds.includes('openqq-forward'), 'missing openqq-forward preset');
+  assert.ok(presetIds.includes('snowluma-forward'), 'missing snowluma-forward preset');
   assert.deepEqual(text('喵'), [{ type: 'text', data: { text: '喵' } }]);
   assert.deepEqual(at(10001), [{ type: 'at', data: { qq: '10001' } }]);
   assert.deepEqual(reply(88), [{ type: 'reply', data: { id: '88' } }]);
@@ -256,6 +260,50 @@ await test('segment builders & config normalization', async () => {
   const norm = normalizeOneBotConfig({ mode: 'ws-reverse', reversePath: 'onebot/v11/ws/' });
   assert.equal(norm.mode, 'ws-reverse');
   assert.equal(norm.reversePath, '/onebot/v11/ws');
+
+  // Verify OpenQQ config/openqq.json & SnowLuma config/onebot_*.json read-only importer
+  const tmpCfgRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'onebot-import-test-'));
+  try {
+    const oqqDir = path.join(tmpCfgRoot, 'mock-openqq');
+    fs.mkdirSync(path.join(oqqDir, 'config'), { recursive: true });
+    fs.writeFileSync(
+      path.join(oqqDir, 'config', 'openqq.json'),
+      JSON.stringify({
+        version: 1,
+        qqRoot: 'C:\\Program Files\\Tencent\\QQNT',
+        webPort: 17860,
+        accessToken: 'openqq-test-token-123456',
+        ws: { enabled: true, host: '127.0.0.1', port: 3001 },
+        reverseWs: [],
+        http: { enabled: true, host: '127.0.0.1', port: 5700 },
+        httpPost: [],
+      }),
+      'utf8'
+    );
+    const oqqDetected = inspectLocalOneBotConfigFile(oqqDir);
+    assert.equal(oqqDetected.ok, true);
+    assert.equal(oqqDetected.framework, 'OpenQQ');
+    assert.equal(oqqDetected.mode, 'hybrid');
+    assert.equal(oqqDetected.wsUrl, 'ws://127.0.0.1:3001');
+    assert.equal(oqqDetected.httpUrl, 'http://127.0.0.1:5700');
+    assert.equal(oqqDetected.accessToken, 'openqq-test-token-123456');
+
+    const slDir = path.join(tmpCfgRoot, 'mock-sl');
+    fs.mkdirSync(path.join(slDir, 'config'), { recursive: true });
+    fs.writeFileSync(
+      path.join(slDir, 'config', 'onebot_10001.json'),
+      JSON.stringify({ ws_port: 3001, http_port: 3000, access_token: 'sl-test-token-987' }),
+      'utf8'
+    );
+    const slDetected = inspectLocalOneBotConfigFile(slDir);
+    assert.equal(slDetected.ok, true);
+    assert.equal(slDetected.preset, 'snowluma-forward');
+    assert.equal(slDetected.mode, 'hybrid');
+    assert.equal(slDetected.httpUrl, 'http://127.0.0.1:3000');
+    assert.equal(slDetected.accessToken, 'sl-test-token-987');
+  } finally {
+    fs.rmSync(tmpCfgRoot, { recursive: true, force: true });
+  }
 });
 
 await test('Forward WebSocket + Bearer Token + Event middleware + probeOneBotConnection', async () => {
@@ -477,6 +525,40 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
     const proxyJson = await proxyRes.json();
     assert.equal(proxyJson.ok, true);
     assert.equal(proxyJson.data.nickname, '测试小猫');
+
+    // 5. Verify Sidecar Webview POST (with custom Origin like vscode-webview://) for role switch, role edit & sim-prompt
+    const simPromptRes = await fetch(`http://127.0.0.1:${sidecarPort}/api/preset/sim-prompt?preset=qq-chat-v2`, {
+      headers: { 'x-console-token': consoleToken },
+    });
+    const simPromptJson = await simPromptRes.json();
+    assert.equal(simPromptJson.ok, true);
+    assert.ok(simPromptJson.content.length > 100);
+
+    const roleSwitchRes = await fetch(`http://127.0.0.1:${sidecarPort}/api/role`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-console-token': consoleToken,
+        Origin: 'vscode-webview://antigravity-sidecar-panel',
+      },
+      body: JSON.stringify({ role: '傲娇助手' }),
+    });
+    const roleSwitchJson = await roleSwitchRes.json();
+    assert.equal(roleSwitchJson.ok, true);
+    assert.equal(roleSwitchJson.role, '傲娇助手');
+
+    const roleUpdateRes = await fetch(`http://127.0.0.1:${sidecarPort}/api/roles/update`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-console-token': consoleToken,
+        Origin: 'vscode-webview://antigravity-sidecar-panel',
+      },
+      body: JSON.stringify({ name: '傲娇助手', content: '# 傲娇助手\n- 性格：测试更新成功！' }),
+    });
+    const roleUpdateJson = await roleUpdateRes.json();
+    assert.equal(roleUpdateJson.ok, true);
+    assert.ok(fs.readFileSync(path.join(tmpDataDir, 'roles', '傲娇助手.md'), 'utf8').includes('测试更新成功'));
   } finally {
     peer?.close();
     child.kill();

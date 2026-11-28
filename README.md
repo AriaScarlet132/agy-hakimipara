@@ -1,7 +1,7 @@
 # 🐱 Antigravity QQ 猫猫 (antigravity-qq-cat)
 
 > **在 Google Antigravity 客户端里养一只真正像群友的 Gemini QQ 猫猫**  
-> 原生插件侧边栏控制台 · 零第三方私有组件 · 支持 **NapCatQQ / LLOneBot / Lagrange.OneBot** 等任意标准 **OneBot v11** 机器人
+> 原生插件侧边栏控制台 · 零第三方私有组件 · 支持 **NapCatQQ / OpenQQ / SnowLuma / LLOneBot / Lagrange.OneBot** 等任意标准 **OneBot v11** 机器人
 
 ---
 
@@ -75,9 +75,10 @@ npm start
 3. 回到猫猫控制台点击 **「保存并立即重连」**，1~3 秒内顶部状态灯即变为绿色 **「已连接：猫猫昵称 (QQ号)」**。
 
 > **其他框架同样开箱即用**：
+> - **[OpenQQ (`feijx3/OpenQQ`)](https://github.com/feijx3/OpenQQ)**：原生支持「OpenQQ · 反向 WebSocket」（在 `127.0.0.1:17860` WebUI 或 `config/openqq.json` 的 `reverseWs` 添加 `ws://127.0.0.1:3120/onebot/v11/ws`）与「OpenQQ · 正向 WebSocket」（`3001` 端口，可选 HTTP `5700` 端口），支持一键从 `openqq.json` 导入 16+ 位令牌。
+> - **SnowLuma**：本仓库不打包任何私有组件，但支持通过标准 OneBot v11 协议连接你本机自行运行的 SnowLuma（预设 `WS 3001 + HTTP 3000`），并支持从 `config/onebot_*.json` 一键导入令牌。
 > - **LLOneBot / LuckyLilliaBot**：QQ 设置 → LLOneBot → 开启反向 WebSocket，填入 `ws://127.0.0.1:3120/onebot/v11/ws`。
 > - **Lagrange.OneBot**：在 `appsettings.json` 的 `Implementations` 中添加 `ReverseWebSocket`（`Host: 127.0.0.1`, `Port: 3120`, `Suffix: /onebot/v11/ws`）。
-> - **正向 WS / HTTP 模式**：切换连接模式为 `正向 WebSocket` 或 `正向 WS + HTTP`，填入机器人的 `ws://127.0.0.1:3001` 与 `http://127.0.0.1:3000`，点击 **「测试连接」** 即可校验。
 
 ### 第 2 步：一键勾选放行群聊与主人 QQ
 

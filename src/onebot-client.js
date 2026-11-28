@@ -18,6 +18,9 @@
  *      WebSocket 接收实时事件并优先调用动作，失败或未就绪时自动回退至 HTTP POST /<action>。
  */
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
@@ -121,6 +124,54 @@ export const ONEBOT_PRESETS = [
     steps: [
       '在 Lagrange.OneBot 的 appsettings.json 中配置 Type: "ForwardWebSocket"，Port: 8081。',
       '在下方填写 ws://127.0.0.1:8081 与对应的 Access Token，点击「保存并立即重连」。',
+    ],
+  },
+  {
+    id: 'openqq-reverse',
+    framework: 'OpenQQ',
+    badge: '原生轻量',
+    title: 'OpenQQ · 反向 WebSocket',
+    mode: 'ws-reverse',
+    wsUrl: 'ws://127.0.0.1:3001',
+    httpUrl: '',
+    reversePath: '/onebot/v11/ws',
+    summary: '接入 feijx3/OpenQQ（C++ 原生启动器 OneBot v11 桥接），在 OpenQQ WebUI (17860) 或 openqq.json 添加反向 WS 即可连入。',
+    steps: [
+      '在 OpenQQ 目录运行 npm run webui（默认 http://127.0.0.1:17860）或编辑 config/openqq.json。',
+      '在「反向 WebSocket (reverseWs)」新增一项：url 填 ws://127.0.0.1:3120/onebot/v11/ws（注意 URL 不要带 ? 参数，令牌单独填在 token 字段）。',
+      '运行 OpenQQ 的 npm start 登录 QQ，出现「QQ 会话就绪」后 1~3 秒自动连入本面板。',
+    ],
+  },
+  {
+    id: 'openqq-forward',
+    framework: 'OpenQQ',
+    badge: '直连 3001',
+    title: 'OpenQQ · 正向 WebSocket',
+    mode: 'ws',
+    wsUrl: 'ws://127.0.0.1:3001',
+    httpUrl: 'http://127.0.0.1:5700',
+    reversePath: '/onebot/v11/ws',
+    summary: '主动连接 OpenQQ 默认开启的正向 WebSocket（3001 端口，可选 HTTP 5700）；支持一键从 config/openqq.json 读取令牌。',
+    steps: [
+      '确认 OpenQQ 已启动且正向 WebSocket 已启用（默认 127.0.0.1:3001；若额外开启了 HTTP 服务可切为「正向 WS + HTTP」使用 5700 端口）。',
+      '点击下方「📂 从本机配置文件导入」选择 OpenQQ 目录或 config/openqq.json 自动填入 16+ 位 accessToken（也可手动粘贴）。',
+      '点击「测试连接状态」验证通过后，点击「保存并立即重连」。',
+    ],
+  },
+  {
+    id: 'snowluma-forward',
+    framework: 'SnowLuma',
+    badge: '兼容原配置',
+    title: 'SnowLuma · 正向 WS + HTTP',
+    mode: 'hybrid',
+    wsUrl: 'ws://127.0.0.1:3001',
+    httpUrl: 'http://127.0.0.1:3000',
+    reversePath: '/onebot/v11/ws',
+    summary: '通过标准 OneBot v11 协议连接本机已运行的 SnowLuma（WS 3001 + HTTP 3000），支持一键导入 config/onebot_*.json 令牌。',
+    steps: [
+      '先自行启动本机已安装的 SnowLuma 并登录 QQ，确认正向 WebSocket（3001）与 HTTP API（3000）处于开启状态。',
+      '点击下方「📂 从本机配置文件导入」填入 SnowLuma 目录（或自动扫描），自动提取 config/onebot_<QQ号>.json 中的令牌。',
+      '点击「测试连接状态」确认在线后，点击「保存并立即重连」。',
     ],
   },
   {
@@ -1268,4 +1319,157 @@ export async function probeOneBotConnection(candidate = {}, currentBot = null) {
   } finally {
     temp.close(1000, 'probe-done');
   }
+}
+
+/**
+ * 只读解析本机已安装的 OneBot 框架配置文件（支持 OpenQQ / SnowLuma / LLOneBot / Lagrange）。
+ * 仅在操作者于控制台主动点击「从本机配置文件导入」时运行，不修改外部文件，也不将任何路径写入代码库。
+ */
+export function inspectLocalOneBotConfigFile(customPath = '') {
+  const candidates = [];
+  const trimmed = String(customPath ?? '').trim().replace(/^["']|["']$/g, '');
+
+  const pushIfFile = (p) => {
+    try {
+      const abs = path.resolve(p);
+      if (fs.existsSync(abs) && fs.statSync(abs).isFile()) candidates.push(abs);
+    } catch {}
+  };
+
+  const scanDirForConfigs = (dir) => {
+    try {
+      const abs = path.resolve(dir);
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) return;
+      pushIfFile(path.join(abs, 'config', 'openqq.json'));
+      pushIfFile(path.join(abs, 'openqq.json'));
+      pushIfFile(path.join(abs, 'appsettings.json'));
+      const cfgSub = path.join(abs, 'config');
+      if (fs.existsSync(cfgSub) && fs.statSync(cfgSub).isDirectory()) {
+        const onebotFiles = fs.readdirSync(cfgSub)
+          .filter((f) => /^onebot.*\.json$/i.test(f))
+          .map((f) => path.join(cfgSub, f))
+          .sort((a, b) => (fs.statSync(b).mtimeMs || 0) - (fs.statSync(a).mtimeMs || 0));
+        for (const f of onebotFiles) pushIfFile(f);
+      }
+      const rootOnebot = fs.readdirSync(abs)
+        .filter((f) => /^onebot.*\.json$/i.test(f))
+        .map((f) => path.join(abs, f))
+        .sort((a, b) => (fs.statSync(b).mtimeMs || 0) - (fs.statSync(a).mtimeMs || 0));
+      for (const f of rootOnebot) pushIfFile(f);
+    } catch {}
+  };
+
+  if (trimmed) {
+    pushIfFile(trimmed);
+    scanDirForConfigs(trimmed);
+  } else {
+    const home = os.homedir();
+    const commonRoots = [
+      path.join(home, 'OpenQQ'),
+      path.join(home, 'Desktop', 'OpenQQ'),
+      path.join(home, 'Downloads', 'OpenQQ'),
+      path.join(home, 'SnowLuma'),
+      path.join(home, 'Desktop', 'SnowLuma'),
+      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'SnowLuma') : '',
+      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'SnowLuma') : '',
+      process.env.APPDATA ? path.join(process.env.APPDATA, 'SnowLuma') : '',
+    ].filter(Boolean);
+    if (process.platform === 'win32') {
+      for (const drive of ['C:', 'D:', 'E:', 'F:']) {
+        commonRoots.push(
+          `${drive}\\OpenQQ`,
+          `${drive}\\Programs\\OpenQQ`,
+          `${drive}\\SnowLuma`,
+          `${drive}\\Programs\\SnowLuma`,
+          `${drive}\\Program Files\\SnowLuma`,
+        );
+      }
+    }
+    for (const r of commonRoots) scanDirForConfigs(r);
+  }
+
+  for (const file of candidates) {
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object') continue;
+    const baseName = path.basename(file).toLowerCase();
+
+    // 1) OpenQQ: config/openqq.json
+    if (baseName === 'openqq.json' || (parsed.version === 1 && parsed.ws && typeof parsed.qqRoot === 'string')) {
+      const wsHost = parsed.ws?.host === '0.0.0.0' ? '127.0.0.1' : (parsed.ws?.host || '127.0.0.1');
+      const wsPort = Number(parsed.ws?.port) || 3001;
+      const httpEnabled = Boolean(parsed.http?.enabled);
+      const httpHost = parsed.http?.host === '0.0.0.0' ? '127.0.0.1' : (parsed.http?.host || '127.0.0.1');
+      const httpPort = Number(parsed.http?.port) || 5700;
+      const wsEnabled = parsed.ws?.enabled !== false;
+      return {
+        ok: true,
+        framework: 'OpenQQ',
+        preset: wsEnabled ? 'openqq-forward' : 'openqq-reverse',
+        mode: wsEnabled ? (httpEnabled ? 'hybrid' : 'ws') : 'ws-reverse',
+        wsUrl: `ws://${wsHost}:${wsPort}`,
+        httpUrl: httpEnabled ? `http://${httpHost}:${httpPort}` : '',
+        accessToken: String(parsed.accessToken ?? '').trim(),
+        fileName: path.basename(file),
+      };
+    }
+
+    // 2) Lagrange.OneBot: appsettings.json
+    if (Array.isArray(parsed.Implementations)) {
+      const fwd = parsed.Implementations.find((x) => x?.Type === 'ForwardWebSocket');
+      const rev = parsed.Implementations.find((x) => x?.Type === 'ReverseWebSocket');
+      const impl = fwd || rev || parsed.Implementations[0] || {};
+      const host = (!impl.Host || impl.Host === '0.0.0.0') ? '127.0.0.1' : impl.Host;
+      const port = Number(impl.Port) || 8081;
+      const suffix = String(impl.Suffix || '').trim();
+      return {
+        ok: true,
+        framework: 'Lagrange.OneBot',
+        preset: fwd ? 'lagrange-forward' : 'lagrange-reverse',
+        mode: fwd ? 'ws' : 'ws-reverse',
+        wsUrl: `ws://${host}:${port}${suffix && suffix !== '/' ? suffix : ''}`,
+        httpUrl: '',
+        reversePath: !fwd && suffix ? suffix : '/onebot/v11/ws',
+        accessToken: String(impl.AccessToken ?? '').trim(),
+        fileName: path.basename(file),
+      };
+    }
+
+    // 3) SnowLuma / LLOneBot / NapCat onebot_*.json
+    const obNode = parsed.onebot && typeof parsed.onebot === 'object' ? parsed.onebot : parsed;
+    const tok = String(
+      obNode.access_token ?? obNode.accessToken ?? obNode.token ?? parsed.token ?? ''
+    ).trim();
+    const wsPort = Number(
+      obNode.ws_port ?? obNode.wsPort ?? obNode.websocket_port ?? obNode?.ws?.port ?? 3001
+    ) || 3001;
+    const httpPort = Number(
+      obNode.http_port ?? obNode.httpPort ?? obNode?.http?.port ?? 3000
+    ) || 3000;
+    const wsUrlExplicit = typeof obNode.ws_url === 'string' ? obNode.ws_url : (typeof obNode.wsUrl === 'string' ? obNode.wsUrl : '');
+    const httpUrlExplicit = typeof obNode.http_url === 'string' ? obNode.http_url : (typeof obNode.httpUrl === 'string' ? obNode.httpUrl : '');
+    if (baseName.startsWith('onebot') || tok || obNode.ws_port || obNode.http_port) {
+      return {
+        ok: true,
+        framework: 'SnowLuma / OneBot',
+        preset: 'snowluma-forward',
+        mode: 'hybrid',
+        wsUrl: wsUrlExplicit || `ws://127.0.0.1:${wsPort}`,
+        httpUrl: httpUrlExplicit || `http://127.0.0.1:${httpPort}`,
+        accessToken: tok,
+        fileName: path.basename(file),
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    error: trimmed
+      ? '未在该路径下找到可识别的配置文件（支持 OpenQQ 的 openqq.json、SnowLuma/LLOneBot 的 onebot_*.json、Lagrange 的 appsettings.json）'
+      : '未在默认目录扫描到配置文件，请在输入框粘贴你的机器人安装目录或配置文件路径后再点导入',
+  };
 }

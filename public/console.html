@@ -2344,6 +2344,62 @@ button:active:not(:disabled) {
     font-weight: 700;
     margin-right: 6px;
   }
+  .persona-item {
+    cursor: pointer;
+    position: relative;
+    transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  }
+  .persona-item.editing {
+    outline: 2px solid var(--accent, #6366f1);
+    outline-offset: 1px;
+  }
+  .persona-item-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+    width: 100%;
+  }
+  .persona-item-actions button {
+    padding: 4px 10px;
+    font-size: 11.5px;
+    border-radius: 7px;
+  }
+  .cat-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: rgba(15, 23, 42, 0.55);
+    backdrop-filter: blur(3px);
+    display: grid;
+    place-items: center;
+    padding: 16px;
+  }
+  .cat-modal-backdrop[hidden] {
+    display: none !important;
+  }
+  .cat-modal-card {
+    width: min(420px, calc(100vw - 32px));
+    background: var(--card, #1e293b);
+    color: var(--fg, #e2e8f0);
+    border: 1px solid var(--card-border, rgba(148, 163, 184, 0.28));
+    border-radius: 14px;
+    padding: 18px 20px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+  }
+  .cat-modal-title {
+    font-size: 14.5px;
+    font-weight: 600;
+    margin: 0 0 10px;
+    white-space: pre-wrap;
+    line-height: 1.5;
+  }
+  .cat-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 14px;
+  }
 
 </style>
 </head>
@@ -2384,7 +2440,7 @@ button:active:not(:disabled) {
       <div id="onboardingQuickBanner" class="onboarding-banner" data-page="overview" hidden>
         <div>
           <strong id="onboardingBannerTitle">🐾 欢迎在反重力客户端养猫！还差一步即可开始聊天</strong>
-          <p id="onboardingBannerDesc">前往「机器人接入」页面，选择 NapCat / LLOneBot / Lagrange 一键连接并勾选允许发言的 QQ 群。</p>
+          <p id="onboardingBannerDesc">前往「机器人接入」页面，选择 NapCat / OpenQQ / SnowLuma / LLOneBot / Lagrange 一键连接并勾选允许发言的 QQ 群。</p>
         </div>
         <button type="button" class="primary" data-view="onboarding">打开接入向导 →</button>
       </div>
@@ -2429,12 +2485,22 @@ button:active:not(:disabled) {
             <div class="ob-copy-box">
               <code id="obReverseUrlText">ws://127.0.0.1:3120/onebot/v11/ws</code>
               <button type="button" class="small" id="obCopyReverseBtn">复制地址</button>
+              <button type="button" class="small" id="obCopyOpenqqJsonBtn" hidden>复制 OpenQQ reverseWs 片段</button>
             </div>
             <div class="row" style="margin-top:8px">
               <label for="obReversePath" style="flex:0 0 auto">自定义路径后缀</label>
               <input type="text" id="obReversePath" placeholder="/onebot/v11/ws" style="max-width:260px">
               <span class="meta">默认 <code>/onebot/v11/ws</code>，通常保持默认即可。</span>
             </div>
+          </div>
+
+          <div style="margin-top:12px;padding:10px 12px;border-radius:10px;border:1px dashed var(--card-border)">
+            <label for="obImportPathInput" style="margin-bottom:4px">📂 一键导入本机已有机器人配置（支持 OpenQQ <code>openqq.json</code> / SnowLuma <code>onebot_*.json</code> / Lagrange <code>appsettings.json</code>）</label>
+            <div class="row" style="flex-wrap:wrap;gap:8px">
+              <input type="text" id="obImportPathInput" placeholder="留空自动扫描常见目录，或粘贴 OpenQQ / SnowLuma 安装目录及配置文件路径" style="flex:1;min-width:240px">
+              <button type="button" class="small" id="obImportLocalBtn">读取并自动填入</button>
+            </div>
+            <div class="meta" id="obImportMsg" style="margin-top:4px">只读解析端口与 Access Token 填入下方表单，不会修改原程序任何文件。</div>
           </div>
 
           <div id="obForwardBox" hidden>
@@ -2598,10 +2664,11 @@ button:active:not(:disabled) {
       </div>
 
       <h3>人格列表 <span class="meta" id="roleListHint"></span></h3>
+      <div class="meta" style="margin-bottom:8px">点击卡片上的「⚡ 启用此人格」即可立即切换生效；点击卡片或「编辑内容」可在下方直接修改并保存。</div>
       <div id="roleList" class="persona-list">加载中…</div>
 
-      <details class="settings-group" open>
-        <summary>编辑人格提示词</summary>
+      <details class="settings-group" id="roleEditorDetails" open>
+        <summary>编辑 / 新建人格提示词</summary>
         <div class="settings-content">
           <div class="meta" id="roleEditorMeta">当前是「新建」模式：填好名称与内容后点「新建人格」。</div>
           <div class="row">
@@ -2614,11 +2681,12 @@ button:active:not(:disabled) {
           <input type="text" id="newRoleName" placeholder="如：猫娘">
           <label>人格提示词（Markdown）</label>
           <textarea id="newRoleContent" class="role-editor" placeholder="- 性格：…&#10;- 说话风格：…&#10;- 背景设定：…"></textarea>
-          <div class="row" style="margin-top:8px">
+          <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+            <button id="roleSaveAndApply" class="primary">保存并设为当前人格</button>
             <button id="roleCreate">新建人格</button>
             <button id="roleDuplicate">另存为副本</button>
             <button id="roleDelete" class="danger">删除</button>
-            <button id="roleFormReset">清空表单</button>
+            <button id="roleFormReset">切回新建模式</button>
             <span class="meta" id="roleCreateMsg"></span>
           </div>
           <div class="meta err" id="roleEditorWarnings"></div>
@@ -2626,14 +2694,14 @@ button:active:not(:disabled) {
       </details>
 
       <details class="settings-group">
-        <summary>切换当前启用的人格</summary>
+        <summary>手动按名称切换或清空当前人格</summary>
         <div class="settings-content">
           <div class="row" style="margin-top:10px">
-            <input type="text" id="roleInput" placeholder="选择已有角色或输入新角色名">
-            <button id="roleSet">设置</button>
-            <button id="roleClear">清除</button>
+            <input type="text" id="roleInput" placeholder="选择已有角色或输入角色名">
+            <button id="roleSet">设为当前人格</button>
+            <button id="roleClear">停用人格（清除）</button>
           </div>
-          <div class="meta">清空当前人格后，AI 只按「仿真提示词」行动，不扮演任何角色。</div>
+          <div class="meta">停用当前人格后，AI 只按「仿真提示词」行动，不扮演特定角色卡。</div>
         </div>
       </details>
 
@@ -3414,19 +3482,94 @@ button:active:not(:disabled) {
   }
 })();
 
+// 内嵌异步模态对话框（兼容 Antigravity 客户端 Webview 沙箱，替代原生被禁用的 confirm/prompt/alert）
+function ensureCatModalDom() {
+  let backdrop = document.getElementById('catModalBackdrop');
+  if (backdrop) return backdrop;
+  backdrop = document.createElement('div');
+  backdrop.id = 'catModalBackdrop';
+  backdrop.className = 'cat-modal-backdrop';
+  backdrop.hidden = true;
+  backdrop.innerHTML = `
+    <div class="cat-modal-card" role="dialog" aria-modal="true">
+      <div class="cat-modal-title" id="catModalTitle"></div>
+      <div id="catModalInputWrap" hidden>
+        <input type="text" id="catModalInput" style="width:100%" autocomplete="off">
+      </div>
+      <div class="cat-modal-actions">
+        <button type="button" id="catModalCancelBtn">取消</button>
+        <button type="button" class="primary" id="catModalOkBtn">确定</button>
+      </div>
+    </div>`;
+  document.body.appendChild(backdrop);
+  return backdrop;
+}
+
+function showCatDialog({ message, mode = 'confirm', defaultValue = '' }) {
+  return new Promise((resolve) => {
+    const backdrop = ensureCatModalDom();
+    const titleEl = document.getElementById('catModalTitle');
+    const wrapEl = document.getElementById('catModalInputWrap');
+    const inputEl = document.getElementById('catModalInput');
+    const cancelBtn = document.getElementById('catModalCancelBtn');
+    const okBtn = document.getElementById('catModalOkBtn');
+
+    titleEl.textContent = String(message ?? '');
+    wrapEl.hidden = mode !== 'prompt';
+    cancelBtn.hidden = mode === 'alert';
+    if (mode === 'prompt') {
+      inputEl.value = String(defaultValue ?? '');
+    }
+    backdrop.hidden = false;
+
+    const cleanup = (result) => {
+      backdrop.hidden = true;
+      okBtn.onclick = null;
+      cancelBtn.onclick = null;
+      inputEl.onkeydown = null;
+      resolve(result);
+    };
+
+    okBtn.onclick = () => cleanup(mode === 'prompt' ? inputEl.value : true);
+    cancelBtn.onclick = () => cleanup(mode === 'prompt' ? null : false);
+    inputEl.onkeydown = (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); okBtn.click(); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); cancelBtn.click(); }
+    };
+    setTimeout(() => {
+      if (mode === 'prompt') { inputEl.focus(); inputEl.select(); }
+      else okBtn.focus();
+    }, 10);
+  });
+}
+
+function uiConfirm(message) { return showCatDialog({ message, mode: 'confirm' }); }
+function uiPrompt(message, defaultValue = '') { return showCatDialog({ message, mode: 'prompt', defaultValue }); }
+function uiAlert(message) {
+  if (typeof showConsoleToast === 'function') {
+    showConsoleToast(String(message ?? ''));
+    return Promise.resolve(true);
+  }
+  return showCatDialog({ message, mode: 'alert' });
+}
+
 async function api(path, method, body, _retried = 0) {
   const headers = body ? {'content-type':'application/json'} : {};
   const sidecarBoot = window.__CAT_SIDECAR__ || null;
   const token = (sidecarBoot && sidecarBoot.consoleToken) || localStorage.getItem('consoleToken');
   if (token) headers['x-console-token'] = token;
   if (sidecarBoot && sidecarBoot.sidecarToken) headers['x-sidecar-token'] = sidecarBoot.sidecarToken;
-  const res = await fetch(path, { method: method || 'GET', headers, body: body ? JSON.stringify(body) : undefined });
+  const relPath = String(path || '').startsWith('/') ? String(path).replace(/^\/+/, '') : String(path || '');
+  const fetchFn = (window.sidecar && typeof window.sidecar.fetch === 'function')
+    ? window.sidecar.fetch.bind(window.sidecar)
+    : window.fetch.bind(window);
+  const res = await fetchFn(relPath, { method: method || 'GET', headers, body: body ? JSON.stringify(body) : undefined });
   if (res.status === 401) {
     if (_retried >= 2) {
       localStorage.removeItem('consoleToken');
       throw new Error('未授权');
     }
-    const t = prompt('请输入控制台访问令牌：');
+    const t = await uiPrompt('请输入控制台访问令牌：', '');
     if (t) {
       localStorage.setItem('consoleToken', t.trim());
       return api(path, method, body, _retried + 1);
@@ -3434,7 +3577,12 @@ async function api(path, method, body, _retried = 0) {
     localStorage.removeItem('consoleToken');
     throw new Error('未授权');
   }
-  return res.json();
+  const textBody = await res.text();
+  try {
+    return textBody ? JSON.parse(textBody) : { ok: res.ok };
+  } catch {
+    return { ok: false, error: `HTTP ${res.status}: ${textBody.slice(0, 160)}` };
+  }
 }
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 // 上游静默时长的人话渲染：只用于 OneBot 网关 健康提示（秒 / 分钟 / 小时）。
@@ -3536,10 +3684,10 @@ async function saveMode(mode) {
     // 桥接会把模式写穿到 DSH 设置；写穿失败时本地值会在下一次 5 秒轮询被覆盖回滚。
     // 不提示的话用户只会看到「刚切过去又自己变回来了」，无从判断原因。
     if (r.dshSynced === false) {
-      alert('模式已写入本地，但未能同步到 DSH 设置（DSH 未运行？）——\n下一次轮询（约 5 秒）会把模式改回去。请检查 DSH 与桥接日志。');
+      uiAlert('模式已写入本地，但未能同步到 DSH 设置（DSH 未运行？）——\n下一次轮询（约 5 秒）会把模式改回去。请检查 DSH 与桥接日志。');
     }
   } else {
-    alert(r.error || '切换失败');
+    uiAlert(r.error || '切换失败');
   }
   return r;
 }
@@ -3579,25 +3727,60 @@ function updateRoleEditorWarnings() {
   document.getElementById('roleEditorWarnings').textContent = warns.length ? '⚠️ ' + warns.join('；') : '';
 }
 
-async function openRoleForEdit(name) {
+async function openRoleForEdit(name, { scrollToEditor = false } = {}) {
   setRoleMsg('读取中…');
-  const res = await api('/api/roles/content?name=' + encodeURIComponent(name));
-  if (!res.ok) { setRoleMsg(res.error || '读取失败', false); return; }
-  document.getElementById('newRoleName').value = name;
-  document.getElementById('newRoleContent').value = res.content;
-  roleEditorState = { mode: 'edit', name };
-  renderRoleEditor();
-  updateRoleEditorWarnings();
-  setRoleMsg(`已载入「${name}」（${res.chars} 字符）`, true);
+  try {
+    const res = await api('/api/roles/content?name=' + encodeURIComponent(name));
+    if (!res.ok) { setRoleMsg(res.error || '读取失败', false); return; }
+    document.getElementById('newRoleName').value = name;
+    document.getElementById('newRoleContent').value = res.content;
+    const roleInp = document.getElementById('roleInput');
+    if (roleInp) roleInp.value = name;
+    roleEditorState = { mode: 'edit', name };
+    renderRoleEditor();
+    updateRoleEditorWarnings();
+    const details = document.getElementById('roleEditorDetails');
+    if (details) details.open = true;
+    document.querySelectorAll('#roleList .persona-item').forEach((el) => {
+      el.classList.toggle('editing', el.dataset.roleName === name);
+    });
+    setRoleMsg(`已载入「${name}」（${res.chars} 字符），修改后点左侧按钮保存`, true);
+    if (scrollToEditor && details) {
+      details.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      document.getElementById('newRoleContent').focus({ preventScroll: true });
+    }
+  } catch (err) {
+    setRoleMsg('读取失败：' + (err?.message ?? err), false);
+  }
+}
+
+async function applyActiveRole(name) {
+  try {
+    const r = await api('/api/role', 'POST', { role: name || null });
+    if (!r.ok) {
+      setRoleMsg('❌ ' + (r.error || '切换人格失败'), false);
+      showConsoleToast('❌ ' + (r.error || '切换人格失败'));
+      return false;
+    }
+    const msg = name ? `✅ 已启用人格「${name}」（下一条消息生效）` : '✅ 已停用角色扮演';
+    setRoleMsg(msg, true);
+    showConsoleToast(msg);
+    await Promise.all([refreshRoles(), refresh()]);
+    return true;
+  } catch (err) {
+    setRoleMsg('❌ ' + (err?.message ?? err), false);
+    return false;
+  }
 }
 
 function resetRoleForm() {
   document.getElementById('newRoleName').value = '';
   document.getElementById('newRoleContent').value = '';
   roleEditorState = { mode: 'new', name: '' };
+  document.querySelectorAll('#roleList .persona-item').forEach((el) => el.classList.remove('editing'));
   renderRoleEditor();
   updateRoleEditorWarnings();
-  setRoleMsg('');
+  setRoleMsg('已切回新建人格模式');
 }
 
 async function refreshRoles() {
@@ -3617,29 +3800,30 @@ async function refreshRoles() {
     if (!roleCache.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-state';
-      empty.innerHTML = '<strong>还没有人格</strong><p>在「编辑人格提示词」里填名称与内容，点「新建人格」创建第一个。</p>';
+      empty.innerHTML = '<strong>还没有人格</strong><p>在「编辑 / 新建人格提示词」里填名称与内容，点「新建人格」创建第一个。</p>';
       box.appendChild(empty);
     }
     for (const role of roleCache) {
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'persona-item' + (role.name === r.current ? ' active' : '');
-      item.setAttribute('aria-pressed', String(role.name === r.current));
+      const isCurrent = role.name === r.current;
+      const isEditing = roleEditorState.mode === 'edit' && roleEditorState.name === role.name;
+      const item = document.createElement('div');
+      item.className = 'persona-item' + (isCurrent ? ' active' : '') + (isEditing ? ' editing' : '');
+      item.dataset.roleName = role.name;
       const head = document.createElement('span');
       head.className = 'persona-item-head';
       const title = document.createElement('strong');
       title.textContent = role.name;
       head.appendChild(title);
-      if (role.name === r.current) {
+      if (isCurrent) {
         const badge = document.createElement('span');
         badge.className = 'persona-badge';
-        badge.textContent = '启用中';
+        badge.textContent = '✓ 当前启用中';
         head.appendChild(badge);
       }
       if (role.truncated) {
         const badge = document.createElement('span');
         badge.className = 'persona-badge warn';
-        badge.textContent = `超出上限`;
+        badge.textContent = '超出上限';
         badge.title = `按模式筛选后仍有超出：二代 ${role.charsV2} 字符 / 一代 ${role.charsV1} 字符，上限 ${roleInjectMax}`;
         head.appendChild(badge);
       }
@@ -3656,13 +3840,39 @@ async function refreshRoles() {
         ? `按模式注入：二代 ${role.injectedV2} / 一代 ${role.injectedV1} 字符`
         : `注入 ${role.injectedV2 ?? role.chars} 字符`;
       meta.textContent = `共 ${role.chars} 字符 · ${injection}${role.excerpt ? ' · ' + role.excerpt : ''}`;
-      item.append(head, meta);
-      item.addEventListener('click', () => openRoleForEdit(role.name));
+
+      const actions = document.createElement('div');
+      actions.className = 'persona-item-actions';
+      const applyBtn = document.createElement('button');
+      applyBtn.type = 'button';
+      applyBtn.className = isCurrent ? 'small' : 'small primary';
+      applyBtn.textContent = isCurrent ? '停用此人格' : '⚡ 启用此人格';
+      applyBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        applyActiveRole(isCurrent ? null : role.name);
+      });
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'small';
+      editBtn.textContent = '✎ 编辑内容';
+      editBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        openRoleForEdit(role.name, { scrollToEditor: true });
+      });
+
+      actions.append(applyBtn, editBtn);
+      item.append(head, meta, actions);
+      item.addEventListener('click', () => openRoleForEdit(role.name, { scrollToEditor: true }));
       box.appendChild(item);
     }
     const hint = document.getElementById('roleListHint');
-    if (hint) hint.textContent = roleCache.length ? `共 ${roleCache.length} 个 · 点任意一个载入编辑` : '';
+    if (hint) hint.textContent = roleCache.length ? `共 ${roleCache.length} 个 · 当前启用：${r.current || '无'}` : '';
     renderRoleEditor();
+    // 首次进入页面时默认预载当前启用角色的内容到编辑器，点开就能直接改
+    if (roleEditorState.mode === 'new' && !document.getElementById('newRoleName').value && r.current && names.includes(r.current)) {
+      void openRoleForEdit(r.current, { scrollToEditor: false });
+    }
   } catch (error) {
     document.getElementById('roleList').textContent = '加载失败：' + (error?.message ?? error);
   }
@@ -3890,9 +4100,9 @@ async function refreshSessions() {
     }
     box.innerHTML = html + '</table>';
     box.querySelectorAll('[data-reset-key]').forEach(btn => btn.addEventListener('click', async () => {
-      if (!confirm('确定清除该会话的上下文？下次消息将开新会话。')) return;
+      if (!(await uiConfirm('确定清除该会话的上下文？下次消息将开新会话。'))) return;
       const r = await api('/api/session/reset', 'POST', { key: btn.dataset.resetKey });
-      alert(r.ok ? '✅ 已清除上下文' : ('❌ ' + (r.error || '失败')));
+      uiAlert(r.ok ? '✅ 已清除上下文' : ('❌ ' + (r.error || '失败')));
       refreshSessions();
     }));
   } catch {}
@@ -3928,34 +4138,48 @@ document.getElementById('closedPreset').addEventListener('change', async () => {
   await saveMode(mode);
 });
 document.getElementById('roleSet').addEventListener('click', async () => {
-  const r = await api('/api/role', 'POST', { role: document.getElementById('roleInput').value.trim() });
-  if (r.ok) refreshRoles(); else alert(r.error || '设置失败');
+  await applyActiveRole(document.getElementById('roleInput').value.trim());
 });
-document.getElementById('roleClear').addEventListener('click', async () => { await api('/api/role', 'POST', { role: null }); refreshRoles(); refresh(); });
-document.getElementById('roleCreate').addEventListener('click', async () => {
+document.getElementById('roleClear').addEventListener('click', async () => {
+  await applyActiveRole(null);
+});
+
+async function saveRoleEditorForm({ applyAfterSave = false } = {}) {
   const name = document.getElementById('newRoleName').value.trim();
   const content = document.getElementById('newRoleContent').value.trim();
   if (!name) { setRoleMsg('请先填人格名', false); return; }
   const editing = roleEditorState.mode === 'edit';
   const exists = roleCache.some((role) => role.name === name);
-  // 编辑模式下改了名字 → 先重命名文件，再保存内容
   if (editing && roleEditorState.name !== name) {
     const renamed = await api('/api/roles/rename', 'POST', { from: roleEditorState.name, to: name });
     if (!renamed.ok) { setRoleMsg('❌ ' + (renamed.error || '重命名失败'), false); return; }
   }
   const endpoint = editing || exists ? '/api/roles/update' : '/api/roles/create';
   const r = await api(endpoint, 'POST', { name, content });
-  setRoleMsg(r.ok ? `✅ 已保存「${name}」` : ('❌ ' + (r.error || '失败')), r.ok);
-  if (r.ok) {
-    roleEditorState = { mode: 'edit', name };
-    document.getElementById('roleEditorWarnings').textContent = (r.warnings || []).length ? '⚠️ ' + r.warnings.join('；') : '';
+  if (!r.ok) {
+    setRoleMsg('❌ ' + (r.error || '保存失败'), false);
+    showConsoleToast('❌ ' + (r.error || '保存失败'));
+    return;
+  }
+  roleEditorState = { mode: 'edit', name };
+  document.getElementById('roleEditorWarnings').textContent = (r.warnings || []).length ? '⚠️ ' + r.warnings.join('；') : '';
+  if (applyAfterSave) {
+    await applyActiveRole(name);
+    setRoleMsg(`✅ 已保存并启用「${name}」`, true);
+  } else {
+    setRoleMsg(`✅ 已保存「${name}」`, true);
+    showConsoleToast(`✅ 已保存人格「${name}」`);
     await refreshRoles();
   }
-});
+}
+
+document.getElementById('roleCreate').addEventListener('click', () => saveRoleEditorForm({ applyAfterSave: false }));
+document.getElementById('roleSaveAndApply').addEventListener('click', () => saveRoleEditorForm({ applyAfterSave: true }));
 document.getElementById('roleDuplicate').addEventListener('click', async () => {
   const source = document.getElementById('newRoleName').value.trim();
   const content = document.getElementById('newRoleContent').value.trim();
-  const target = (prompt('把当前内容另存为新的人格，名称：', source ? source + '-副本' : '') || '').trim();
+  const rawTarget = await uiPrompt('把当前内容另存为新的人格，请输入名称：', source ? source + '-副本' : '');
+  const target = (rawTarget || '').trim();
   if (!target) return;
   const r = await api('/api/roles/create', 'POST', { name: target, content });
   if (!r.ok) { setRoleMsg('❌ ' + (r.error || '另存失败'), false); return; }
@@ -3963,16 +4187,19 @@ document.getElementById('roleDuplicate').addEventListener('click', async () => {
   roleEditorState = { mode: 'edit', name: target };
   renderRoleEditor();
   setRoleMsg(`✅ 已另存为「${target}」`, true);
+  showConsoleToast(`✅ 已另存为「${target}」`);
   refreshRoles();
 });
 document.getElementById('roleDelete').addEventListener('click', async () => {
   const name = document.getElementById('newRoleName').value.trim();
   if (!name) { setRoleMsg('请先选择或填写要删除的人格名', false); return; }
-  if (!confirm(`确定删除人格「${name}」？该操作不可撤销（roles/${name}.md）。`)) return;
+  if (!(await uiConfirm(`确定删除人格「${name}」？该操作不可撤销（roles/${name}.md）。`))) return;
   const r = await api('/api/roles/delete', 'POST', { name });
   if (!r.ok) { setRoleMsg('❌ ' + (r.error || '删除失败'), false); return; }
   resetRoleForm();
-  setRoleMsg(r.clearedCurrent ? `已删除「${name}」，并清除了当前启用的人格` : `已删除「${name}」`, true);
+  const msg = r.clearedCurrent ? `已删除「${name}」，并停用了该人格` : `已删除「${name}」`;
+  setRoleMsg(msg, true);
+  showConsoleToast(msg);
   refreshRoles();
   refresh();
 });
@@ -3982,7 +4209,7 @@ document.getElementById('newRoleContent').addEventListener('input', updateRoleEd
 // ── 仿真提示词 ──────────────────────────────────────────────────────────────
 document.getElementById('simPromptEdit').addEventListener('click', () => {
   setSimEditing(true);
-  setSimMsg('编辑中：改完点「保存沙箱提示词」。保存会先备份，并做 YAML 与安全不变量校验。');
+  setSimMsg('编辑中：改完点「保存沙箱提示词」。保存前会自动备份到 state/preset-backups/。');
 });
 document.getElementById('simPromptCancel').addEventListener('click', () => {
   document.getElementById('simPromptText').value = simPromptOriginal;
@@ -3992,27 +4219,29 @@ document.getElementById('simPromptCancel').addEventListener('click', () => {
 document.getElementById('simPromptPreset').addEventListener('change', () => { refreshSimPrompt(); });
 document.getElementById('simPromptSave').addEventListener('click', async () => {
   const content = document.getElementById('simPromptText').value;
-  if (!confirm('保存会改写该代预设的源文件并同步到 DSH 的 preset 目录（新会话生效，进行中的会话需重置或重启 DSH）。确定继续？')) return;
+  if (!(await uiConfirm('确定保存猫猫沙箱提示词（cat-workspace/AGENTS.md）？保存前会自动备份原文件，下一轮对话即生效。'))) return;
   setSimMsg('保存中…');
   const r = await api('/api/preset/sim-prompt', 'POST', { preset: simPromptPreset, content });
   if (!r.ok) { setSimMsg('❌ ' + (r.error || '保存失败'), false); return; }
   if (r.unchanged) {
     simPromptOriginal = content;
     setSimEditing(false);
-    setSimMsg('内容没有变化，未写入文件（避免无谓地重排预设格式）', true);
+    setSimMsg('内容没有变化，未重复写入文件', true);
     return;
   }
   simPromptOriginal = content;
   setSimEditing(false);
-  setSimMsg(`✅ 已保存${r.synced ? '并同步到 DSH' : ''}；重启 DSH 后生效`, true);
+  setSimMsg('✅ 已保存猫猫沙箱提示词（下一轮生效）', true);
+  showConsoleToast('✅ 沙箱提示词已保存');
   document.getElementById('simPromptWarnings').textContent = (r.warnings || []).length ? '⚠️ ' + r.warnings.join('；') : '';
-  document.getElementById('simPromptStatus').textContent = `${r.status?.label || simPromptPreset} · ${content.length} 字符 · 已保存，待重启 DSH`;
+  document.getElementById('simPromptStatus').textContent = `${r.status?.label || simPromptPreset} · ${content.length} 字符 · 已保存`;
 });
 document.getElementById('simPromptRestore').addEventListener('click', async () => {
-  if (!confirm('还原到该代预设上一次保存前的备份？当前改动会丢失（原文件会先自动备份）。')) return;
+  if (!(await uiConfirm('确定还原到上一次保存前的备份？当前改动会先自动备份。'))) return;
   const r = await api('/api/preset/sim-prompt/restore', 'POST', { preset: simPromptPreset });
   if (!r.ok) { setSimMsg('❌ ' + (r.error || '还原失败'), false); return; }
-  setSimMsg(`✅ 已还原（${r.restoredFrom}）；重启 DSH 后生效`, true);
+  setSimMsg(`✅ 已还原（${r.restoredFrom}）`, true);
+  showConsoleToast('✅ 已还原上次备份');
   refreshSimPrompt();
 });
 
@@ -4083,8 +4312,8 @@ document.getElementById('wlSave').addEventListener('click', async () => {
     deny: { private: parse(document.getElementById('dnPrivate').value), groups: parse(document.getElementById('dnGroups').value) },
     ownerQQ: document.getElementById('ownerQQ').value.trim()
   });
-  if (r.ok) { refreshWhitelist(); refresh(); alert('白名单已保存并生效'); }
-  else alert(r.error || '保存失败');
+  if (r.ok) { refreshWhitelist(); refresh(); uiAlert('白名单已保存并生效'); }
+  else uiAlert(r.error || '保存失败');
 });
 document.getElementById('tsSend').addEventListener('click', async () => {
   const r = await api('/api/test-send', 'POST', {
@@ -4096,12 +4325,12 @@ document.getElementById('tsSend').addEventListener('click', async () => {
   document.getElementById('tsMsg2').className = r.ok ? 'meta ok' : 'meta err';
 });
 document.getElementById('restartBtn').addEventListener('click', async () => {
-  if (!confirm('确定重启桥接？')) return;
+  if (!(await uiConfirm('确定重启桥接？'))) return;
   const r = await api('/api/restart', 'POST', {});
   document.getElementById('restartMsg').textContent = r.message || '正在重启…';
 });
 document.getElementById('clearWsBtn').addEventListener('click', async () => {
-  if (!confirm('确定清空整个「QQ 聊天」工作区？\n将归档全部 QQ 会话、清除所有上下文映射、清空活动日志。\n此操作不可撤销。')) return;
+  if (!(await uiConfirm('确定清空整个「QQ 聊天」工作区？\n将归档全部 QQ 会话、清除所有上下文映射、清空活动日志。\n此操作不可撤销。'))) return;
   const r = await api('/api/workspace/reset', 'POST', {});
   document.getElementById('clearWsMsg').textContent = r.ok ? (`✅ 已归档 ${r.archivedCount} 个会话，工作区已清空`) : ('❌ ' + (r.error || '失败'));
   document.getElementById('clearWsMsg').className = r.ok ? 'meta ok' : 'meta err';
@@ -4111,7 +4340,7 @@ document.getElementById('aiNotifySend').addEventListener('click', async () => {
   const kind = document.getElementById('aiNotifyKind').value;
   const id = document.getElementById('aiNotifyId').value.trim();
   const message = document.getElementById('aiNotifyMessage').value.trim();
-  if (!id || !message) { alert('请填写群号/QQ 号和提醒内容'); return; }
+  if (!id || !message) { uiAlert('请填写群号/QQ 号和提醒内容'); return; }
   const r = await api('/api/console/notify-ai', 'POST', { key: kind + ':' + id, message });
   const msg = document.getElementById('aiNotifyMsg');
   msg.textContent = r.ok ? ('✅ 已投递到 DSH：' + r.sessionId) : ('❌ ' + (r.error || '失败'));
@@ -4358,7 +4587,7 @@ async function saveV2Config() {
 
 async function viewV2State() {
   const key = document.getElementById('v2StateKey').value.trim();
-  if (!key) { alert('请输入会话 key'); return; }
+  if (!key) { uiAlert('请输入会话 key'); return; }
   const r = await api('/api/socialV2/state?key=' + encodeURIComponent(key));
   document.getElementById('v2StateOutput').textContent = JSON.stringify(r, null, 2);
 }
@@ -4536,7 +4765,7 @@ document.getElementById('v2MemoryClearAll').addEventListener('click', async () =
   const key = document.getElementById('v2MemoryKey').value.trim();
   const msg = document.getElementById('v2MemoryMsg');
   if (!key) { msg.textContent = '请输入会话 key'; msg.className = 'meta err'; return; }
-  if (!confirm('确定清空该会话全部轻量记忆？')) return;
+  if (!(await uiConfirm('确定清空该会话全部轻量记忆？'))) return;
   const r = await api('/api/socialV2/memory-clear', 'POST', { key, category: '' });
   msg.textContent = r.ok ? '✅ 已清空全部记忆' : ('❌ ' + (r.error || '失败'));
   msg.className = r.ok ? 'meta ok' : 'meta err';
@@ -4715,7 +4944,7 @@ document.getElementById('v2InitPromptSave').addEventListener('click', saveV2Init
 document.getElementById('v2InitPromptClear').addEventListener('click', async () => {
   const key = v2InitPromptKeyValue();
   if (!key) { setV2InitPromptMsg('请输入会话 key', 'err'); return; }
-  if (!confirm(`确定删除 ${key} 的初始提示词？`)) return;
+  if (!(await uiConfirm(`确定删除 ${key} 的初始提示词？`))) return;
   try {
     const r = await api('/api/socialV2/initial-prompt', 'POST', { key, delete: true });
     if (!r.ok) { setV2InitPromptMsg('❌ ' + (r.error || '失败'), 'err'); return; }
@@ -4781,7 +5010,7 @@ document.getElementById('v2ResumeBtn').addEventListener('click', async () => {
   refreshV2Activity();
 });
 document.getElementById('v2ResetBtn').addEventListener('click', async () => {
-  if (!confirm('确定重置二代 AI 状态？\n将清空所有二代会话、唤醒配置、未读消息和定时器；工具调用日志会保留。')) return;
+  if (!(await uiConfirm('确定重置二代 AI 状态？\n将清空所有二代会话、唤醒配置、未读消息和定时器；工具调用日志会保留。'))) return;
   const r = await api('/api/socialV2/reset', 'POST', {});
   const msg = document.getElementById('v2ConfigMsg');
   msg.textContent = r.ok ? '✅ 已重置二代状态' : ('❌ ' + (r.error || '失败'));
@@ -4793,7 +5022,7 @@ document.getElementById('v2ResetBtn').addEventListener('click', async () => {
 document.getElementById('v2StateView').addEventListener('click', viewV2State);
 document.getElementById('v2ForceWake').addEventListener('click', async () => {
   const key = document.getElementById('v2StateKey').value.trim();
-  if (!key) { alert('请输入会话 key'); return; }
+  if (!key) { uiAlert('请输入会话 key'); return; }
   const r = await api('/api/socialV2/wake', 'POST', { key, reason: 'admin' });
   const msg = document.getElementById('v2ConfigMsg');
   msg.textContent = r.ok ? '✅ 已发送唤醒' : ('❌ ' + (r.error || '失败'));
@@ -4808,7 +5037,7 @@ document.getElementById('v2FeedbackLoad').addEventListener('click', async () => 
   document.getElementById('v2FeedbackOutput').textContent = JSON.stringify(r.entries || [], null, 2);
 });
 document.getElementById('v2FeedbackClear').addEventListener('click', async () => {
-  if (!confirm('确定清空全部 AI 反馈？')) return;
+  if (!(await uiConfirm('确定清空全部 AI 反馈？'))) return;
   const r = await api('/api/socialV2/feedback-clear', 'POST', {});
   const msg = document.getElementById('v2FeedbackMsg');
   msg.textContent = r.ok ? '✅ 已清空' : ('❌ ' + (r.error || '失败'));
@@ -4821,7 +5050,7 @@ document.getElementById('v2ToolLogLoad').addEventListener('click', async () => {
   await loadV2ToolLog();
 });
 document.getElementById('v2ToolLogClear').addEventListener('click', async () => {
-  if (!confirm('确定清空全部工具调用日志？')) return;
+  if (!(await uiConfirm('确定清空全部工具调用日志？'))) return;
   const r = await api('/api/socialV2/tool-log/clear', 'POST', {});
   const msg = document.getElementById('v2ToolLogMsg');
   msg.textContent = r.ok ? '✅ 已清空' : ('❌ ' + (r.error || '失败'));
@@ -4933,7 +5162,7 @@ document.getElementById('socialFlush').addEventListener('click', async () => {
 });
 async function setSocialPhase(phase) {
   const key = document.getElementById('sStateKey').value;
-  if (!key) { alert('请先选择会话'); return; }
+  if (!key) { uiAlert('请先选择会话'); return; }
   const r = await api('/api/social/state', 'POST', { key, phase });
   document.getElementById('socialMsg').textContent = r.ok ? ('✅ 已设为' + (phase === 'active' ? '活跃' : '观望')) : ('❌ ' + (r.error || '失败'));
   document.getElementById('socialMsg').className = r.ok ? 'meta ok' : 'meta err';
@@ -5058,7 +5287,7 @@ function renderSlangPanel() {
   box.querySelectorAll('[data-slang-edit]').forEach((btn) => btn.addEventListener('click', () => openSlangModal(btn.dataset.slangEdit, 'edit')));
   box.querySelectorAll('[data-slang-reject]').forEach((btn) => btn.addEventListener('click', async () => {
     const r2 = await api('/api/slang/' + btn.dataset.slangReject + '/reject', 'POST', {});
-    if (!r2.ok) alert(r2.error || '拒绝失败');
+    if (!r2.ok) uiAlert(r2.error || '拒绝失败');
     setSlangMsg(r2.ok ? '✅ 已拒绝' : ('❌ ' + (r2.error || '失败')), r2.ok);
     refreshSlang();
   }));
@@ -5066,14 +5295,14 @@ function renderSlangPanel() {
     const e = slangEntriesCache.find((x) => x.id === btn.dataset.slangRestore);
     if (!e) return;
     const r2 = await api('/api/slang/' + e.id, 'PATCH', { status: 'candidate' });
-    if (!r2.ok) alert(r2.error || '恢复失败');
+    if (!r2.ok) uiAlert(r2.error || '恢复失败');
     setSlangMsg(r2.ok ? '✅ 已恢复为候选' : ('❌ ' + (r2.error || '失败')), r2.ok);
     refreshSlang();
   }));
   box.querySelectorAll('[data-slang-del]').forEach((btn) => btn.addEventListener('click', async () => {
-    if (!confirm('确定删除该黑话？')) return;
+    if (!(await uiConfirm('确定删除该黑话？'))) return;
     const r2 = await api('/api/slang/' + btn.dataset.slangDel, 'DELETE', {});
-    if (!r2.ok) alert(r2.error || '删除失败');
+    if (!r2.ok) uiAlert(r2.error || '删除失败');
     setSlangMsg(r2.ok ? '✅ 已删除' : ('❌ ' + (r2.error || '失败')), r2.ok);
     slangSelected.delete(btn.dataset.slangDel);
     refreshSlang();
@@ -5154,54 +5383,54 @@ document.getElementById('slangRejectedSelectAll').addEventListener('change', (e)
 });
 document.getElementById('slangBatchResearch').addEventListener('click', async () => {
   const ids = selectedIdsForStatus('candidate');
-  if (!ids.length) { alert('请先勾选要研究的候选词'); return; }
+  if (!ids.length) { uiAlert('请先勾选要研究的候选词'); return; }
   const r = await api('/api/slang/research', 'POST', { ids });
   setSlangMsg(r.ok ? `✅ 已送 ${r.count} 条候选到 DSH 深度联网研究，完成后刷新查看结果` : ('❌ ' + (r.error || '失败')), r.ok);
   if (r.ok) refreshSlang();
 });
 document.getElementById('slangBatchConfirm').addEventListener('click', async () => {
   const ids = selectedIdsForStatus('candidate');
-  if (!ids.length) { alert('请先勾选要确认的候选词'); return; }
-  if (!confirm(`确定批量确认 ${ids.length} 条候选？缺少含义的会被跳过。`)) return;
+  if (!ids.length) { uiAlert('请先勾选要确认的候选词'); return; }
+  if (!(await uiConfirm(`确定批量确认 ${ids.length} 条候选？缺少含义的会被跳过。`))) return;
   const r = await api('/api/slang/batch-confirm', 'POST', { ids });
   setSlangMsg(r.ok ? `✅ 已确认 ${r.confirmedCount} 条，跳过 ${r.skippedCount} 条` : ('❌ ' + (r.error || '失败')), r.ok);
   if (r.ok) { slangSelected.clear(); refreshSlang(); }
 });
 document.getElementById('slangBatchReject').addEventListener('click', async () => {
   const ids = selectedIdsForStatus('candidate');
-  if (!ids.length) { alert('请先勾选要拒绝的候选词'); return; }
-  if (!confirm(`确定拒绝 ${ids.length} 条候选？`)) return;
+  if (!ids.length) { uiAlert('请先勾选要拒绝的候选词'); return; }
+  if (!(await uiConfirm(`确定拒绝 ${ids.length} 条候选？`))) return;
   const r = await api('/api/slang/batch-reject', 'POST', { ids });
   setSlangMsg(r.ok ? `✅ 已拒绝 ${r.rejectedCount} 条` : ('❌ ' + (r.error || '失败')), r.ok);
   if (r.ok) { slangSelected.clear(); refreshSlang(); }
 });
 document.getElementById('slangBatchDeleteCand').addEventListener('click', async () => {
   const ids = selectedIdsForStatus('candidate');
-  if (!ids.length) { alert('请先勾选要删除的候选词'); return; }
-  if (!confirm(`确定删除 ${ids.length} 条候选？此操作不可恢复！`)) return;
+  if (!ids.length) { uiAlert('请先勾选要删除的候选词'); return; }
+  if (!(await uiConfirm(`确定删除 ${ids.length} 条候选？此操作不可恢复！`))) return;
   const r = await api('/api/slang/batch-delete', 'POST', { ids });
   setSlangMsg(r.ok ? `✅ 已删除 ${r.removedCount} 条候选` : ('❌ ' + (r.error || '失败')), r.ok);
   if (r.ok) { slangSelected.clear(); refreshSlang(); }
 });
 document.getElementById('slangBatchDeleteConfirmed').addEventListener('click', async () => {
   const ids = selectedIdsForStatus('confirmed');
-  if (!ids.length) { alert('请先勾选要删除的已确认词条'); return; }
-  if (!confirm(`确定删除 ${ids.length} 条已确认黑话？此操作不可恢复！`)) return;
+  if (!ids.length) { uiAlert('请先勾选要删除的已确认词条'); return; }
+  if (!(await uiConfirm(`确定删除 ${ids.length} 条已确认黑话？此操作不可恢复！`))) return;
   const r = await api('/api/slang/batch-delete', 'POST', { ids });
   setSlangMsg(r.ok ? `✅ 已删除 ${r.removedCount} 条已确认` : ('❌ ' + (r.error || '失败')), r.ok);
   if (r.ok) { slangSelected.clear(); refreshSlang(); }
 });
 document.getElementById('slangBatchDeleteRejected').addEventListener('click', async () => {
   const ids = selectedIdsForStatus('rejected');
-  if (!ids.length) { alert('请先勾选要删除的已拒绝词条'); return; }
-  if (!confirm(`确定删除 ${ids.length} 条已拒绝词条？此操作不可恢复！`)) return;
+  if (!ids.length) { uiAlert('请先勾选要删除的已拒绝词条'); return; }
+  if (!(await uiConfirm(`确定删除 ${ids.length} 条已拒绝词条？此操作不可恢复！`))) return;
   const r = await api('/api/slang/batch-delete', 'POST', { ids });
   setSlangMsg(r.ok ? `✅ 已删除 ${r.removedCount} 条已拒绝` : ('❌ ' + (r.error || '失败')), r.ok);
   if (r.ok) { slangSelected.clear(); refreshSlang(); }
 });
 document.getElementById('slangBatchRestore').addEventListener('click', async () => {
   const ids = selectedIdsForStatus('rejected');
-  if (!ids.length) { alert('请先勾选要恢复的已拒绝词条'); return; }
+  if (!ids.length) { uiAlert('请先勾选要恢复的已拒绝词条'); return; }
   let okCount = 0;
   for (const id of ids) {
     const r = await api('/api/slang/' + id, 'PATCH', { status: 'candidate' });
@@ -5213,12 +5442,12 @@ document.getElementById('slangBatchRestore').addEventListener('click', async () 
 document.getElementById('slangModalDirectConfirm').addEventListener('click', async () => {
   if (!slangModalId) return;
   const payload = readSlangModalPayload();
-  if (!payload.meaning) { alert('请先填写含义，确认后才会注入 AI 上下文'); return; }
+  if (!payload.meaning) { uiAlert('请先填写含义，确认后才会注入 AI 上下文'); return; }
   const e = slangEntriesCache.find((x) => x.id === slangModalId);
   if (!e) return;
   const path = slangModalMode === 'confirm' ? `/api/slang/${e.id}/confirm` : `/api/slang/${e.id}`;
   const r2 = await api(path, slangModalMode === 'confirm' ? 'POST' : 'PATCH', payload);
-  if (!r2.ok) alert(r2.error || '保存失败');
+  if (!r2.ok) uiAlert(r2.error || '保存失败');
   setSlangMsg(r2.ok ? (slangModalMode === 'confirm' ? '✅ 已确认转正' : '✅ 已保存') : ('❌ ' + (r2.error || '失败')), r2.ok);
   closeSlangModal();
   refreshSlang();
@@ -5238,7 +5467,7 @@ document.getElementById('slangAdd').addEventListener('click', async () => {
   const meaning = document.getElementById('slangMeaning').value.trim();
   const usage = document.getElementById('slangUsage').value.trim();
   const example = document.getElementById('slangExample').value.trim();
-  if (!content) { alert('词条不能为空'); return; }
+  if (!content) { uiAlert('词条不能为空'); return; }
   const r = await api('/api/slang', 'POST', { content, meaning, usage, example });
   document.getElementById('slangMsg').textContent = r.ok ? '✅ 已添加' : ('❌ ' + (r.error || '失败'));
   document.getElementById('slangMsg').className = r.ok ? 'meta ok' : 'meta err';
@@ -6042,7 +6271,7 @@ document.getElementById('usageKeySelect').addEventListener('change', (ev) => {
   refreshUsageTurns();
 });
 document.getElementById('usageClear').addEventListener('click', async () => {
-  if (!confirm('确定清空 token 用量账本？累计花费与逐轮明细都会被删除，且不可恢复（下一次同步会从 DSH 重新拉取会话累计值）。')) return;
+  if (!(await uiConfirm('确定清空 token 用量账本？累计花费与逐轮明细都会被删除，且不可恢复（下一次同步会从 DSH 重新拉取会话累计值）。'))) return;
   const msg = document.getElementById('usageMsg');
   try {
     const r = await api('/api/tokens/reset', 'POST', {});
@@ -6867,6 +7096,8 @@ function syncObModeVisibility(mode) {
   document.getElementById('obReverseBox').hidden = obCurrentMode !== 'ws-reverse';
   document.getElementById('obForwardBox').hidden = obCurrentMode === 'ws-reverse';
   document.getElementById('obHttpBox').hidden = obCurrentMode !== 'hybrid';
+  const copyOqqBtn = document.getElementById('obCopyOpenqqJsonBtn');
+  if (copyOqqBtn) copyOqqBtn.hidden = !(obCurrentMode === 'ws-reverse' && String(obCurrentPresetId).startsWith('openqq'));
   updateObReverseUrlPreview();
 }
 
@@ -6979,6 +7210,50 @@ document.getElementById('obCopyReverseBtn').addEventListener('click', async () =
     showConsoleToast('已复制反向 WebSocket 地址：' + urlText);
   } catch {
     showConsoleToast('请直接选中框内地址按 Ctrl+C 复制');
+  }
+});
+document.getElementById('obCopyOpenqqJsonBtn').addEventListener('click', async () => {
+  const urlText = document.getElementById('obReverseUrlText').textContent;
+  const tok = document.getElementById('obAccessToken').value.trim();
+  const snippet = JSON.stringify({ enabled: true, url: urlText, token: tok }, null, 2);
+  try {
+    await navigator.clipboard.writeText(snippet);
+    showConsoleToast('已复制 OpenQQ reverseWs 配置项 JSON，可粘贴至 openqq.json 的 reverseWs 数组中');
+  } catch {
+    showConsoleToast('复制失败，请手动复制反向 WS 地址');
+  }
+});
+document.getElementById('obImportLocalBtn').addEventListener('click', async function () {
+  this.disabled = true;
+  const msgEl = document.getElementById('obImportMsg');
+  const customPath = document.getElementById('obImportPathInput').value.trim();
+  msgEl.textContent = '正在扫描配置文件…';
+  msgEl.className = 'meta';
+  try {
+    const r = await api('/api/onebot/import-local', 'POST', { path: customPath });
+    if (r.ok) {
+      if (r.preset) obCurrentPresetId = r.preset;
+      if (r.wsUrl) document.getElementById('obWsUrl').value = r.wsUrl;
+      if (r.httpUrl !== undefined) document.getElementById('obHttpUrl').value = r.httpUrl;
+      if (r.reversePath) document.getElementById('obReversePath').value = r.reversePath;
+      if (r.accessToken) {
+        document.getElementById('obAccessToken').value = r.accessToken;
+        document.getElementById('obClearToken').checked = false;
+      }
+      syncObModeVisibility(r.mode || obCurrentMode);
+      renderObPresets();
+      msgEl.textContent = `✅ 已从 ${r.framework} (${r.fileName}) 读取端口与令牌！请点下方「测试连接状态」或「保存并立即重连」。`;
+      msgEl.className = 'meta ok';
+      showConsoleToast(`✅ 已导入 ${r.framework} 配置`);
+    } else {
+      msgEl.textContent = '⚠️ ' + (r.error || '未找到配置文件');
+      msgEl.className = 'meta err';
+    }
+  } catch (err) {
+    msgEl.textContent = '❌ ' + (err?.message ?? err);
+    msgEl.className = 'meta err';
+  } finally {
+    this.disabled = false;
   }
 });
 document.getElementById('obToggleTokenVis').addEventListener('click', function () {
