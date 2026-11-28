@@ -1383,6 +1383,25 @@ export function inspectLocalOneBotConfigFile(customPath = '') {
           `${drive}\\Programs\\SnowLuma`,
           `${drive}\\Program Files\\SnowLuma`,
         );
+        // 轻量扫描盘符下 1~2 层目录中的 OpenQQ / SnowLuma 文件夹（不含任何硬编码个人路径）
+        try {
+          for (const top of fs.readdirSync(`${drive}\\`, { withFileTypes: true })) {
+            if (!top.isDirectory() || top.name.startsWith('$') || top.name === 'Windows' || top.name === 'System Volume Information') continue;
+            const d1 = path.join(`${drive}\\`, top.name);
+            commonRoots.push(path.join(d1, 'OpenQQ'), path.join(d1, 'SnowLuma'));
+            try {
+              for (const sub of fs.readdirSync(d1, { withFileTypes: true })) {
+                if (!sub.isDirectory()) continue;
+                if (/^(?:openqq|snowluma)$/i.test(sub.name)) {
+                  commonRoots.push(path.join(d1, sub.name));
+                } else {
+                  const maybeOqq = path.join(d1, sub.name, 'OpenQQ');
+                  if (fs.existsSync(maybeOqq)) commonRoots.push(maybeOqq);
+                }
+              }
+            } catch {}
+          }
+        } catch {}
       }
     }
     for (const r of commonRoots) scanDirForConfigs(r);
