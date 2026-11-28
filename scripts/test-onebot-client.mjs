@@ -301,6 +301,30 @@ await test('segment builders, OpenQQ & SnowLuma presets, and local config file i
     assert.equal(slDetected.mode, 'hybrid');
     assert.equal(slDetected.httpUrl, 'http://127.0.0.1:3000');
     assert.equal(slDetected.accessToken, 'sl-test-token-987');
+
+    // SnowLuma v2 / NapCat v4 `networks.{wsServers, httpServers}` with distinct WS & HTTP tokens
+    const slV2Dir = path.join(tmpCfgRoot, 'SnowLuma-v2.4.0-mock');
+    fs.mkdirSync(path.join(slV2Dir, 'config'), { recursive: true });
+    fs.writeFileSync(
+      path.join(slV2Dir, 'config', 'onebot_20002.json'),
+      JSON.stringify({
+        mode: 'snapshot',
+        networks: {
+          httpServers: [{ name: 'http-default', host: '127.0.0.1', port: 3000, path: '/', accessToken: 'sl-http-distinct-tok-aaa' }],
+          wsServers: [{ name: 'ws-default', host: '127.0.0.1', port: 3001, path: '/', accessToken: 'sl-ws-distinct-tok-bbb' }],
+        },
+      }),
+      'utf8'
+    );
+    const slV2Detected = inspectLocalOneBotConfigFile(slV2Dir);
+    assert.equal(slV2Detected.ok, true);
+    assert.equal(slV2Detected.framework, 'SnowLuma');
+    assert.equal(slV2Detected.preset, 'snowluma-forward');
+    assert.equal(slV2Detected.mode, 'hybrid');
+    assert.equal(slV2Detected.wsUrl, 'ws://127.0.0.1:3001');
+    assert.equal(slV2Detected.httpUrl, 'http://127.0.0.1:3000');
+    assert.equal(slV2Detected.accessToken, 'sl-ws-distinct-tok-bbb');
+    assert.equal(slV2Detected.httpAccessToken, 'sl-http-distinct-tok-aaa');
   } finally {
     fs.rmSync(tmpCfgRoot, { recursive: true, force: true });
   }

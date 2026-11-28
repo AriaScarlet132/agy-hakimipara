@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { GEN1_ROLE_LINE_RE, parseRoleSections, roleCharStats, roleSectionReport, selectRoleText } from './role-card.js';
 import { fileURLToPath } from 'node:url';
-import { OneBotClient, ONEBOT_PRESETS, ONEBOT_MODES, normalizeOneBotConfig, probeOneBotConnection, inspectLocalOneBotConfigFile, text } from './onebot-client.js';
+import { OneBotClient, ONEBOT_PRESETS, ONEBOT_MODES, normalizeOneBotConfig, probeOneBotConnection, inspectLocalOneBotConfigFile, discoverLocalOneBotConfig, text } from './onebot-client.js';
 import { unwrap, createTurnCollector } from './turn-collector.js';
 import { AgyApiClient, AGY_EFFORT_OPTIONS, resolveAgyBinary } from './agy-client.js';
 import { CODE_ROOT, ensureRuntimeInitialized } from './runtime-paths.js';
@@ -4291,6 +4291,7 @@ async function main() {
               httpUrl: ob.httpUrl,
               reversePath: ob.reversePath,
               hasToken: Boolean(ob.accessToken),
+              hasHttpToken: Boolean(ob.httpAccessToken),
               tokenInQuery: ob.tokenInQuery,
               silenceWarnMs: ob.silenceWarnMs,
             },
@@ -4323,39 +4324,95 @@ async function main() {
         if (req.method === 'POST' && url.pathname === '/api/onebot/config') {
           const body = await readBody();
           const prev = normalizeOneBotConfig(cfg.onebot);
+          const hasExplicitAccessToken = typeof body.accessToken === 'string' && body.accessToken.trim() !== '';
+          const hasExplicitHttpToken = typeof body.httpAccessToken === 'string' && body.httpAccessToken.trim() !== '';
           let nextToken = prev.accessToken;
+          let nextHttpToken = prev.httpAccessToken;
           if (body.clearToken === true) {
             nextToken = '';
-          } else if (typeof body.accessToken === 'string' && body.accessToken.trim() !== '') {
-            nextToken = body.accessToken.trim();
+            nextHttpToken = '';
+          } else {
+            if (hasExplicitAccessToken) {
+              nextToken = body.accessToken.trim();
+              nextHttpToken = hasExplicitHttpToken ? body.httpAccessToken.trim() : '';
+            } else if (hasExplicitHttpToken) {
+              nextHttpToken = body.httpAccessToken.trim();
+            }
           }
-          const nextOb = normalizeOneBotConfig({
+          let nextOb = normalizeOneBotConfig({
             preset: body.preset ?? prev.preset,
             mode: body.mode ?? prev.mode,
             wsUrl: body.wsUrl !== undefined ? body.wsUrl : prev.wsUrl,
             httpUrl: body.httpUrl !== undefined ? body.httpUrl : prev.httpUrl,
             reversePath: body.reversePath !== undefined ? body.reversePath : prev.reversePath,
             accessToken: nextToken,
+            httpAccessToken: nextHttpToken,
             tokenInQuery: body.tokenInQuery !== undefined ? Boolean(body.tokenInQuery) : prev.tokenInQuery,
             silenceWarnMs: body.silenceWarnMs ?? prev.silenceWarnMs,
           });
+          let summary = await bot.reconfigure(nextOb);
+          let autoImportedFrom = null;
+
+          // 当操作者未手填新 Token 直接切换预设保存，且旧 Token 为空或 401 鉴权失败时，自动尝试从本机对应框架配置同步令牌
+          if (
+            !hasExplicitAccessToken
+            && !body.clearToken
+            && nextOb.mode !== 'ws-reverse'
+            && !bot.isConnected
+            && (!nextOb.accessToken || /401|403|鉴权/.test(String(summary?.lastError || '')))
+          ) {
+            try {
+              const autoCfg = await discoverLocalOneBotConfig('', { preferredPreset: nextOb.preset });
+              if (autoCfg?.ok && autoCfg.accessToken) {
+                const candidateOb = normalizeOneBotConfig({
+                  ...nextOb,
+                  wsUrl: body.wsUrl || autoCfg.wsUrl || nextOb.wsUrl,
+                  httpUrl: body.httpUrl !== undefined ? (body.httpUrl || autoCfg.httpUrl) : (autoCfg.httpUrl || nextOb.httpUrl),
+                  accessToken: autoCfg.accessToken,
+                  httpAccessToken: autoCfg.httpAccessToken || '',
+                });
+                const retrySummary = await bot.reconfigure(candidateOb);
+                if (bot.isConnected) {
+                  nextOb = candidateOb;
+                  summary = retrySummary;
+                  autoImportedFrom = `${autoCfg.framework} (${autoCfg.fileName})`;
+                  log(`控制台：已自动从本机 ${autoImportedFrom} 同步令牌并成功建立连接`);
+                } else {
+                  // 若自动候选也未连上则恢复原配置摘要
+                  await bot.reconfigure(nextOb);
+                }
+              }
+            } catch {}
+          }
+
           const configFile = path.join(ROOT, 'config.json');
           const file = readConfigObject(configFile);
           file.onebot = nextOb;
           atomicWriteJson(configFile, file);
           cfg.onebot = nextOb;
-          const summary = await bot.reconfigure(nextOb);
           onebotHealth.connected = Boolean(bot.isConnected);
-          log(`控制台：已更新 OneBot 接入配置（preset=${nextOb.preset}, mode=${nextOb.mode}）`);
+          if (bot.selfInfo?.nickname) {
+            selfNickname = String(bot.selfInfo.nickname).toLowerCase();
+            selfDisplayName = String(bot.selfInfo.nickname).trim();
+          }
+          if (bot.selfInfo?.user_id != null) {
+            selfUserId = String(bot.selfInfo.user_id);
+          }
+          log(`控制台：已更新 OneBot 接入配置（preset=${nextOb.preset}, mode=${nextOb.mode}, connected=${Boolean(bot.isConnected)}）`);
           sendJson({
             ok: true,
+            autoImportedFrom,
             onebot: {
               ...nextOb,
               accessToken: undefined,
+              httpAccessToken: undefined,
               hasToken: Boolean(nextOb.accessToken),
+              hasHttpToken: Boolean(nextOb.httpAccessToken),
             },
             reverseWsUrl: `ws://127.0.0.1:${boundBridgePort}${nextOb.reversePath}`,
             transport: summary,
+            self: bot.selfInfo || (selfUserId ? { user_id: selfUserId, nickname: selfDisplayName } : null),
+            implementation: bot.peerImplementation || null,
             health: onebotHealthSnapshot(),
           });
           return;
@@ -4363,11 +4420,20 @@ async function main() {
         if (req.method === 'POST' && url.pathname === '/api/onebot/test') {
           const body = await readBody();
           const prev = normalizeOneBotConfig(cfg.onebot);
+          const hasExplicitAccessToken = typeof body.accessToken === 'string' && body.accessToken.trim() !== '';
+          const hasExplicitHttpToken = typeof body.httpAccessToken === 'string' && body.httpAccessToken.trim() !== '';
           let testToken = prev.accessToken;
+          let testHttpToken = prev.httpAccessToken;
           if (body.clearToken === true) {
             testToken = '';
-          } else if (typeof body.accessToken === 'string' && body.accessToken.trim() !== '') {
-            testToken = body.accessToken.trim();
+            testHttpToken = '';
+          } else {
+            if (hasExplicitAccessToken) {
+              testToken = body.accessToken.trim();
+              testHttpToken = hasExplicitHttpToken ? body.httpAccessToken.trim() : '';
+            } else if (hasExplicitHttpToken) {
+              testHttpToken = body.httpAccessToken.trim();
+            }
           }
           const candidate = normalizeOneBotConfig({
             preset: body.preset ?? prev.preset,
@@ -4376,6 +4442,7 @@ async function main() {
             httpUrl: body.httpUrl !== undefined ? body.httpUrl : prev.httpUrl,
             reversePath: body.reversePath !== undefined ? body.reversePath : prev.reversePath,
             accessToken: testToken,
+            httpAccessToken: testHttpToken,
             tokenInQuery: body.tokenInQuery !== undefined ? Boolean(body.tokenInQuery) : prev.tokenInQuery,
           });
           const probeRes = await probeOneBotConnection(candidate, bot);
@@ -4384,7 +4451,7 @@ async function main() {
         }
         if (req.method === 'POST' && url.pathname === '/api/onebot/import-local') {
           const body = await readBody();
-          const detected = inspectLocalOneBotConfigFile(body.path ?? '');
+          const detected = await discoverLocalOneBotConfig(body.path ?? '', { preferredPreset: body.preset ?? '' });
           sendJson(detected, detected.ok ? 200 : 404);
           return;
         }

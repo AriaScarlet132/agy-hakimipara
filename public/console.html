@@ -7165,6 +7165,8 @@ function renderObPresets() {
   if (active) renderObGuide(active);
 }
 
+let obImportedHttpToken = '';
+
 function collectObFormPayload() {
   return {
     preset: obCurrentPresetId,
@@ -7173,6 +7175,7 @@ function collectObFormPayload() {
     httpUrl: document.getElementById('obHttpUrl').value.trim(),
     reversePath: document.getElementById('obReversePath').value.trim() || '/onebot/v11/ws',
     accessToken: document.getElementById('obAccessToken').value.trim(),
+    httpAccessToken: obImportedHttpToken,
     clearToken: document.getElementById('obClearToken').checked,
     tokenInQuery: document.getElementById('obTokenInQuery').checked,
   };
@@ -7192,8 +7195,11 @@ async function loadOnboardingConfig() {
       document.getElementById('obTokenInQuery').checked = Boolean(ob.tokenInQuery);
       document.getElementById('obClearToken').checked = false;
       document.getElementById('obAccessToken').value = '';
+      obImportedHttpToken = '';
       const badge = document.getElementById('obTokenSavedBadge');
-      badge.textContent = ob.hasToken ? '🔒 当前已配置安全令牌（不修改请留空）' : '（当前未设密码，本机直连可用）';
+      badge.textContent = ob.hasToken
+        ? (ob.hasHttpToken ? '🔒 当前已配置 WS + HTTP 双安全令牌（不修改请留空）' : '🔒 当前已配置安全令牌（不修改请留空）')
+        : '（当前未设密码，本机直连可用）';
       badge.className = ob.hasToken ? 'meta ok' : 'meta';
       syncObModeVisibility(ob.mode || 'ws-reverse');
       renderObPresets();
@@ -7246,6 +7252,10 @@ document.getElementById('obCopyOpenqqJsonBtn').addEventListener('click', async (
     showConsoleToast('复制失败，请手动复制反向 WS 地址');
   }
 });
+document.getElementById('obAccessToken').addEventListener('input', () => {
+  // 手动编辑输入框时重置导入缓存的独立 HTTP 令牌，保持手动输入一致
+  obImportedHttpToken = '';
+});
 document.getElementById('obImportLocalBtn').addEventListener('click', async function () {
   this.disabled = true;
   const msgEl = document.getElementById('obImportMsg');
@@ -7253,19 +7263,21 @@ document.getElementById('obImportLocalBtn').addEventListener('click', async func
   msgEl.textContent = '正在扫描配置文件…';
   msgEl.className = 'meta';
   try {
-    const r = await api('/api/onebot/import-local', 'POST', { path: customPath });
+    const r = await api('/api/onebot/import-local', 'POST', { path: customPath, preset: obCurrentPresetId });
     if (r.ok) {
       if (r.preset) obCurrentPresetId = r.preset;
       if (r.wsUrl) document.getElementById('obWsUrl').value = r.wsUrl;
       if (r.httpUrl !== undefined) document.getElementById('obHttpUrl').value = r.httpUrl;
       if (r.reversePath) document.getElementById('obReversePath').value = r.reversePath;
+      obImportedHttpToken = r.httpAccessToken || '';
       if (r.accessToken) {
         document.getElementById('obAccessToken').value = r.accessToken;
         document.getElementById('obClearToken').checked = false;
       }
       syncObModeVisibility(r.mode || obCurrentMode);
       renderObPresets();
-      msgEl.textContent = `✅ 已从 ${r.framework} (${r.fileName}) 读取端口与令牌！请点下方「测试连接状态」或「保存并立即重连」。`;
+      const dualNote = obImportedHttpToken ? '（已同时读取独立的 WS 与 HTTP 双令牌）' : '';
+      msgEl.textContent = `✅ 已从 ${r.framework} (${r.fileName}) 读取端口与令牌${dualNote}！请点下方「保存并立即重连」。`;
       msgEl.className = 'meta ok';
       showConsoleToast(`✅ 已导入 ${r.framework} 配置`);
     } else {
@@ -7338,9 +7350,28 @@ document.getElementById('obSaveConnectBtn').addEventListener('click', async func
   try {
     const r = await api('/api/onebot/config', 'POST', collectObFormPayload());
     if (r.ok) {
-      msg.textContent = '✅ 已保存并应用新连接配置！';
-      msg.className = 'meta ok';
-      showConsoleToast('OneBot 接入配置已保存生效');
+      const tr = r.transport || {};
+      const isRev = (r.onebot && r.onebot.mode) === 'ws-reverse';
+      if (tr.connected) {
+        const nick = r.self?.nickname ? `${esc(r.self.nickname)} (${esc(r.self.user_id)})` : esc(r.self?.user_id || '在线');
+        const ver = r.implementation?.app_name ? `${esc(r.implementation.app_name)} ${esc(r.implementation.app_version || '')}` : 'OneBot v11';
+        const autoTip = r.autoImportedFrom ? ` · 已自动从本机 <code>${esc(r.autoImportedFrom)}</code> 同步令牌` : '';
+        showObProbeBox(true, `<b>✅ 已保存并成功连上机器人！</b> 登录账号：<b>${nick}</b> · 协议端：<code>${ver}</code>${autoTip}`);
+        msg.textContent = '✅ 已连接成功！现在可以往下拉取群列表了';
+        msg.className = 'meta ok';
+        showConsoleToast('✅ 已成功连上 OneBot 机器人');
+      } else if (isRev) {
+        showObProbeBox(true, `<b>📡 已保存反向 WebSocket 配置：</b>正在监听 <code>${esc(r.reverseWsUrl || '')}</code>，等待机器人主动连入…`);
+        msg.textContent = '✅ 配置已保存，等待反向连入';
+        msg.className = 'meta ok';
+        showConsoleToast('反向 WebSocket 配置已生效');
+      } else {
+        const errDetail = esc(tr.lastError || '目标端口未响应或鉴权不匹配');
+        showObProbeBox(false, `<b>⚠️ 配置已保存，但尚未连上机器人：</b>${errDetail}<div style="margin-top:6px">提示：请确认对应机器人已启动，或点击上方「📂 从本机配置文件导入」一键读取正确令牌后再保存。</div>`);
+        msg.textContent = '⚠️ 已保存，但连接未成功（见上方原因）';
+        msg.className = 'meta err';
+        showConsoleToast('⚠️ 配置已保存，但连接未成功，请查看提示');
+      }
       await loadOnboardingConfig();
       await refresh();
     } else {

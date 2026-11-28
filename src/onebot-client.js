@@ -19,6 +19,7 @@
  */
 
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
@@ -585,6 +586,7 @@ export function normalizeOneBotConfig(raw = {}, legacy = {}) {
     httpUrl: String(merged.httpUrl ?? '').trim().replace(/\/+$/, ''),
     reversePath,
     accessToken: String(merged.accessToken ?? '').trim(),
+    httpAccessToken: String(merged.httpAccessToken ?? '').trim(),
     tokenInQuery: merged.tokenInQuery === true,
     silenceWarnMs: Math.max(60_000, Number(merged.silenceWarnMs) || 10 * 60_000),
   };
@@ -603,9 +605,11 @@ export class OneBotClient extends EventEmitter {
     this.httpUrl = norm.httpUrl;
     this.reversePath = norm.reversePath;
     this.accessToken = norm.accessToken;
+    this.httpAccessToken = norm.httpAccessToken;
     this.tokenInQuery = norm.tokenInQuery;
     this.requestTimeoutMs = Number(options.requestTimeoutMs) > 0 ? Number(options.requestTimeoutMs) : 30_000;
     this.reconnect = options.reconnect !== false;
+    this.lastError = null;
 
     this._echoSeq = 0;
     this._pending = new Map();
@@ -730,11 +734,13 @@ export class OneBotClient extends EventEmitter {
         });
         this._forwardConn = conn;
         this._reconnectAttempts = 0;
+        this.lastError = null;
         this._bindForwardConn(conn);
         this.emit('open', { mode: this.mode, url: this.url });
-        void this._refreshPeerMetadata();
+        await this._refreshPeerMetadata();
       } catch (err) {
         this._forwardConn = null;
+        this.lastError = err?.message ?? String(err);
         this._emitError(err);
         if (!this._closedByUser && this.reconnect && this.mode !== 'ws-reverse') {
           this._scheduleReconnect();
@@ -849,6 +855,7 @@ export class OneBotClient extends EventEmitter {
       httpUrl: this.httpUrl,
       reversePath: this.reversePath,
       accessToken: this.accessToken,
+      httpAccessToken: this.httpAccessToken,
       tokenInQuery: this.tokenInQuery,
     });
 
@@ -858,8 +865,11 @@ export class OneBotClient extends EventEmitter {
     this.httpUrl = norm.httpUrl;
     this.reversePath = norm.reversePath;
     this.accessToken = norm.accessToken;
+    this.httpAccessToken = norm.httpAccessToken;
     this.tokenInQuery = norm.tokenInQuery;
     this.peerImplementation = null;
+    this.selfInfo = null;
+    this.lastError = null;
 
     // 清理旧的正向连接与反向连接，使新配置和鉴权立即生效
     if (this._reconnectTimer) {
@@ -883,11 +893,16 @@ export class OneBotClient extends EventEmitter {
     if (this.mode !== 'ws-reverse') {
       try {
         await this.connect();
-      } catch {
-        // 后台重连定时器已接管，不抛致命错误阻塞配置保存
+      } catch (err) {
+        this.lastError = err?.message ?? String(err);
       }
     }
-    return this.activeTransportSummary;
+    return {
+      ...this.activeTransportSummary,
+      lastError: this.lastError,
+      self: this.selfInfo,
+      implementation: this.peerImplementation,
+    };
   }
 
   close(code = 1000, reason = 'normal') {
@@ -962,7 +977,9 @@ export class OneBotClient extends EventEmitter {
     if (!base) {
       throw new Error(`OneBot 未就绪（WebSocket 未连接且未配置 HTTP API 备用地址，无法执行 ${action}）`);
     }
-    const token = options.accessToken !== undefined ? String(options.accessToken) : this.accessToken;
+    const token = options.accessToken !== undefined
+      ? String(options.accessToken)
+      : (this.httpAccessToken || this.accessToken);
     const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : this.requestTimeoutMs;
     const cleanAction = String(action).replace(/^\/+/, '');
 
@@ -1325,14 +1342,141 @@ export async function probeOneBotConnection(candidate = {}, currentBot = null) {
  * 只读解析本机已安装的 OneBot 框架配置文件（支持 OpenQQ / SnowLuma / LLOneBot / Lagrange）。
  * 仅在操作者于控制台主动点击「从本机配置文件导入」时运行，不修改外部文件，也不将任何路径写入代码库。
  */
-export function inspectLocalOneBotConfigFile(customPath = '') {
+function parseOneBotConfigFileEntry(file) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const baseName = path.basename(file).toLowerCase();
+  let mtimeMs = 0;
+  try { mtimeMs = fs.statSync(file).mtimeMs || 0; } catch {}
+
+  // 1) OpenQQ: config/openqq.json
+  if (baseName === 'openqq.json' || (parsed.version === 1 && parsed.ws && typeof parsed.qqRoot === 'string')) {
+    const wsHost = parsed.ws?.host === '0.0.0.0' ? '127.0.0.1' : (parsed.ws?.host || '127.0.0.1');
+    const wsPort = Number(parsed.ws?.port) || 3001;
+    const httpEnabled = Boolean(parsed.http?.enabled);
+    const httpHost = parsed.http?.host === '0.0.0.0' ? '127.0.0.1' : (parsed.http?.host || '127.0.0.1');
+    const httpPort = Number(parsed.http?.port) || 5700;
+    const wsEnabled = parsed.ws?.enabled !== false;
+    return {
+      ok: true,
+      framework: 'OpenQQ',
+      preset: wsEnabled ? 'openqq-forward' : 'openqq-reverse',
+      mode: wsEnabled ? (httpEnabled ? 'hybrid' : 'ws') : 'ws-reverse',
+      wsUrl: `ws://${wsHost}:${wsPort}`,
+      httpUrl: httpEnabled ? `http://${httpHost}:${httpPort}` : '',
+      accessToken: String(parsed.accessToken ?? '').trim(),
+      httpAccessToken: '',
+      fileName: path.basename(file),
+      mtimeMs,
+    };
+  }
+
+  // 2) Lagrange.OneBot: appsettings.json
+  if (Array.isArray(parsed.Implementations)) {
+    const fwd = parsed.Implementations.find((x) => x?.Type === 'ForwardWebSocket');
+    const rev = parsed.Implementations.find((x) => x?.Type === 'ReverseWebSocket');
+    const impl = fwd || rev || parsed.Implementations[0] || {};
+    const host = (!impl.Host || impl.Host === '0.0.0.0') ? '127.0.0.1' : impl.Host;
+    const port = Number(impl.Port) || 8081;
+    const suffix = String(impl.Suffix || '').trim();
+    return {
+      ok: true,
+      framework: 'Lagrange.OneBot',
+      preset: fwd ? 'lagrange-forward' : 'lagrange-reverse',
+      mode: fwd ? 'ws' : 'ws-reverse',
+      wsUrl: `ws://${host}:${port}${suffix && suffix !== '/' ? suffix : ''}`,
+      httpUrl: '',
+      reversePath: !fwd && suffix ? suffix : '/onebot/v11/ws',
+      accessToken: String(impl.AccessToken ?? '').trim(),
+      httpAccessToken: '',
+      fileName: path.basename(file),
+      mtimeMs,
+    };
+  }
+
+  // 3a) SnowLuma v2 / NapCat v4 `networks.{wsServers, httpServers, wsClients}` schema (config/onebot_<QQ>.json)
+  if (parsed.networks && typeof parsed.networks === 'object') {
+    const wsServers = Array.isArray(parsed.networks.wsServers) ? parsed.networks.wsServers : [];
+    const httpServers = Array.isArray(parsed.networks.httpServers) ? parsed.networks.httpServers : [];
+    const wsSrv = wsServers.find((x) => x?.enable !== false) || wsServers[0] || null;
+    const httpSrv = httpServers.find((x) => x?.enable !== false) || httpServers[0] || null;
+    if (wsSrv || httpSrv) {
+      const wsHost = (!wsSrv?.host || wsSrv.host === '0.0.0.0') ? '127.0.0.1' : wsSrv.host;
+      const wsPort = Number(wsSrv?.port) || 3001;
+      const wsPath = wsSrv?.path && wsSrv.path !== '/' ? String(wsSrv.path) : '';
+      const wsTok = String(wsSrv?.accessToken ?? wsSrv?.token ?? '').trim();
+
+      const httpHost = (!httpSrv?.host || httpSrv.host === '0.0.0.0') ? '127.0.0.1' : httpSrv.host;
+      const httpPort = Number(httpSrv?.port) || 3000;
+      const httpPath = httpSrv?.path && httpSrv.path !== '/' ? String(httpSrv.path) : '';
+      const httpTok = String(httpSrv?.accessToken ?? httpSrv?.token ?? '').trim();
+
+      const isSnowDir = /snowluma/i.test(file);
+      return {
+        ok: true,
+        framework: isSnowDir ? 'SnowLuma' : 'SnowLuma / NapCat',
+        preset: isSnowDir ? 'snowluma-forward' : 'napcat-forward',
+        mode: wsSrv && httpSrv ? 'hybrid' : 'ws',
+        wsUrl: wsSrv ? `ws://${wsHost}:${wsPort}${wsPath}` : 'ws://127.0.0.1:3001',
+        httpUrl: httpSrv ? `http://${httpHost}:${httpPort}${httpPath}` : '',
+        accessToken: wsTok || httpTok,
+        httpAccessToken: (httpSrv && httpTok && httpTok !== wsTok) ? httpTok : '',
+        fileName: path.basename(file),
+        mtimeMs,
+      };
+    }
+  }
+
+  // 3b) Flat SnowLuma / LLOneBot / OneBot onebot_*.json schema
+  const obNode = parsed.onebot && typeof parsed.onebot === 'object' ? parsed.onebot : parsed;
+  const tok = String(
+    obNode.access_token ?? obNode.accessToken ?? obNode.token ?? parsed.token ?? ''
+  ).trim();
+  const httpTok = String(obNode.http_access_token ?? obNode.httpAccessToken ?? '').trim();
+  const wsPort = Number(
+    obNode.ws_port ?? obNode.wsPort ?? obNode.websocket_port ?? obNode?.ws?.port ?? 3001
+  ) || 3001;
+  const httpPort = Number(
+    obNode.http_port ?? obNode.httpPort ?? obNode?.http?.port ?? 3000
+  ) || 3000;
+  const wsUrlExplicit = typeof obNode.ws_url === 'string' ? obNode.ws_url : (typeof obNode.wsUrl === 'string' ? obNode.wsUrl : '');
+  const httpUrlExplicit = typeof obNode.http_url === 'string' ? obNode.http_url : (typeof obNode.httpUrl === 'string' ? obNode.httpUrl : '');
+  if (baseName.startsWith('onebot') || tok || obNode.ws_port || obNode.http_port) {
+    return {
+      ok: true,
+      framework: 'SnowLuma / OneBot',
+      preset: 'snowluma-forward',
+      mode: 'hybrid',
+      wsUrl: wsUrlExplicit || `ws://127.0.0.1:${wsPort}`,
+      httpUrl: httpUrlExplicit || `http://127.0.0.1:${httpPort}`,
+      accessToken: tok,
+      httpAccessToken: httpTok && httpTok !== tok ? httpTok : '',
+      fileName: path.basename(file),
+      mtimeMs,
+    };
+  }
+  return null;
+}
+
+function collectCandidateConfigFiles(customPath = '') {
   const candidates = [];
+  const seen = new Set();
   const trimmed = String(customPath ?? '').trim().replace(/^["']|["']$/g, '');
 
   const pushIfFile = (p) => {
     try {
       const abs = path.resolve(p);
-      if (fs.existsSync(abs) && fs.statSync(abs).isFile()) candidates.push(abs);
+      const key = process.platform === 'win32' ? abs.toLowerCase() : abs;
+      if (seen.has(key)) return;
+      if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+        seen.add(key);
+        candidates.push(abs);
+      }
     } catch {}
   };
 
@@ -1340,9 +1484,6 @@ export function inspectLocalOneBotConfigFile(customPath = '') {
     try {
       const abs = path.resolve(dir);
       if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) return;
-      pushIfFile(path.join(abs, 'config', 'openqq.json'));
-      pushIfFile(path.join(abs, 'openqq.json'));
-      pushIfFile(path.join(abs, 'appsettings.json'));
       const cfgSub = path.join(abs, 'config');
       if (fs.existsSync(cfgSub) && fs.statSync(cfgSub).isDirectory()) {
         const onebotFiles = fs.readdirSync(cfgSub)
@@ -1351,6 +1492,9 @@ export function inspectLocalOneBotConfigFile(customPath = '') {
           .sort((a, b) => (fs.statSync(b).mtimeMs || 0) - (fs.statSync(a).mtimeMs || 0));
         for (const f of onebotFiles) pushIfFile(f);
       }
+      pushIfFile(path.join(abs, 'config', 'openqq.json'));
+      pushIfFile(path.join(abs, 'openqq.json'));
+      pushIfFile(path.join(abs, 'appsettings.json'));
       const rootOnebot = fs.readdirSync(abs)
         .filter((f) => /^onebot.*\.json$/i.test(f))
         .map((f) => path.join(abs, f))
@@ -1362,133 +1506,154 @@ export function inspectLocalOneBotConfigFile(customPath = '') {
   if (trimmed) {
     pushIfFile(trimmed);
     scanDirForConfigs(trimmed);
-  } else {
-    const home = os.homedir();
-    const commonRoots = [
-      path.join(home, 'OpenQQ'),
-      path.join(home, 'Desktop', 'OpenQQ'),
-      path.join(home, 'Downloads', 'OpenQQ'),
-      path.join(home, 'SnowLuma'),
-      path.join(home, 'Desktop', 'SnowLuma'),
-      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'SnowLuma') : '',
-      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'SnowLuma') : '',
-      process.env.APPDATA ? path.join(process.env.APPDATA, 'SnowLuma') : '',
-    ].filter(Boolean);
-    if (process.platform === 'win32') {
-      for (const drive of ['C:', 'D:', 'E:', 'F:']) {
-        commonRoots.push(
-          `${drive}\\OpenQQ`,
-          `${drive}\\Programs\\OpenQQ`,
-          `${drive}\\SnowLuma`,
-          `${drive}\\Programs\\SnowLuma`,
-          `${drive}\\Program Files\\SnowLuma`,
-        );
-        // 轻量扫描盘符下 1~2 层目录中的 OpenQQ / SnowLuma 文件夹（不含任何硬编码个人路径）
-        try {
-          for (const top of fs.readdirSync(`${drive}\\`, { withFileTypes: true })) {
-            if (!top.isDirectory() || top.name.startsWith('$') || top.name === 'Windows' || top.name === 'System Volume Information') continue;
-            const d1 = path.join(`${drive}\\`, top.name);
-            commonRoots.push(path.join(d1, 'OpenQQ'), path.join(d1, 'SnowLuma'));
-            try {
-              for (const sub of fs.readdirSync(d1, { withFileTypes: true })) {
-                if (!sub.isDirectory()) continue;
-                if (/^(?:openqq|snowluma)$/i.test(sub.name)) {
-                  commonRoots.push(path.join(d1, sub.name));
-                } else {
-                  const maybeOqq = path.join(d1, sub.name, 'OpenQQ');
-                  if (fs.existsSync(maybeOqq)) commonRoots.push(maybeOqq);
-                }
-              }
-            } catch {}
-          }
-        } catch {}
-      }
-    }
-    for (const r of commonRoots) scanDirForConfigs(r);
+    return candidates;
   }
 
-  for (const file of candidates) {
-    let parsed;
+  const home = os.homedir();
+  const botDirRe = /^(?:snowluma|napcat|openqq|llonebot|lagrange)(?:[-_.\s].*)?$/i;
+  const commonRoots = [
+    path.join(home, 'SnowLuma'),
+    path.join(home, 'Desktop', 'SnowLuma'),
+    path.join(home, 'OpenQQ'),
+    path.join(home, 'Desktop', 'OpenQQ'),
+    path.join(home, 'Downloads', 'OpenQQ'),
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'SnowLuma') : '',
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'SnowLuma') : '',
+    process.env.APPDATA ? path.join(process.env.APPDATA, 'SnowLuma') : '',
+  ].filter(Boolean);
+
+  if (process.platform === 'win32') {
+    for (const drive of ['C:', 'D:', 'E:', 'F:']) {
+      commonRoots.push(
+        `${drive}\\SnowLuma`,
+        `${drive}\\Programs\\SnowLuma`,
+        `${drive}\\Program Files\\SnowLuma`,
+        `${drive}\\OpenQQ`,
+        `${drive}\\Programs\\OpenQQ`,
+      );
+      try {
+        for (const top of fs.readdirSync(`${drive}\\`, { withFileTypes: true })) {
+          if (!top.isDirectory() || top.name.startsWith('$') || top.name === 'Windows' || top.name === 'System Volume Information') continue;
+          const d1 = path.join(`${drive}\\`, top.name);
+          if (botDirRe.test(top.name)) {
+            commonRoots.push(d1);
+          }
+          try {
+            for (const sub of fs.readdirSync(d1, { withFileTypes: true })) {
+              if (!sub.isDirectory()) continue;
+              if (botDirRe.test(sub.name)) {
+                commonRoots.push(path.join(d1, sub.name));
+              }
+            }
+          } catch {}
+        }
+      } catch {}
+    }
+  }
+
+  for (const r of commonRoots) scanDirForConfigs(r);
+  return candidates;
+}
+
+function matchesPreferredPreset(entry, preferredPreset = '') {
+  const p = String(preferredPreset || '').toLowerCase();
+  if (!p) return false;
+  if (p.startsWith('snowluma')) return /snowluma/i.test(entry.framework) || entry.preset === 'snowluma-forward';
+  if (p.startsWith('openqq')) return entry.framework === 'OpenQQ';
+  if (p.startsWith('lagrange')) return entry.framework === 'Lagrange.OneBot';
+  if (p.startsWith('napcat')) return /napcat|snowluma/i.test(entry.framework);
+  return entry.preset === p;
+}
+
+function isLocalTcpPortOpen(rawUrl, timeoutMs = 250) {
+  return new Promise((resolve) => {
+    let host = '127.0.0.1';
+    let port = 0;
     try {
-      parsed = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+      const u = new URL(String(rawUrl));
+      host = u.hostname || '127.0.0.1';
+      port = Number(u.port) || 0;
     } catch {
-      continue;
+      resolve(false);
+      return;
     }
-    if (!parsed || typeof parsed !== 'object') continue;
-    const baseName = path.basename(file).toLowerCase();
+    if (!port) {
+      resolve(false);
+      return;
+    }
+    const sock = net.createConnection({ host, port });
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      try { sock.destroy(); } catch {}
+      resolve(ok);
+    };
+    sock.setTimeout(timeoutMs);
+    sock.on('connect', () => finish(true));
+    sock.on('timeout', () => finish(false));
+    sock.on('error', () => finish(false));
+  });
+}
 
-    // 1) OpenQQ: config/openqq.json
-    if (baseName === 'openqq.json' || (parsed.version === 1 && parsed.ws && typeof parsed.qqRoot === 'string')) {
-      const wsHost = parsed.ws?.host === '0.0.0.0' ? '127.0.0.1' : (parsed.ws?.host || '127.0.0.1');
-      const wsPort = Number(parsed.ws?.port) || 3001;
-      const httpEnabled = Boolean(parsed.http?.enabled);
-      const httpHost = parsed.http?.host === '0.0.0.0' ? '127.0.0.1' : (parsed.http?.host || '127.0.0.1');
-      const httpPort = Number(parsed.http?.port) || 5700;
-      const wsEnabled = parsed.ws?.enabled !== false;
-      return {
-        ok: true,
-        framework: 'OpenQQ',
-        preset: wsEnabled ? 'openqq-forward' : 'openqq-reverse',
-        mode: wsEnabled ? (httpEnabled ? 'hybrid' : 'ws') : 'ws-reverse',
-        wsUrl: `ws://${wsHost}:${wsPort}`,
-        httpUrl: httpEnabled ? `http://${httpHost}:${httpPort}` : '',
-        accessToken: String(parsed.accessToken ?? '').trim(),
-        fileName: path.basename(file),
-      };
-    }
+export function inspectLocalOneBotConfigFile(customPath = '', { preferredPreset = '' } = {}) {
+  const trimmed = String(customPath ?? '').trim();
+  const parsedEntries = collectCandidateConfigFiles(trimmed)
+    .map((f) => parseOneBotConfigFileEntry(f))
+    .filter(Boolean);
 
-    // 2) Lagrange.OneBot: appsettings.json
-    if (Array.isArray(parsed.Implementations)) {
-      const fwd = parsed.Implementations.find((x) => x?.Type === 'ForwardWebSocket');
-      const rev = parsed.Implementations.find((x) => x?.Type === 'ReverseWebSocket');
-      const impl = fwd || rev || parsed.Implementations[0] || {};
-      const host = (!impl.Host || impl.Host === '0.0.0.0') ? '127.0.0.1' : impl.Host;
-      const port = Number(impl.Port) || 8081;
-      const suffix = String(impl.Suffix || '').trim();
-      return {
-        ok: true,
-        framework: 'Lagrange.OneBot',
-        preset: fwd ? 'lagrange-forward' : 'lagrange-reverse',
-        mode: fwd ? 'ws' : 'ws-reverse',
-        wsUrl: `ws://${host}:${port}${suffix && suffix !== '/' ? suffix : ''}`,
-        httpUrl: '',
-        reversePath: !fwd && suffix ? suffix : '/onebot/v11/ws',
-        accessToken: String(impl.AccessToken ?? '').trim(),
-        fileName: path.basename(file),
-      };
-    }
-
-    // 3) SnowLuma / LLOneBot / NapCat onebot_*.json
-    const obNode = parsed.onebot && typeof parsed.onebot === 'object' ? parsed.onebot : parsed;
-    const tok = String(
-      obNode.access_token ?? obNode.accessToken ?? obNode.token ?? parsed.token ?? ''
-    ).trim();
-    const wsPort = Number(
-      obNode.ws_port ?? obNode.wsPort ?? obNode.websocket_port ?? obNode?.ws?.port ?? 3001
-    ) || 3001;
-    const httpPort = Number(
-      obNode.http_port ?? obNode.httpPort ?? obNode?.http?.port ?? 3000
-    ) || 3000;
-    const wsUrlExplicit = typeof obNode.ws_url === 'string' ? obNode.ws_url : (typeof obNode.wsUrl === 'string' ? obNode.wsUrl : '');
-    const httpUrlExplicit = typeof obNode.http_url === 'string' ? obNode.http_url : (typeof obNode.httpUrl === 'string' ? obNode.httpUrl : '');
-    if (baseName.startsWith('onebot') || tok || obNode.ws_port || obNode.http_port) {
-      return {
-        ok: true,
-        framework: 'SnowLuma / OneBot',
-        preset: 'snowluma-forward',
-        mode: 'hybrid',
-        wsUrl: wsUrlExplicit || `ws://127.0.0.1:${wsPort}`,
-        httpUrl: httpUrlExplicit || `http://127.0.0.1:${httpPort}`,
-        accessToken: tok,
-        fileName: path.basename(file),
-      };
-    }
+  if (parsedEntries.length > 0) {
+    parsedEntries.sort((a, b) => {
+      const aMatch = matchesPreferredPreset(a, preferredPreset) ? 1 : 0;
+      const bMatch = matchesPreferredPreset(b, preferredPreset) ? 1 : 0;
+      if (aMatch !== bMatch) return bMatch - aMatch;
+      return (b.mtimeMs || 0) - (a.mtimeMs || 0);
+    });
+    const best = { ...parsedEntries[0] };
+    delete best.mtimeMs;
+    return best;
   }
 
   return {
     ok: false,
     error: trimmed
-      ? '未在该路径下找到可识别的配置文件（支持 OpenQQ 的 openqq.json、SnowLuma/LLOneBot 的 onebot_*.json、Lagrange 的 appsettings.json）'
+      ? '未在该路径下找到可识别的配置文件（支持 OpenQQ 的 openqq.json、SnowLuma/NapCat/LLOneBot 的 onebot_*.json、Lagrange 的 appsettings.json）'
       : '未在默认目录扫描到配置文件，请在输入框粘贴你的机器人安装目录或配置文件路径后再点导入',
   };
+}
+
+/**
+ * 异步增强版本机配置发现：同时结合「当前选中的预设卡片」与「端口实时在线状态」挑选最佳配置。
+ */
+export async function discoverLocalOneBotConfig(customPath = '', { preferredPreset = '' } = {}) {
+  const trimmed = String(customPath ?? '').trim();
+  const parsedEntries = collectCandidateConfigFiles(trimmed)
+    .map((f) => parseOneBotConfigFileEntry(f))
+    .filter(Boolean);
+
+  if (parsedEntries.length === 0) {
+    return inspectLocalOneBotConfigFile(trimmed, { preferredPreset });
+  }
+
+  const enriched = await Promise.all(
+    parsedEntries.map(async (entry) => ({
+      entry,
+      preferred: matchesPreferredPreset(entry, preferredPreset) ? 1 : 0,
+      live: (await isLocalTcpPortOpen(entry.wsUrl)) ? 1 : 0,
+    }))
+  );
+
+  enriched.sort((a, b) => {
+    // 若指定了路径，直接按预设匹配 + 最新修改时间；未指定路径自动扫描时，优先挑选正在运行且匹配当前预设的实例
+    if (!trimmed && a.preferred !== b.preferred && (a.live === b.live || a.preferred && a.live || b.preferred && b.live)) {
+      return b.preferred - a.preferred;
+    }
+    if (!trimmed && a.live !== b.live) return b.live - a.live;
+    if (a.preferred !== b.preferred) return b.preferred - a.preferred;
+    return (b.entry.mtimeMs || 0) - (a.entry.mtimeMs || 0);
+  });
+
+  const best = { ...enriched[0].entry, portListening: Boolean(enriched[0].live) };
+  delete best.mtimeMs;
+  return best;
 }
