@@ -2535,12 +2535,20 @@ button:active:not(:disabled) {
         </section>
 
         <section id="section-onboarding-step3" data-page="onboarding" class="card span-all">
-          <h2 data-note="一键勾选群号与管理员，免手抄 ID"><span class="ob-step-pill">3</span>勾选白名单群聊、管理员 QQ 与检查 AGY CLI</h2>
-          <div class="row" style="flex-wrap:wrap;gap:10px;margin-bottom:12px">
-            <label for="obAgyBinInput" style="flex:0 0 auto;margin:0">Antigravity CLI 路径</label>
-            <input type="text" id="obAgyBinInput" placeholder="留空自动探测本机 agy / agy.exe" style="flex:1;min-width:220px">
-            <button type="button" class="small" id="obSaveAgyBinBtn">检测并保存 CLI</button>
+          <h2 data-note="支持纯客户端免 CLI 运行，一键勾选群号与管理员"><span class="ob-step-pill">3</span>选择 AI 推理引擎、勾选白名单群聊与管理员 QQ</h2>
+          <div class="row" style="flex-wrap:wrap;gap:10px;margin-bottom:8px;align-items:center">
+            <label for="obAgyBackendMode" style="flex:0 0 auto;margin:0">🧠 AI 推理引擎</label>
+            <select id="obAgyBackendMode" style="flex:1;min-width:250px;max-width:420px">
+              <option value="auto">⚡ 自动（优先使用客户端内置引擎 · 免装 CLI）</option>
+              <option value="client-ls">🖥️ 仅用反重力客户端内置引擎（纯客户端模式 · 无需 CLI）</option>
+              <option value="agy-cli">⌨️ 仅用独立 agy CLI 命令行引擎（关掉客户端也可后台运行）</option>
+            </select>
+            <button type="button" class="small primary" id="obSaveAgyBinBtn">检测并保存引擎设置</button>
             <span class="meta" id="obAgyBinStatus">检测中…</span>
+          </div>
+          <div class="row" id="obCliPathRow" style="flex-wrap:wrap;gap:10px;margin-bottom:12px" hidden>
+            <label for="obAgyBinInput" style="flex:0 0 auto;margin:0">agy CLI 可执行路径（可选）</label>
+            <input type="text" id="obAgyBinInput" placeholder="留空自动探测本机 agy / agy.exe" style="flex:1;min-width:220px">
           </div>
 
           <div class="divider"></div>
@@ -3473,7 +3481,9 @@ button:active:not(:disabled) {
 
 <script>
 (function () {
-  // 如果通过 ?token= 进入（控制台启用鉴权时根路径会重定向带 token），存到 localStorage
+  // 仅在非客户端 Sidecar 独立浏览器模式下，才将 URL 上的 ?token= 作为 consoleToken 存入并清理 URL；
+  // 客户端 Sidecar 模式下 URL 上的 ?token= 是宿主网关令牌（ANTIGRAVITY_SIDECAR_UI_TOKEN），绝不能覆盖 consoleToken 或抹掉！
+  if (window.__CAT_SIDECAR__ && window.__CAT_SIDECAR__.embedded) return;
   const qs = new URLSearchParams(location.search);
   const token = qs.get('token');
   if (token) {
@@ -3959,14 +3969,15 @@ function updateLiveActiveBadge(count) {
 
 function applyBackendBranding(status) {
   const isAgy = (status?.backend || currentBackend) === 'agy-cli';
+  const useClientLs = isAgy && status?.agy?.backend === 'client-ls';
   const brandSub = document.getElementById('brandSubtitle');
   const bottomSub = document.getElementById('sidebarBottomSub');
   const metricLabel = document.getElementById('metricDshLabel');
   const dshTitle = document.getElementById('dshSectionTitle');
-  if (brandSub) brandSub.textContent = isAgy ? 'AGY CLI (Ultra) 控制台' : 'DeepSeek Harness 控制台';
-  if (bottomSub) bottomSub.textContent = isAgy ? 'QQ ↔ AGY CLI (Ultra)' : 'QQ ↔ DeepSeek Harness';
-  if (metricLabel) metricLabel.textContent = isAgy ? 'AGY CLI (Ultra)' : 'DSH 连接';
-  if (dshTitle) dshTitle.textContent = isAgy ? 'AGY CLI 模型与思考强度' : 'DSH 模型与思考强度';
+  if (brandSub) brandSub.textContent = isAgy ? (useClientLs ? '客户端内置引擎控制台' : 'AGY CLI (Ultra) 控制台') : 'DeepSeek Harness 控制台';
+  if (bottomSub) bottomSub.textContent = isAgy ? (useClientLs ? 'QQ ↔ 客户端内置引擎' : 'QQ ↔ AGY CLI (Ultra)') : 'QQ ↔ DeepSeek Harness';
+  if (metricLabel) metricLabel.textContent = isAgy ? (useClientLs ? '客户端内置引擎' : 'AGY CLI (Ultra)') : 'DSH 连接';
+  if (dshTitle) dshTitle.textContent = isAgy ? 'Antigravity 模型与思考强度' : 'DSH 模型与思考强度';
 }
 
 function populateDshModelSelect(models, currentModel) {
@@ -5650,28 +5661,33 @@ function updateOverview(status, modeLabel) {
   const ready = status.dshReady !== undefined ? Boolean(status.dshReady) : Boolean(status.dshConnected);
   if (isAgy) {
     const agy = status.agy || {};
-    const agyReady = agy.binaryExists !== undefined ? Boolean(agy.binaryExists) : ready;
+    const useClientLs = agy.backend === 'client-ls';
+    const agyReady = agy.engineReady !== undefined
+      ? Boolean(agy.engineReady)
+      : (useClientLs ? Boolean(agy.clientLsConnected) : (agy.binaryExists !== undefined ? Boolean(agy.binaryExists) : ready));
     const activeTurns = Number.isFinite(Number(agy.activeTurns)) ? Number(agy.activeTurns) : currentActiveTurns;
     updateLiveActiveBadge(activeTurns);
     if (agy.defaultModel) updateLiveModelChip(agy.defaultModel, agy.defaultEffort);
     if (!agyReady) {
-      connection.textContent = 'AGY CLI 未就绪';
+      connection.textContent = useClientLs ? '客户端引擎未连接' : 'AGY CLI 未就绪';
       connection.className = 'status-badge offline';
       metricDsh.textContent = '未就绪';
       metricDsh.className = 'err';
-      metricDshHint.textContent = '未检测到 agy.exe，请检查路径配置';
+      metricDshHint.textContent = useClientLs
+        ? '请保持 Google Antigravity 客户端窗口开启，或在接入页切换引擎'
+        : '未检测到 agy CLI，推荐在「机器人接入」页切换为客户端内置引擎';
     } else if (activeTurns > 0) {
-      connection.textContent = `AGY CLI 思考中 (${activeTurns})`;
+      connection.textContent = `${useClientLs ? '客户端引擎' : 'AGY CLI'} 思考中 (${activeTurns})`;
       connection.className = 'status-badge online';
       metricDsh.textContent = `思考中 (${activeTurns})`;
       metricDsh.className = 'ok';
-      metricDshHint.textContent = `${agy.defaultModel || currentLiveModel || 'Antigravity Ultra'} · ${activeTurns} 个活跃回合`;
+      metricDshHint.textContent = `${agy.defaultModel || currentLiveModel || 'Antigravity'} · ${activeTurns} 个活跃回合`;
     } else {
-      connection.textContent = 'AGY CLI (Ultra) 就绪';
+      connection.textContent = useClientLs ? '客户端引擎就绪' : 'AGY CLI (Ultra) 就绪';
       connection.className = 'status-badge online';
-      metricDsh.textContent = 'AGY CLI 就绪';
+      metricDsh.textContent = useClientLs ? '内置引擎就绪' : 'AGY CLI 就绪';
       metricDsh.className = 'ok';
-      metricDshHint.textContent = `${agy.defaultModel || currentLiveModel || 'Antigravity Ultra'} · 随时响应`;
+      metricDshHint.textContent = `${agy.defaultModel || currentLiveModel || 'Antigravity'} · ${useClientLs ? '免 CLI 直连' : '随时响应'}`;
     }
     if (typeof ensureLiveStream === 'function') ensureLiveStream();
   } else {
@@ -6924,8 +6940,13 @@ async function connectLiveStream() {
     const sidecarBoot = window.__CAT_SIDECAR__ || null;
     const token = (sidecarBoot && sidecarBoot.consoleToken) || localStorage.getItem('consoleToken');
     if (token) headers['x-console-token'] = token;
-    if (sidecarBoot && sidecarBoot.sidecarToken) headers['x-sidecar-token'] = sidecarBoot.sidecarToken;
-    const res = await fetch('/api/live/stream', { method: 'GET', headers, signal: controller.signal, cache: 'no-store' });
+    const qsSidecarToken = (sidecarBoot && sidecarBoot.embedded) ? (new URLSearchParams(location.search).get('token') || '') : '';
+    const sTok = (sidecarBoot && sidecarBoot.sidecarToken) || qsSidecarToken;
+    if (sTok) headers['x-sidecar-token'] = sTok;
+    const fetchFn = (window.sidecar && typeof window.sidecar.fetch === 'function')
+      ? window.sidecar.fetch.bind(window.sidecar)
+      : window.fetch.bind(window);
+    const res = await fetchFn('api/live/stream', { method: 'GET', headers, signal: controller.signal, cache: 'no-store' });
     if (res.status === 401) {
       setLiveConnState('offline', '未授权（请检查令牌）');
       return;
@@ -7178,11 +7199,13 @@ async function loadOnboardingConfig() {
       renderObPresets();
 
       if (r.agy) {
-        const agyEl = document.getElementById('obAgyBinStatus');
-        agyEl.textContent = r.agy.binaryExists
-          ? `✅ 已就绪 (${r.agy.binaryPath})`
-          : `⚠️ 未检测到可执行文件 (${r.agy.binaryPath || 'agy'})`;
-        agyEl.className = r.agy.binaryExists ? 'meta ok' : 'meta err';
+        const modeSel = document.getElementById('obAgyBackendMode');
+        const bMode = r.agy.backendMode || 'auto';
+        if (modeSel) modeSel.value = bMode;
+        const cliRow = document.getElementById('obCliPathRow');
+        if (cliRow) cliRow.hidden = bMode !== 'agy-cli';
+        document.getElementById('obAgyBinInput').value = r.agy.binaryPath || '';
+        renderAgyEngineBadge(r.agy);
       }
     }
     if (w) {
@@ -7332,15 +7355,41 @@ document.getElementById('obSaveConnectBtn').addEventListener('click', async func
   }
 });
 
+function renderAgyEngineBadge(agyInfo) {
+  const statusEl = document.getElementById('obAgyBinStatus');
+  if (!statusEl || !agyInfo) return;
+  const mode = agyInfo.backendMode || 'auto';
+  if (mode === 'client-ls' || (mode === 'auto' && agyInfo.clientLsConnected)) {
+    if (agyInfo.clientLsConnected) {
+      statusEl.textContent = `✅ 客户端内置引擎已就绪 (${agyInfo.clientLsAddress || '本地连接'}) · 无需安装 CLI`;
+      statusEl.className = 'meta ok';
+    } else {
+      statusEl.textContent = '⚠️ 未检测到运行中的反重力客户端窗口，请保持客户端开启';
+      statusEl.className = 'meta err';
+    }
+    return;
+  }
+  statusEl.textContent = agyInfo.binaryExists
+    ? `✅ agy CLI 已就绪 (${agyInfo.resolvedBinaryPath || agyInfo.binaryPath})`
+    : `⚠️ 未检测到 agy CLI（推荐切换为「使用客户端内置引擎 · 免装 CLI」）`;
+  statusEl.className = agyInfo.binaryExists ? 'meta ok' : 'meta err';
+}
+
+document.getElementById('obAgyBackendMode').addEventListener('change', function () {
+  const cliRow = document.getElementById('obCliPathRow');
+  if (cliRow) cliRow.hidden = this.value !== 'agy-cli';
+});
+
 document.getElementById('obSaveAgyBinBtn').addEventListener('click', async function () {
   this.disabled = true;
   const statusEl = document.getElementById('obAgyBinStatus');
   try {
+    const backendMode = document.getElementById('obAgyBackendMode').value;
     const binaryPath = document.getElementById('obAgyBinInput').value.trim();
-    const r = await api('/api/agy/config', 'POST', { binaryPath });
+    const r = await api('/api/agy/config', 'POST', { backendMode, binaryPath });
     if (r.ok) {
-      statusEl.textContent = r.binaryExists ? `✅ 已就绪 (${r.binaryPath})` : `⚠️ 未找到文件 (${r.binaryPath})`;
-      statusEl.className = r.binaryExists ? 'meta ok' : 'meta err';
+      renderAgyEngineBadge(r);
+      showConsoleToast('✅ AI 推理引擎设置已保存生效');
       await refresh();
     } else {
       statusEl.textContent = '❌ ' + (r.error || '保存失败');

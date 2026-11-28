@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * QQ 猫猫工作区 PreToolUse 安全守卫（fail-closed）
+ * QQ 猫猫工作区与客户端会话 PreToolUse 安全守卫（fail-closed）
  *
  * 仅放行：
- * 1. QQ OneBot 聊天与安全搜索 MCP 工具（onebot / onebot-host / web-search-safe，含 qq-cat-runtime_ 前缀）
+ * 1. QQ OneBot 聊天与安全搜索 MCP 工具（onebot / onebot-host / web-search-safe，含 qq-cat-runtime_ 与 antigravity-qq-cat_ 前缀）
  * 2. 只读联网搜索与回合控制内置工具（search_web / finish / wait）
  * 3. 内置生图工具（generate_image / image-generator 子代理）
- * 4. view_file / read_file 仅限读取 .gemini/antigravity-cli/mcp/ 白名单 schema 或当前会话媒体图片
+ * 4. view_file / read_file 仅限读取 .gemini/{antigravity,antigravity-cli,antigravity-ide}/mcp/ 白名单 schema 或当前会话媒体图片
  *
  * 其余任何本机命令执行、文件读写、浏览器操控、子代理调度一律硬拒绝（deny），
  * 防止 QQ 群聊中的提示词注入操控宿主机。
@@ -24,6 +24,9 @@ const ALLOWED_MCP_SERVERS = new Set([
   'qq-cat-runtime_onebot',
   'qq-cat-runtime_onebot-host',
   'qq-cat-runtime_web-search-safe',
+  'antigravity-qq-cat_onebot',
+  'antigravity-qq-cat_onebot-host',
+  'antigravity-qq-cat_web-search-safe',
 ]);
 
 const ALLOWED_TOOL_PREFIXES = [
@@ -39,6 +42,12 @@ const ALLOWED_TOOL_PREFIXES = [
   'mcp__qq-cat-runtime_onebot-host__',
   'mcp_qq-cat-runtime_web-search-safe_',
   'mcp__qq-cat-runtime_web-search-safe__',
+  'mcp_antigravity-qq-cat_onebot_',
+  'mcp__antigravity-qq-cat_onebot__',
+  'mcp_antigravity-qq-cat_onebot-host_',
+  'mcp__antigravity-qq-cat_onebot-host__',
+  'mcp_antigravity-qq-cat_web-search-safe_',
+  'mcp__antigravity-qq-cat_web-search-safe__',
   'qq_',
 ];
 
@@ -47,6 +56,8 @@ const ALLOWED_EXACT_TOOLS = new Set([
   'finish',
   'wait',
 ]);
+
+const PRODUCT_DIRS = ['antigravity-cli', 'antigravity', 'antigravity-ide'];
 
 const __filename = fileURLToPath(import.meta.url);
 const REPO_ASSETS_DIR = path.resolve(path.dirname(__filename), '..', '..', '..', '..', 'assets');
@@ -57,22 +68,34 @@ function isWithinDir(baseDir, targetPath) {
   return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
+function getBrainRoots() {
+  const home = os.homedir();
+  return PRODUCT_DIRS.map((d) => path.resolve(home, '.gemini', d, 'brain'));
+}
+
+function getMcpRoots() {
+  const home = os.homedir();
+  return PRODUCT_DIRS.map((d) => path.resolve(home, '.gemini', d, 'mcp'));
+}
+
 function isAllowedGenerateImageRef(rawPath) {
   if (typeof rawPath !== 'string') return false;
   const trimmed = rawPath.trim();
   if (!trimmed || trimmed.includes('\0')) return false;
   const resolved = path.resolve(trimmed);
   if (!ALLOWED_GEN_IMG_EXT_RE.test(resolved)) return false;
-  const brainRoot = path.resolve(os.homedir(), '.gemini', 'antigravity-cli', 'brain');
-  const inBrain = isWithinDir(brainRoot, resolved) && !resolved.split(/[\\/]+/).includes('.system_generated');
-  const inRepoAssets = isWithinDir(REPO_ASSETS_DIR, resolved);
-  if (!inBrain && !inRepoAssets) return false;
+  const brainRoots = getBrainRoots();
+  const check = (candidate) => {
+    const inBrain = brainRoots.some((root) => isWithinDir(root, candidate))
+      && !candidate.split(/[\\/]+/).includes('.system_generated');
+    const inRepoAssets = isWithinDir(REPO_ASSETS_DIR, candidate);
+    return inBrain || inRepoAssets;
+  };
+  if (!check(resolved)) return false;
   try {
     if (fs.existsSync(resolved)) {
       const real = fs.realpathSync(resolved);
-      const realInBrain = isWithinDir(brainRoot, real) && !real.split(/[\\/]+/).includes('.system_generated');
-      const realInAssets = isWithinDir(REPO_ASSETS_DIR, real);
-      if (!realInBrain && !realInAssets) return false;
+      if (!check(real)) return false;
     }
   } catch {
     return false;
@@ -85,22 +108,22 @@ const SCHEMA_READ_TOOLS = new Set([
   'read_file',
 ]);
 
-const ALLOWED_SCHEMA_REL_RE = /^(qq-cat-runtime_)?(onebot|onebot-host|web-search-safe)\/[^/\\]+\.(json|md)$/i;
+const ALLOWED_SCHEMA_REL_RE = /^(?:qq-cat-runtime_|antigravity-qq-cat_)?(onebot|onebot-host|web-search-safe)\/[^/\\]+\.(json|md)$/i;
 
 function isAllowedMcpSchemaPath(rawPath) {
   if (typeof rawPath !== 'string') return false;
   const trimmed = rawPath.trim();
   if (!trimmed || trimmed.includes('\0')) return false;
 
-  const mcpRoot = path.resolve(os.homedir(), '.gemini', 'antigravity-cli', 'mcp');
+  const mcpRoots = getMcpRoots();
   const resolved = path.resolve(trimmed);
 
-  const checkResolved = (candidate) => {
+  const checkResolved = (candidate) => mcpRoots.some((mcpRoot) => {
     const rel = path.relative(mcpRoot, candidate);
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
     const posixRel = rel.replace(/\\/g, '/');
     return ALLOWED_SCHEMA_REL_RE.test(posixRel);
-  };
+  });
 
   if (!checkResolved(resolved)) return false;
 
@@ -123,15 +146,15 @@ function isAllowedOffloadedMediaPath(rawPath) {
   const trimmed = rawPath.trim();
   if (!trimmed || trimmed.includes('\0')) return false;
 
-  const brainRoot = path.resolve(os.homedir(), '.gemini', 'antigravity-cli', 'brain');
+  const brainRoots = getBrainRoots();
   const resolved = path.resolve(trimmed);
 
-  const checkResolved = (candidate) => {
+  const checkResolved = (candidate) => brainRoots.some((brainRoot) => {
     const rel = path.relative(brainRoot, candidate);
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
     const posixRel = rel.replace(/\\/g, '/');
     return ALLOWED_OFFLOADED_MEDIA_RE.test(posixRel);
-  };
+  });
 
   if (!checkResolved(resolved)) return false;
 

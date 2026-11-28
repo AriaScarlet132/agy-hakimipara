@@ -2745,8 +2745,8 @@ async function main() {
     log('ℹ️  socialV2.voice.allowAbsolutePath=true 已不再放宽 AI 通道：AI 发的语音始终只允许来自语音库（库外文件请用语音工具/CLI 发送）');
   }
 
-  // 模型后端：支持官方 Antigravity CLI (agy-cli) 与历史 DSH (dsh)
-  const isAgyBackend = cfg.backend === 'agy-cli';
+  // 模型后端：支持 Antigravity 双模引擎（客户端内置 Language Server + agy CLI）
+  const isAgyBackend = cfg.backend !== 'dsh';
   const reverse = new Map(); // sessionId -> conv key
   for (const [key, sessionId] of Object.entries(state.sessions)) reverse.set(sessionId, key);
   if (isAgyBackend) {
@@ -2755,6 +2755,7 @@ async function main() {
     cfg.dsh.reasoningEffort = cfg.agy.effort;
   }
   const api = new AgyApiClient({
+    backendMode: cfg.agy?.backendMode || 'auto',
     binaryPath: cfg.agy.binaryPath,
     workspaceDir: cfg.agy.workspaceDir,
     stateFile: path.join(STATE_DIR, 'agy-sessions.json'),
@@ -2764,6 +2765,7 @@ async function main() {
     log,
     resolveKey: (sid) => reverse.get(sid) || '',
   });
+  void api.refreshClientLsStatus({ force: true }).catch(() => {});
   // DSH 的模型目录 RPC：0.1.5 是 `session/modelCatalog`。**不能走基类门面**
   // `api.sessions.modelCatalog` —— 桥接钉住的 `@deepseek-ai/dsh-host-apiproxy@0.1.1-rc.2`
   // 的 sessions 门面里根本没有这个方法（只有 `models` → 已下线的 `session/models`），
@@ -3584,10 +3586,20 @@ async function main() {
   const DSH_REDISCOVER_COOLDOWN_MS = 30 * 1000;
   let dshRediscoverAfter = 0;
   const rediscoverDshBase = async () => false;
+  const isAgyEngineReady = (live) => {
+    if (!live) return false;
+    const m = live.backendMode || 'auto';
+    if (m === 'client-ls') return Boolean(live.clientLsConnected);
+    if (m === 'agy-cli') return Boolean(live.binaryExists);
+    return Boolean(live.clientLsConnected || live.binaryExists);
+  };
   const checkDsh = async () => {
     let ok = false;
+    let agyLive = null;
     if (isAgyBackend) {
-      ok = Boolean(api.getLiveStatus?.()?.binaryExists);
+      try { await api.refreshClientLsStatus?.({ force: false }); } catch {}
+      agyLive = api.getLiveStatus?.() ?? null;
+      ok = isAgyEngineReady(agyLive);
     } else {
       try {
         await api.settings.describe({});
@@ -3612,7 +3624,10 @@ async function main() {
         dshReady = true;
         lastMode = currentMode;
         if (isAgyBackend) {
-          log(`AGY CLI 后端已就绪（模型: ${cfg.agy.model}，思考强度: ${cfg.agy.effort}，模式: ${currentMode}）`);
+          const engDesc = agyLive?.backend === 'client-ls'
+            ? `客户端内置引擎 (${agyLive.clientLsAddress || '本地连接'})`
+            : 'AGY CLI';
+          log(`Antigravity 后端已就绪（引擎: ${engDesc}，模型: ${cfg.agy.model}，思考强度: ${cfg.agy.effort}，模式: ${currentMode}）`);
         } else {
           log(`DSH 已就绪（模式: ${currentMode}）`);
         }
@@ -3653,7 +3668,7 @@ async function main() {
     } else if (dshReady) {
       dshReady = false;
       if (isAgyBackend) {
-        log(`⚠️ AGY CLI 不可用（找不到 ${cfg.agy.binaryPath}），QQ 消息将入队等待`);
+        log('⚠️ Antigravity 推理引擎暂不可用（请保持反重力客户端开启或配置 agy CLI），QQ 消息将入队等待');
       } else {
         log('⚠️ DSH 不可用（重启中？），QQ 消息将入队等待');
       }
@@ -3935,6 +3950,25 @@ async function main() {
       // 浏览器会自动请求 /favicon.ico，且**不带控制台令牌**。若让它落到下面的鉴权分支，
       // 每次打开控制台都会在 DevTools 里留一条 401 噪音（离线预览 fixture 早已用 204 处理，
       // 真实服务端此前与自己的 fixture 行为不一致）。这里在任何鉴权之前直接 204 收掉。
+      if (req.method === 'OPTIONS' && isSidecarReq) {
+        const reqOrigin = typeof req.headers.origin === 'string' && req.headers.origin ? req.headers.origin : '*';
+        res.writeHead(204, {
+          'access-control-allow-origin': reqOrigin,
+          vary: 'Origin',
+          'access-control-allow-methods': 'GET, HEAD, POST, PUT, DELETE, OPTIONS',
+          'access-control-allow-headers': 'Content-Type, X-Sidecar-Token, X-Console-Token, Cache-Control',
+          'access-control-allow-private-network': 'true',
+          ...SECURITY_HEADERS,
+        });
+        res.end();
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/preload.js' && isSidecarReq) {
+        const preloadShim = `(function(){var p=new URLSearchParams(window.location.search);var b=window.__CAT_SIDECAR__||{};var tok=p.get('token')||b.sidecarToken||'';var cid=p.get('conversationId')||'';window.addEventListener('message',function(ev){if(ev&&ev.data&&ev.data.type==='theme-change'){var v=(ev.data.payload&&ev.data.payload.cssVariables)||{};Object.keys(v).forEach(function(k){document.documentElement.style.setProperty(k,v[k]);});}});if(!window.sidecar){window.sidecar={conversationId:cid,fetch:function(u,o){var init=Object.assign({},o||{});var h=new Headers(init.headers||{});if(tok)h.set('X-Sidecar-Token',tok);if(b.consoleToken&&!h.has('X-Console-Token'))h.set('X-Console-Token',b.consoleToken);if(init.body&&typeof init.body==='string'&&!h.has('Content-Type'))h.set('Content-Type','application/json');init.headers=h;return window.fetch(u,init);}};}})();`;
+        res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8', ...SECURITY_HEADERS });
+        res.end(preloadShim);
+        return;
+      }
       if (req.method === 'GET' && (url.pathname === '/favicon.ico' || url.pathname === '/apple-touch-icon.png')) {
         res.writeHead(204, SECURITY_HEADERS);
         res.end();
@@ -3954,9 +3988,15 @@ async function main() {
         return;
       }
       const sidecarExpectedToken = String(process.env.QQ_CAT_SIDECAR_TOKEN || '').trim();
-      const suppliedSidecarToken = String(req.headers['x-sidecar-token'] ?? url.searchParams.get('sidecarToken') ?? '').trim();
+      const suppliedSidecarToken = String(
+        req.headers['x-sidecar-token']
+        ?? url.searchParams.get('sidecarToken')
+        ?? (isSidecarReq ? url.searchParams.get('token') : '')
+        ?? ''
+      ).trim();
       const sidecarAuthOk = isSidecarReq && (
-        (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html'))
+        (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/preload.js'))
+        || !sidecarExpectedToken
         || (sidecarExpectedToken && tokenEq(suppliedSidecarToken, sidecarExpectedToken))
       );
       const suppliedToken = String(url.searchParams.get('token') ?? req.headers['x-console-token'] ?? '');
@@ -4209,15 +4249,20 @@ async function main() {
             });
             return;
           }
+          if (isAgyBackend) {
+            try { await api.refreshClientLsStatus?.({ force: false }); } catch {}
+          }
           const agyStatus = isAgyBackend ? (api.getLiveStatus?.() ?? null) : null;
+          const agyReady = isAgyBackend ? isAgyEngineReady(agyStatus) : false;
+          if (agyStatus) agyStatus.engineReady = agyReady;
           sendJson({
             backend: cfg.backend,
             mode: currentMode,
             closedAgentPreset,
             role: rs.role ?? null,
             roleMode: rs.mode ?? 'active',
-            dshReady,
-            dshConnected: isAgyBackend ? Boolean(agyStatus?.binaryExists) : dshReady,
+            dshReady: isAgyBackend ? (dshReady || agyReady) : dshReady,
+            dshConnected: isAgyBackend ? agyReady : dshReady,
             agy: agyStatus,
             ownerQQ: cfg.ownerQQ ?? null,
             allowGroups: cfg.allow?.groups ?? [],
@@ -4256,12 +4301,21 @@ async function main() {
             health: onebotHealthSnapshot(),
             self: bot?.selfInfo || (selfUserId ? { user_id: selfUserId, nickname: selfDisplayName } : null),
             implementation: bot?.peerImplementation || null,
-            agy: {
-              binaryPath: cfg.agy?.binaryPath || '',
-              binaryExists: Boolean(api.getLiveStatus?.()?.binaryExists),
-              model: cfg.agy?.model || AGY_DEFAULT_MODEL,
-              effort: cfg.agy?.effort || AGY_DEFAULT_EFFORT,
-            },
+            agy: await (async () => {
+              const ls = await api.refreshClientLsStatus({ force: false });
+              const live = api.getLiveStatus?.() || {};
+              return {
+                backendMode: api.backendMode || cfg.agy?.backendMode || 'auto',
+                activeBackend: live.backend || 'client-ls',
+                clientLsConnected: Boolean(ls.connected),
+                clientLsAddress: ls.address || '',
+                binaryPath: cfg.agy?.binaryPath || '',
+                resolvedBinaryPath: live.binaryPath || '',
+                binaryExists: Boolean(live.binaryExists),
+                model: cfg.agy?.model || AGY_DEFAULT_MODEL,
+                effort: cfg.agy?.effort || AGY_DEFAULT_EFFORT,
+              };
+            })(),
             dataDir: ROOT,
           });
           return;
@@ -4393,21 +4447,38 @@ async function main() {
         }
         if (req.method === 'POST' && url.pathname === '/api/agy/config') {
           const body = await readBody();
-          const rawBin = String(body.binaryPath ?? '').trim();
+          const rawBin = body.binaryPath !== undefined ? String(body.binaryPath ?? '').trim() : String(cfg.agy?.binaryPath ?? '').trim();
           if (rawBin.includes('\0') || rawBin.length > 512) {
             sendJson({ ok: false, error: 'binaryPath 格式无效' }, 400);
             return;
           }
+          const validModes = ['auto', 'client-ls', 'agy-cli'];
+          const nextBackendMode = validModes.includes(String(body.backendMode || '').trim())
+            ? String(body.backendMode).trim()
+            : (api.backendMode || cfg.agy?.backendMode || 'auto');
           const resolvedBin = safeResolveAgyBinary(rawBin);
           const configFile = path.join(ROOT, 'config.json');
           const file = readConfigObject(configFile);
-          file.agy = { ...(file.agy ?? {}), binaryPath: rawBin };
+          file.agy = { ...(file.agy ?? {}), backendMode: nextBackendMode, binaryPath: rawBin };
           atomicWriteJson(configFile, file);
+          cfg.agy.backendMode = nextBackendMode;
           cfg.agy.binaryPath = resolvedBin;
+          api.setBackendMode(nextBackendMode);
           api.binaryPath = resolvedBin;
-          const exists = Boolean(api.getLiveStatus?.()?.binaryExists);
-          log(`控制台：已更新 Antigravity CLI 路径 -> ${resolvedBin} (${exists ? '就绪' : '未找到可执行文件'})`);
-          sendJson({ ok: true, binaryPath: resolvedBin, configuredPath: rawBin, binaryExists: exists });
+          const ls = await api.refreshClientLsStatus({ force: true });
+          await checkDsh();
+          const live = api.getLiveStatus?.() || {};
+          log(`控制台：已更新 AI 推理引擎 -> mode=${nextBackendMode}, active=${live.backend}, clientLs=${ls.connected ? ls.address : 'offline'}, cli=${live.binaryExists ? 'ready' : 'missing'}`);
+          sendJson({
+            ok: true,
+            backendMode: nextBackendMode,
+            activeBackend: live.backend,
+            clientLsConnected: Boolean(ls.connected),
+            clientLsAddress: ls.address || '',
+            binaryPath: resolvedBin,
+            configuredPath: rawBin,
+            binaryExists: Boolean(live.binaryExists),
+          });
           return;
         }
         if (req.method === 'GET' && url.pathname === '/api/presets') {

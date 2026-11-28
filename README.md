@@ -7,9 +7,9 @@
 
 ## ✨ 项目亮点
 
-- **🧩 原生 Antigravity 客户端插件**：安装后直接在 Antigravity 右侧辅助面板（Sidecar Aux Pane）打开完整可视化控制台，随客户端后台常驻运行，也支持双击脚本独立运行。
+- **🧩 原生 Antigravity 客户端插件（免装 CLI 开箱即用）**：安装后直接在 Antigravity 右侧辅助面板（Sidecar Aux Pane）打开完整可视化控制台，**直接调用客户端内置 Language Server 引擎推理，无需额外安装外部 `agy` CLI**；同时保留 `auto / client-ls / agy-cli` 双引擎自由切换，客户端关闭时也可挂后台 CLI 独立运行。
 - **🔌 标准 OneBot v11 全协议适配**：纯 Node.js 原生实现 RFC 6455 正向 WebSocket、反向 WebSocket（推荐，零端口配置）与 HTTP API 混合通道，支持在线测试连通性与一键免重启热切换。
-- **🧭 三步可视化接入向导**：内置 NapCatQQ、LLOneBot、Lagrange.OneBot 预设卡片、反向 WS 地址一键复制、连通性实时诊断，以及**一键拉取群列表/好友列表勾选白名单与主人 QQ**，告别手改 `config.json`。
+- **🧭 三步可视化接入向导**：内置 NapCatQQ、OpenQQ、SnowLuma、LLOneBot、Lagrange.OneBot 预设卡片、本机配置文件一键导入令牌、反向 WS 地址一键复制、连通性实时诊断，以及**一键拉取群列表/好友列表勾选白名单与主人 QQ**，告别手改 `config.json`。
 - **🐾 二代群聊仿真状态机（`reserved2`）**：
   - 猫猫不会机械地有求必应，而是像真实群友一样自主阅读未读消息、看图识梗、斗收藏表情包、调节唤醒阈值与安静潜水。
   - 支持调用 Gemini 原生画图（`generate_image`）自拍或画梗图发群、联网查资料（防 SSRF 加固）、阅读合并转发聊天记录、按群隔离学习群黑话。
@@ -24,8 +24,8 @@
 ### 前置要求
 
 1. **Node.js** `>= 22.13.0`
-2. **Google Antigravity** 客户端及 `agy` CLI（登录你的 Google Antigravity 账号即可调用 Gemini / Claude 等模型，无需额外填写外部大模型 API Key）
-3. 任一支持 **OneBot v11** 标准协议的 QQ 机器人框架（推荐 **NapCatQQ**、**LLOneBot / LuckyLilliaBot** 或 **Lagrange.OneBot**）
+2. **Google Antigravity** 桌面客户端（登录账号即可直接复用客户端内置推理引擎调用 Gemini / Claude 等模型，**无需外部大模型 API Key，也无需安装 `agy` CLI**；如需在关闭客户端窗口后继续后台挂机，可额外安装 `agy` CLI）
+3. 任一支持 **OneBot v11** 标准协议的 QQ 机器人框架（推荐 **NapCatQQ**、**OpenQQ**、**LLOneBot / LuckyLilliaBot** 或 **Lagrange.OneBot**）
 
 ---
 
@@ -86,9 +86,9 @@ npm start
 2. 勾选允许猫猫说话的 **QQ 群**（白名单外的所有群默认静默丢弃，保障账号安全）。
 3. 从好友下拉框选择（或直接输入）你的个人大号作为 **管理员 QQ（`ownerQQ`）**，点击 **「保存白名单与主人设置」**。
 
-### 第 3 步：选择模型与人格卡
+### 第 3 步：选择推理引擎、模型与人格卡
 
-1. 在第 3 步确认 `agy` CLI 检测正常，在顶部栏选择模型（日常水群推荐响应极快的 `Gemini 3.8 Flash`，深度接梗推荐 `Gemini 4` 系列）。
+1. 在第 3 步确认 **AI 推理引擎**（默认 `自动优先客户端内置引擎 · 免装 CLI`，客户端开启时自动直连内置 Language Server 并静默归档猫猫会话；也可手动切换为纯客户端或 `agy` CLI 模式），在顶部栏选择模型（日常水群推荐响应极快的 `Gemini 3.8 Flash`，深度接梗推荐 `Gemini 4` 系列）。
 2. 在左侧 **「人格与角色」** 页选择内置角色卡（如 `小猫`、`傲娇助手`），或新建属于你的专属猫猫人设，立刻在群里 `@` 它开聊！
 
 ---
@@ -131,13 +131,17 @@ npm start
 ```text
 antigravity-qq-cat/
 ├── plugin.json                # Google Antigravity 插件清单
+├── mcp_config.json            # 插件内置安全 MCP 服务声明（供免 CLI 客户端引擎直接挂载）
+├── hooks.json                 # 插件级条件 PreToolUse 钩子清单（仅拦截猫猫会话，零干扰日常编程）
+├── hooks/client-guard.mjs     # 客户端会话级沙箱守卫路由
 ├── sidecars/cat_studio/       # 客户端右侧辅助面板 Sidecar 入口
 ├── skills/qq-cat/             # 客户端内唤醒面板的配套 Skill
 ├── public/console.html        # 可视化管理控制台（含三步 OneBot 接入向导与实时思考监视器）
 ├── src/
 │   ├── bridge.js              # 桥接核心服务、状态机、安全审计与 HTTP/WS 路由
 │   ├── onebot-client.js       # 原生零依赖 OneBot v11 适配器（反向WS / 正向WS / HTTP）
-│   ├── agy-client.js          # Antigravity CLI 流式会话与多模型调度客户端
+│   ├── agy-client.js          # 双引擎统一调度器（客户端内置引擎 / AGY CLI 热切换）
+│   ├── client-ls-runner.js    # 免 CLI 客户端内置 Language Server 原生会话与流式日志驱动
 │   ├── runtime-paths.js       # 代码目录与用户数据目录（~/.gemini/antigravity-qq-cat）隔离层
 │   ├── mcp-onebot-safe.js     # 供猫猫调用的受限 QQ 动作 MCP Server
 │   ├── mcp-host-server.js     # 只读网关探活 MCP Server

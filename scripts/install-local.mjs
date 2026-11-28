@@ -34,6 +34,8 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
   const itemsToCopy = [
     'plugin.json',
     'package.json',
+    'mcp_config.json',
+    'hooks.json',
     'LICENSE',
     'NOTICE.md',
     'README.md',
@@ -42,6 +44,7 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
     'config.example.json',
     'assets',
     'cat-workspace',
+    'hooks',
     'public',
     'roles',
     'sidecars',

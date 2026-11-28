@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn as nodeSpawn, execFile as nodeExecFile } from 'node:child_process';
+import { discoverClientLanguageServer, executeClientLsTurn } from './client-ls-runner.js';
 
+export const AGY_BACKEND_MODES = ['auto', 'client-ls', 'agy-cli'];
 export const AGY_EFFORT_OPTIONS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 const EFFORT_LABELS = {
@@ -135,7 +137,7 @@ export function normalizeAgyToolName(toolName, toolInfo) {
   if (rawName === 'call_mcp_tool') {
     const rawServer = String(params.ServerName || params.serverName || params.server_name || '').trim();
     const mcpTool = String(params.ToolName || params.toolName || params.tool_name || '').trim();
-    const cleanServer = rawServer.replace(/^qq-cat-runtime_/, '');
+    const cleanServer = rawServer.replace(/^(?:qq-cat-runtime_|antigravity-qq-cat_)/, '');
     if (cleanServer && mcpTool) {
       return `mcp__${cleanServer}__${mcpTool}`;
     }
@@ -143,12 +145,12 @@ export function normalizeAgyToolName(toolName, toolInfo) {
     return rawName;
   }
 
-  const dunderMatch = rawName.match(/^mcp__qq-cat-runtime_([^_]+)__(.+)$/);
+  const dunderMatch = rawName.match(/^mcp__(?:qq-cat-runtime_|antigravity-qq-cat_)([^_]+)__(.+)$/);
   if (dunderMatch) {
     return `mcp__${dunderMatch[1]}__${dunderMatch[2]}`;
   }
 
-  const singleMatch = rawName.match(/^mcp_qq-cat-runtime_(onebot-host|onebot|web-search-safe)_(.+)$/);
+  const singleMatch = rawName.match(/^mcp_(?:qq-cat-runtime_|antigravity-qq-cat_)(onebot-host|onebot|web-search-safe)_(.+)$/);
   if (singleMatch) {
     return `mcp__${singleMatch[1]}__${singleMatch[2]}`;
   }
@@ -270,6 +272,7 @@ function readJsonSafe(filePath) {
 
 export class AgyApiClient {
   constructor({
+    backendMode = 'auto',
     binaryPath = '',
     workspaceDir = process.cwd(),
     stateFile = '',
@@ -280,9 +283,14 @@ export class AgyApiClient {
     resolveKey = () => '',
     spawnImpl = nodeSpawn,
     execFileImpl = nodeExecFile,
+    fetchImpl = fetch,
+    homeDir = os.homedir(),
     maxLiveHistory = 500,
     modelsCacheTtlMs = 5 * 60 * 1000,
   } = {}) {
+    this.backendMode = AGY_BACKEND_MODES.includes(String(backendMode || '').trim())
+      ? String(backendMode).trim()
+      : 'auto';
     this.binaryPath = resolveAgyBinary(binaryPath);
     this.workspaceDir = path.resolve(String(workspaceDir || process.cwd()));
     this.stateFile = stateFile ? path.resolve(String(stateFile)) : '';
@@ -295,6 +303,10 @@ export class AgyApiClient {
     this.resolveKey = typeof resolveKey === 'function' ? resolveKey : () => '';
     this._spawn = spawnImpl;
     this._execFile = execFileImpl;
+    this._fetch = fetchImpl;
+    this._homeDir = homeDir;
+    this._hasCustomSpawn = spawnImpl !== nodeSpawn;
+    this._clientLsStatus = { connected: false, address: '', lsVersion: '', checkedAt: 0 };
     this._maxLiveHistory = Math.max(50, Number(maxLiveHistory) || 500);
     this._modelsCacheTtlMs = Math.max(1000, Number(modelsCacheTtlMs) || 300000);
 
@@ -360,6 +372,7 @@ export class AgyApiClient {
         cwd: String(rec.cwd || this.workspaceDir),
         agentPreset: String(rec.agentPreset || 'qq-chat-v2'),
         conversationId: typeof rec.conversationId === 'string' && rec.conversationId ? rec.conversationId : null,
+        lastBackend: typeof rec.lastBackend === 'string' ? rec.lastBackend : '',
         model: typeof rec.model === 'string' && rec.model ? rec.model : this.defaultModel,
         effort: normalizeEffortValue(rec.effort, this.defaultEffort),
         queue: [],
@@ -380,6 +393,7 @@ export class AgyApiClient {
     for (const [sessionId, s] of this._sessions.entries()) {
       sessions[sessionId] = {
         conversationId: s.conversationId || null,
+        lastBackend: s.lastBackend || '',
         model: s.model || this.defaultModel,
         effort: s.effort ?? this.defaultEffort,
         workspaceId: s.workspaceId || 'ws-default',
@@ -479,6 +493,9 @@ export class AgyApiClient {
       active.aborted = true;
       stopped = true;
       this._killProcess(active.child);
+      if (typeof active.cancelClientLs === 'function') {
+        void active.cancelClientLs().catch(() => {});
+      }
       if (active.donePromise) {
         try {
           await Promise.race([
@@ -529,6 +546,17 @@ export class AgyApiClient {
     }
 
     const run = (async () => {
+      // 纯客户端模式或本机未安装外部 agy CLI 时，直接使用与客户端内置一致的 27 项模型清单，不触发无谓的子进程报错
+      if (!this._hasCustomSpawn && (this.backendMode === 'client-ls' || !this._binaryExists())) {
+        const ls = await this.refreshClientLsStatus({ force: false });
+        this._modelsSource = ls.connected ? 'client-ls' : 'fallback';
+        this._modelsCache = FALLBACK_AGY_MODELS.map((m) => ({ ...m }));
+        this._modelsFetchedAt = Date.now();
+        return {
+          models: this._modelsCache.map((m) => ({ ...m })),
+          source: this._modelsSource,
+        };
+      }
       try {
         const stdout = await new Promise((resolve, reject) => {
           this._execFile(
@@ -623,6 +651,46 @@ export class AgyApiClient {
     return list.slice(-maxItems);
   }
 
+  setBackendMode(mode) {
+    const m = String(mode || '').trim();
+    if (AGY_BACKEND_MODES.includes(m)) {
+      this.backendMode = m;
+    }
+    return this.backendMode;
+  }
+
+  async refreshClientLsStatus({ force = false } = {}) {
+    try {
+      const ep = await discoverClientLanguageServer({
+        force,
+        fetchImpl: this._fetch,
+        homeDir: this._homeDir,
+      });
+      this._clientLsStatus = ep
+        ? { connected: true, address: ep.address, lsVersion: ep.lsVersion || '', checkedAt: Date.now() }
+        : { connected: false, address: '', lsVersion: '', checkedAt: Date.now() };
+    } catch {
+      this._clientLsStatus = { connected: false, address: '', lsVersion: '', checkedAt: Date.now() };
+    }
+    return this._clientLsStatus;
+  }
+
+  async _selectTurnBackend() {
+    if (this.backendMode === 'client-ls') return 'client-ls';
+    if (this.backendMode === 'agy-cli') return 'agy-cli';
+    // 测试注入了自定义 spawnMock 时保持走 CLI 路径，避免离线单测误连本机真实客户端
+    if (this._hasCustomSpawn) return 'agy-cli';
+
+    // auto 模式：优先探测本机正在运行的 Antigravity 客户端内置引擎（免装 CLI 开箱即用）；
+    // 若客户端未打开且本机安装了 agy CLI，则无缝回退到 agy CLI。
+    const ls = await this.refreshClientLsStatus({ force: false });
+    if (ls.connected) return 'client-ls';
+    if (this._binaryExists()) return 'agy-cli';
+    const retryLs = await this.refreshClientLsStatus({ force: true });
+    if (retryLs.connected) return 'client-ls';
+    return 'client-ls';
+  }
+
   getLiveStatus() {
     let activeTurns = 0;
     const sessions = [];
@@ -632,6 +700,7 @@ export class AgyApiClient {
         sessionId: s.sessionId,
         key: this._resolveSessionKey(s.sessionId),
         conversationId: s.conversationId || null,
+        lastBackend: s.lastBackend || null,
         model: s.model || this.defaultModel,
         effort: s.effort ?? this.defaultEffort,
         running: Boolean(s.running),
@@ -641,10 +710,19 @@ export class AgyApiClient {
       });
     }
     sessions.sort((a, b) => b.updatedAt - a.updatedAt);
+    const cliOk = this._binaryExists();
+    const lsOk = Boolean(this._clientLsStatus?.connected);
+    const activeBackend = this.backendMode === 'client-ls'
+      ? 'client-ls'
+      : (this.backendMode === 'agy-cli' ? 'agy-cli' : (lsOk || !cliOk ? 'client-ls' : 'agy-cli'));
     return {
-      backend: 'agy-cli',
+      backend: this._hasCustomSpawn ? 'agy-cli' : activeBackend,
+      backendMode: this.backendMode,
+      clientLsConnected: lsOk,
+      clientLsAddress: this._clientLsStatus?.address || '',
+      clientLsVersion: this._clientLsStatus?.lsVersion || '',
       binaryPath: this.binaryPath,
-      binaryExists: this._binaryExists(),
+      binaryExists: cliOk,
       workspaceDir: this.workspaceDir,
       defaultModel: this.defaultModel,
       defaultEffort: this.defaultEffort,
@@ -1048,6 +1126,18 @@ export class AgyApiClient {
   }
 
   async _runTurn(session, job, isRetryWithoutConversation = false) {
+    const chosenBackend = await this._selectTurnBackend();
+    if (session.lastBackend && session.lastBackend !== chosenBackend && session.conversationId) {
+      this.log(`[agy-client] 会话 ${session.sessionId} 推理引擎从 ${session.lastBackend} 切换至 ${chosenBackend}，已重置会话绑定`);
+      session.conversationId = null;
+      this._saveState();
+    }
+    session.lastBackend = chosenBackend;
+
+    if (chosenBackend === 'client-ls') {
+      return this._runTurnViaClientLs(session, job);
+    }
+
     const sessionId = session.sessionId;
     const turnNumber = isRetryWithoutConversation ? session.turnSeq : (session.turnSeq = (session.turnSeq || 0) + 1);
     const turnId = `t-${sessionId}-${turnNumber}-${Date.now().toString(36)}`;
@@ -1472,6 +1562,251 @@ export class AgyApiClient {
         effort: turnEffort,
         conversationId: session.conversationId,
         status: resultStatus || (timedOut ? 'TIMEOUT' : 'ERROR'),
+        durationSeconds,
+        error: errMsg,
+      });
+      this._emitSessionEvent(sessionId, 'turn/end', {
+        turn: turnNumber,
+        reason: { kind: 'error', message: errMsg, error: { message: errMsg } },
+      });
+    }
+  }
+
+  async _runTurnViaClientLs(session, job) {
+    const sessionId = session.sessionId;
+    const turnNumber = (session.turnSeq = (session.turnSeq || 0) + 1);
+    const turnId = `t-${sessionId}-${turnNumber}-${Date.now().toString(36)}`;
+    const turnModel = session.model || this.defaultModel;
+    const turnEffort = session.effort ?? this.defaultEffort;
+    const startedAt = Date.now();
+    const promptPreview = job.promptText.length > 240 ? `${job.promptText.slice(0, 240)}…` : job.promptText;
+    const MAX_PROMPT_CHARS = 28000;
+    const promptForLs = job.promptText.length > MAX_PROMPT_CHARS
+      ? `${job.promptText.slice(0, MAX_PROMPT_CHARS)}\n\n[提示：上下文过长已截断，未读消息请调用 qq_get_unread_messages 读取]`
+      : job.promptText;
+
+    const turnState = {
+      turnNumber,
+      turnId,
+      child: null,
+      cancelClientLs: null,
+      aborted: false,
+      finished: false,
+      donePromise: null,
+    };
+    session.activeTurn = turnState;
+
+    this._emitSessionEvent(sessionId, 'model/selection', {
+      provider: 'antigravity',
+      model: turnModel,
+      reasoningEffort: turnEffort === 'none' ? undefined : turnEffort,
+    });
+    this._emitSessionEvent(sessionId, 'turn/start', { turn: turnNumber });
+    this._emitLive({
+      type: 'turn_start',
+      sessionId,
+      turnId,
+      model: turnModel,
+      effort: turnEffort,
+      conversationId: session.conversationId || null,
+      promptPreview,
+    });
+
+    const emittedToolCalls = new Map();
+    const emittedToolResults = new Set();
+    let emittedAnyAssistantText = false;
+    let emittedAnyUsage = false;
+
+    const maybeUpdateConvId = (cid) => {
+      if (typeof cid === 'string' && cid.trim() && session.conversationId !== cid.trim()) {
+        session.conversationId = cid.trim();
+        session.updatedAt = Date.now();
+        this._saveState();
+      }
+    };
+
+    try {
+      const stateDir = this.stateFile ? path.dirname(this.stateFile) : '';
+      const result = await executeClientLsTurn({
+        workspaceDir: this.workspaceDir,
+        stateDir,
+        conversationId: session.conversationId,
+        sessionKey: this._resolveSessionKey(sessionId),
+        model: turnModel,
+        promptText: promptForLs,
+        timeoutMs: this.turnTimeoutMs,
+        turnState,
+        fetchImpl: this._fetch,
+        homeDir: this._homeDir,
+        onConversationId: maybeUpdateConvId,
+        onInit: ({ conversationId, model: initModel }) => {
+          this._emitLive({
+            type: 'init',
+            sessionId,
+            turnId,
+            model: initModel || turnModel,
+            effort: turnEffort,
+            conversationId,
+          });
+        },
+        onThinking: (thinkingText) => {
+          this._emitLive({
+            type: 'thinking_delta',
+            sessionId,
+            turnId,
+            model: turnModel,
+            delta: thinkingText,
+          });
+        },
+        onToolCall: (stepIndex, rawToolName, toolInfo) => {
+          const normalizedToolName = normalizeAgyToolName(rawToolName, toolInfo);
+          const callId = `${turnId}-s${stepIndex}`;
+          const rawArgs = extractToolArgs(rawToolName, toolInfo);
+          emittedToolCalls.set(stepIndex, { callId, toolName: normalizedToolName });
+          session.currentTool = normalizedToolName;
+          session.updatedAt = Date.now();
+
+          this._emitSessionEvent(sessionId, 'tool/call', {
+            turn: turnNumber,
+            step: stepIndex,
+            callId,
+            name: normalizedToolName,
+            arguments: rawArgs,
+          });
+          this._emitLive({
+            type: 'tool_call',
+            sessionId,
+            turnId,
+            model: turnModel,
+            toolName: normalizedToolName,
+            args: sanitizeForLive(rawArgs),
+          });
+        },
+        onToolResult: (stepIndex, rawToolName, toolInfo, isError) => {
+          if (emittedToolResults.has(stepIndex)) return;
+          emittedToolResults.add(stepIndex);
+          const rec = emittedToolCalls.get(stepIndex) || {
+            callId: `${turnId}-s${stepIndex}`,
+            toolName: normalizeAgyToolName(rawToolName, toolInfo),
+          };
+          if (session.currentTool === rec.toolName) session.currentTool = null;
+          session.updatedAt = Date.now();
+
+          const displayOutput = String(toolInfo?.output ?? toolInfo?.error ?? '');
+          this._emitSessionEvent(sessionId, 'tool/result', {
+            turn: turnNumber,
+            step: stepIndex,
+            message: {
+              source: { callId: rec.callId },
+              isError: Boolean(isError),
+              error: isError ? (toolInfo?.error || displayOutput || 'tool failed') : undefined,
+              content: [{ type: 'text', text: displayOutput, isError: Boolean(isError) }],
+            },
+          });
+          this._emitLive({
+            type: 'tool_result',
+            sessionId,
+            turnId,
+            model: turnModel,
+            toolName: rec.toolName,
+            output: sanitizeForLive(displayOutput),
+            isError: Boolean(isError),
+            error: isError ? (toolInfo?.error || displayOutput) : undefined,
+          });
+        },
+        onAssistantStep: ({ stepIndex, text, model: stepModel, usage }) => {
+          if (text) {
+            emittedAnyAssistantText = true;
+            this._emitLive({
+              type: 'text_delta',
+              sessionId,
+              turnId,
+              model: stepModel || turnModel,
+              delta: text,
+            });
+          }
+          const normUsage = normalizeAgyUsage(usage, stepModel || turnModel);
+          if (normUsage) emittedAnyUsage = true;
+          if (text || normUsage) {
+            this._emitSessionEvent(sessionId, 'assistant/message', {
+              turn: turnNumber,
+              step: stepIndex,
+              model: stepModel || turnModel,
+              provider: 'antigravity',
+              usage: normUsage,
+              message: {
+                role: 'assistant',
+                content: text ? [{ type: 'text', text }] : [],
+              },
+            });
+          }
+        },
+      });
+
+      turnState.finished = true;
+      const durationSeconds = Number(((Date.now() - startedAt) / 1000).toFixed(3));
+
+      if (turnState.aborted) {
+        this._emitLive({
+          type: 'turn_aborted',
+          sessionId,
+          turnId,
+          model: turnModel,
+          effort: turnEffort,
+          conversationId: session.conversationId,
+          status: 'ABORTED',
+          durationSeconds,
+        });
+        this._emitSessionEvent(sessionId, 'turn/end', {
+          turn: turnNumber,
+          reason: { kind: 'aborted', message: 'turn aborted by user or session reset' },
+        });
+        return;
+      }
+
+      const normFinalUsage = normalizeAgyUsage(result?.usage, result?.model || turnModel);
+      if ((result?.response && !emittedAnyAssistantText) || (normFinalUsage && !emittedAnyUsage)) {
+        this._emitSessionEvent(sessionId, 'assistant/message', {
+          turn: turnNumber,
+          step: 99,
+          model: result?.model || turnModel,
+          provider: 'antigravity',
+          usage: !emittedAnyUsage ? normFinalUsage : undefined,
+          message: {
+            role: 'assistant',
+            content: (result?.response && !emittedAnyAssistantText) ? [{ type: 'text', text: result.response }] : [],
+          },
+        });
+      }
+
+      this._emitLive({
+        type: 'turn_end',
+        sessionId,
+        turnId,
+        model: result?.model || turnModel,
+        effort: turnEffort,
+        conversationId: session.conversationId,
+        status: 'SUCCESS',
+        durationSeconds,
+        response: result?.response || '',
+        usage: normFinalUsage || undefined,
+      });
+      this._emitSessionEvent(sessionId, 'turn/end', {
+        turn: turnNumber,
+        reason: { kind: 'completed' },
+      });
+    } catch (error) {
+      turnState.finished = true;
+      const durationSeconds = Number(((Date.now() - startedAt) / 1000).toFixed(3));
+      const errMsg = error?.message || String(error);
+      this._emitLive({
+        type: 'turn_error',
+        sessionId,
+        turnId,
+        model: turnModel,
+        effort: turnEffort,
+        conversationId: session.conversationId,
+        status: error?.timedOut ? 'TIMEOUT' : 'ERROR',
         durationSeconds,
         error: errMsg,
       });

@@ -1,6 +1,7 @@
 {
   "backend": "agy-cli",
   "agy": {
+    "backendMode": "auto",
     "binaryPath": "",
     "workspaceDir": "cat-workspace",
     "model": "gemini-3.8-flash-medium",
