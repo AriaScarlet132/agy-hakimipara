@@ -12,6 +12,7 @@ import {
   normalizeOneBotConfig,
   probeOneBotConnection,
   inspectLocalOneBotConfigFile,
+  parseCqCodeToSegments,
   text,
   at,
   reply,
@@ -325,6 +326,100 @@ await test('segment builders, OpenQQ & SnowLuma presets, and local config file i
     assert.equal(slV2Detected.httpUrl, 'http://127.0.0.1:3000');
     assert.equal(slV2Detected.accessToken, 'sl-ws-distinct-tok-bbb');
     assert.equal(slV2Detected.httpAccessToken, 'sl-http-distinct-tok-aaa');
+
+    // NapCatQQ v4 `network.{websocketServers, websocketClients, httpServers}` (`onebot11_<QQ>.json`)
+    const napcatDir = path.join(tmpCfgRoot, 'NapCat.Shell-mock');
+    fs.mkdirSync(path.join(napcatDir, 'config'), { recursive: true });
+    fs.writeFileSync(
+      path.join(napcatDir, 'config', 'onebot11_30003.json'),
+      JSON.stringify({
+        network: {
+          httpServers: [{ name: 'http-srv', enable: true, host: '0.0.0.0', port: 3000, token: 'nc-http-tok' }],
+          websocketServers: [{ name: 'ws-srv', enable: true, host: '', port: 3001, token: 'nc-ws-tok' }],
+          websocketClients: [{ name: 'ws-cli', enable: true, url: 'ws://127.0.0.1:3120/qqbot', token: 'nc-rev-tok' }],
+        },
+      }),
+      'utf8'
+    );
+    const ncFwd = inspectLocalOneBotConfigFile(napcatDir, { preferredPreset: 'napcat-forward' });
+    assert.equal(ncFwd.framework, 'NapCatQQ');
+    assert.equal(ncFwd.preset, 'napcat-forward');
+    assert.equal(ncFwd.mode, 'hybrid');
+    assert.equal(ncFwd.accessToken, 'nc-ws-tok');
+    assert.equal(ncFwd.httpAccessToken, 'nc-http-tok');
+
+    const ncRev = inspectLocalOneBotConfigFile(napcatDir, { preferredPreset: 'napcat-reverse' });
+    assert.equal(ncRev.framework, 'NapCatQQ');
+    assert.equal(ncRev.preset, 'napcat-reverse');
+    assert.equal(ncRev.mode, 'ws-reverse');
+    assert.equal(ncRev.reversePath, '/qqbot');
+    assert.equal(ncRev.accessToken, 'nc-rev-tok');
+
+    // LLOneBot / LuckyLilliaBot `ob11` (`config_<QQ>.json`)
+    const llDir = path.join(tmpCfgRoot, 'LLOneBot-mock');
+    fs.mkdirSync(path.join(llDir, 'data'), { recursive: true });
+    fs.writeFileSync(
+      path.join(llDir, 'data', 'config_40004.json'),
+      JSON.stringify({
+        ob11: {
+          enableWs: true,
+          wsPort: 3011,
+          enableHttp: true,
+          httpPort: 3010,
+          enableWsReverse: true,
+          reverseWs: { enable: true, urls: ['ws://127.0.0.1:3120/onebot/ws'] },
+          token: 'll-token-xyz',
+        },
+      }),
+      'utf8'
+    );
+    const llFwd = inspectLocalOneBotConfigFile(llDir, { preferredPreset: 'llonebot-forward' });
+    assert.equal(llFwd.framework, 'LLOneBot');
+    assert.equal(llFwd.preset, 'llonebot-forward');
+    assert.equal(llFwd.mode, 'hybrid');
+    assert.equal(llFwd.wsUrl, 'ws://127.0.0.1:3011');
+    assert.equal(llFwd.httpUrl, 'http://127.0.0.1:3010');
+    assert.equal(llFwd.accessToken, 'll-token-xyz');
+
+    const llRev = inspectLocalOneBotConfigFile(llDir, { preferredPreset: 'llonebot-reverse' });
+    assert.equal(llRev.mode, 'ws-reverse');
+    assert.equal(llRev.reversePath, '/onebot/ws');
+
+    // Lagrange.OneBot `appsettings.json` with ForwardWebSocket + Http + ReverseWebSocket
+    const lagDir = path.join(tmpCfgRoot, 'Lagrange-mock');
+    fs.mkdirSync(lagDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(lagDir, 'appsettings.json'),
+      JSON.stringify({
+        Implementations: [
+          { Type: 'ForwardWebSocket', Host: '127.0.0.1', Port: 8081, Suffix: '/onebot/v11/ws', AccessToken: 'lag-ws-tok' },
+          { Type: 'Http', Host: '127.0.0.1', Port: 8080, Suffix: '/', AccessToken: 'lag-http-tok' },
+          { Type: 'ReverseWebSocket', Host: '127.0.0.1', Port: 3120, Suffix: '/lagrange/ws', AccessToken: 'lag-rev-tok' },
+        ],
+      }),
+      'utf8'
+    );
+    const lagFwd = inspectLocalOneBotConfigFile(lagDir, { preferredPreset: 'lagrange-forward' });
+    assert.equal(lagFwd.framework, 'Lagrange.OneBot');
+    assert.equal(lagFwd.mode, 'hybrid');
+    assert.equal(lagFwd.wsUrl, 'ws://127.0.0.1:8081/onebot/v11/ws');
+    assert.equal(lagFwd.httpUrl, 'http://127.0.0.1:8080');
+    assert.equal(lagFwd.accessToken, 'lag-ws-tok');
+    assert.equal(lagFwd.httpAccessToken, 'lag-http-tok');
+
+    const lagRev = inspectLocalOneBotConfigFile(lagDir, { preferredPreset: 'lagrange-reverse' });
+    assert.equal(lagRev.mode, 'ws-reverse');
+    assert.equal(lagRev.reversePath, '/lagrange/ws');
+    assert.equal(lagRev.accessToken, 'lag-rev-tok');
+
+    // CQ-code string (`messagePostFormat: "string"`) parser verification
+    const cqSegs = parseCqCodeToSegments('你好&#91;猫猫&#93;[CQ:at,qq=10001][CQ:image,file=a&#44;b.jpg,url=https://example.com/1.jpg?a=1&amp;b=2]尾巴');
+    assert.deepEqual(cqSegs, [
+      { type: 'text', data: { text: '你好[猫猫]' } },
+      { type: 'at', data: { qq: '10001' } },
+      { type: 'image', data: { file: 'a,b.jpg', url: 'https://example.com/1.jpg?a=1&b=2' } },
+      { type: 'text', data: { text: '尾巴' } },
+    ]);
   } finally {
     fs.rmSync(tmpCfgRoot, { recursive: true, force: true });
   }
@@ -378,6 +473,21 @@ await test('Forward WebSocket + Bearer Token + Event middleware + probeOneBotCon
     });
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(gotGroupMsg?.raw_message, '你好猫猫');
+
+    // CQ-code string event (`messagePostFormat: "string"`) must auto-normalize to segment array
+    mock.broadcastEvent({
+      post_type: 'message',
+      message_type: 'group',
+      group_id: 30001,
+      user_id: 40001,
+      self_id: 20001,
+      message: '[CQ:at,qq=20001] 出来玩喵',
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(Array.isArray(gotGroupMsg?.message), true);
+    assert.equal(gotGroupMsg.message[0].type, 'at');
+    assert.equal(gotGroupMsg.message[0].data.qq, '20001');
+    assert.equal(gotGroupMsg.raw_message, '[CQ:at,qq=20001] 出来玩喵');
 
     const sent = await bot.sendGroupMessage(30001, [text('喵呜！')]);
     assert.equal(sent.message_id, 9001);
