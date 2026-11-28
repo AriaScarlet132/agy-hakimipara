@@ -3954,10 +3954,11 @@ async function main() {
       // 浏览器会自动请求 /favicon.ico，且**不带控制台令牌**。若让它落到下面的鉴权分支，
       // 每次打开控制台都会在 DevTools 里留一条 401 噪音（离线预览 fixture 早已用 204 处理，
       // 真实服务端此前与自己的 fixture 行为不一致）。这里在任何鉴权之前直接 204 收掉。
-      if (req.method === 'OPTIONS' && isSidecarReq) {
-        const reqOrigin = typeof req.headers.origin === 'string' && req.headers.origin ? req.headers.origin : '*';
+      const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+      const isTrustedPluginOrigin = /^(?:plugin:\/\/antigravity-qq-cat|vscode-webview:\/\/)/i.test(reqOrigin);
+      if (req.method === 'OPTIONS' && (isSidecarReq || isTrustedPluginOrigin)) {
         res.writeHead(204, {
-          'access-control-allow-origin': reqOrigin,
+          'access-control-allow-origin': reqOrigin || '*',
           vary: 'Origin',
           'access-control-allow-methods': 'GET, HEAD, POST, PUT, DELETE, OPTIONS',
           'access-control-allow-headers': 'Content-Type, X-Sidecar-Token, X-Console-Token, Cache-Control',
@@ -3966,6 +3967,11 @@ async function main() {
         });
         res.end();
         return;
+      }
+      if (isTrustedPluginOrigin) {
+        res.setHeader('access-control-allow-origin', reqOrigin);
+        res.setHeader('vary', 'Origin');
+        res.setHeader('access-control-allow-private-network', 'true');
       }
       if (req.method === 'GET' && url.pathname === '/preload.js' && isSidecarReq) {
         const preloadShim = `(function(){var p=new URLSearchParams(window.location.search);var b=window.__CAT_SIDECAR__||{};var tok=p.get('token')||b.sidecarToken||'';var cid=p.get('conversationId')||'';window.addEventListener('message',function(ev){if(ev&&ev.data&&ev.data.type==='theme-change'){var v=(ev.data.payload&&ev.data.payload.cssVariables)||{};Object.keys(v).forEach(function(k){document.documentElement.style.setProperty(k,v[k]);});}});if(!window.sidecar){window.sidecar={conversationId:cid,fetch:function(u,o){var init=Object.assign({},o||{});var h=new Headers(init.headers||{});if(tok)h.set('X-Sidecar-Token',tok);if(b.consoleToken&&!h.has('X-Console-Token'))h.set('X-Console-Token',b.consoleToken);if(init.body&&typeof init.body==='string'&&!h.has('Content-Type'))h.set('Content-Type','application/json');init.headers=h;return window.fetch(u,init);}};}})();`;
@@ -4131,7 +4137,7 @@ async function main() {
           return;
         }
         const origin = req.headers['origin'];
-        if (origin && !isSidecarReq) {
+        if (origin && !isSidecarReq && !isTrustedPluginOrigin) {
           let originHost = '';
           try { originHost = new URL(String(origin)).host; } catch {}
           if (![`127.0.0.1:${boundPort}`, `localhost:${boundPort}`, `[::1]:${boundPort}`].includes(originHost)) {
@@ -8643,13 +8649,28 @@ async function main() {
           sendJson({ ok: true, archivedCount, stoppedCount });
           return;
         }
-        // ── 重启桥接（守护模式下 5 秒后自动拉起） ──────────────────────────────
+        // ── 重启桥接（Sidecar 模式下执行进程内无损热重连，避免客户端 Gateway 端口漂移断联） ──
         if (req.method === 'POST' && url.pathname === '/api/restart') {
+          if (process.env.QQ_CAT_SIDECAR_MODE) {
+            try { saveState(); } catch {}
+            try { saveSocialV2State(); } catch {}
+            try {
+              const fresh = readConfigObject(path.join(ROOT, 'config.json'));
+              if (fresh.onebot) {
+                cfg.onebot = normalizeOneBotConfig(fresh.onebot);
+                await bot.reconfigure(cfg.onebot);
+                onebotHealth.connected = Boolean(bot.isConnected);
+              }
+              await checkDsh();
+            } catch (err) {
+              log('控制台热重载提示:', err?.message ?? err);
+            }
+            sendJson({ ok: true, message: '已在当前面板进程内完成热重载与重连！' });
+            return;
+          }
           sendJson({ ok: true, message: '正在重启桥接（若由守护窗口启动，5 秒后自动恢复）…' });
           setTimeout(() => {
             log('控制台：重启桥接');
-            // 退出前落盘：SIGINT/SIGTERM 的收尾路径会 saveState()/saveSocialV2State()，
-            // 而重启这条路径以前直接 process.exit，500ms 窗口内改动的唤醒配置/计数器会丢。
             try { saveState(); } catch (error) { log('重启前保存会话映射失败:', error?.message ?? error); }
             try { saveSocialV2State(); } catch (error) { log('重启前保存二代会话状态失败:', error?.message ?? error); }
             releaseLock();

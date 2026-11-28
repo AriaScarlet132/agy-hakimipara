@@ -3573,7 +3573,21 @@ async function api(path, method, body, _retried = 0) {
   const fetchFn = (window.sidecar && typeof window.sidecar.fetch === 'function')
     ? window.sidecar.fetch.bind(window.sidecar)
     : window.fetch.bind(window);
-  const res = await fetchFn(relPath, { method: method || 'GET', headers, body: body ? JSON.stringify(body) : undefined });
+  let res;
+  try {
+    res = await fetchFn(relPath, { method: method || 'GET', headers, body: body ? JSON.stringify(body) : undefined });
+  } catch (netErr) {
+    // 若客户端 Sidecar Gateway 因后台重启更换了随机端口，自动回退直连固定本地桥接端口（默认 3120）
+    if (sidecarBoot && sidecarBoot.bridgePort && token) {
+      res = await window.fetch(`http://127.0.0.1:${sidecarBoot.bridgePort}/${relPath}`, {
+        method: method || 'GET',
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } else {
+      throw netErr;
+    }
+  }
   if (res.status === 401) {
     if (_retried >= 2) {
       localStorage.removeItem('consoleToken');
@@ -7599,10 +7613,23 @@ loadOnboardingConfig().then(() => {
 });
 
 
+let pollBusy = false;
+async function runPeriodicConsolePoll() {
+  if (document.hidden || pollBusy) return;
+  pollBusy = true;
+  try {
+    await Promise.allSettled([refresh(), refreshSessions(), refreshPending(), refreshSocialStatus(), refreshSlang()]);
+  } finally {
+    pollBusy = false;
+  }
+}
 refresh(); refreshRoles(); refreshWhitelist(); refreshSessions(); refreshPending(); refreshPresets(); loadSocialForm(); loadV2Config(); refreshV2Activity(); loadV2ToolLog(); loadV2SessionOptions(); refreshSocialStatus(); refreshSlang(); loadSlangConfig(); loadSecurity(); refreshSimPrompt(); refreshDshModel(); refreshUsage(); refreshUsageChart(); refreshUsageRecent();
-setInterval(() => { refresh(); refreshSessions(); refreshPending(); refreshSocialStatus(); refreshSlang(); }, 3000);
-// 用量看板只在本页可见时轮询：既保证「实时」，又不让其它页白白多打两份接口。
-setInterval(() => { if (currentConsolePage !== 'usage') return; refreshUsage(); refreshUsageChart(); refreshUsageRecent(); }, 3000);
+setInterval(runPeriodicConsolePoll, 4000);
+// 用量看板只在本页可见且面板处于前台时轮询，防止隐藏 iframe 耗尽 Electron 连接池
+setInterval(() => { if (document.hidden || currentConsolePage !== 'usage') return; refreshUsage(); refreshUsageChart(); refreshUsageRecent(); }, 4000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void runPeriodicConsolePoll();
+});
 // 主题切换（纯前端，不发任何请求；选择写入 localStorage，未选择时跟随系统）
 (function () {
   var root = document.documentElement;
