@@ -597,6 +597,8 @@ try {
       [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'antigravity-qq-cat_onebot', ToolName: 'qq_send_message' } } }, 'allow'],
       [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'antigravity-qq-cat_onebot-host', ToolName: 'onebot_status' } } }, 'allow'],
       [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'antigravity-qq-cat_web-search-safe', ToolName: 'web_search' } } }, 'allow'],
+      [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'antigravity-qq-cat_console', ToolName: 'qq_cat_api_proxy' } } }, 'deny'],
+      [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'console', ToolName: 'open_qq_cat_console' } } }, 'deny'],
       [{ toolCall: { name: 'read_file', args: { Path: path.join(clientMcpBase, 'antigravity-qq-cat_onebot', 'qq_send_message.json') } } }, 'allow'],
       [{ toolCall: { name: 'read_file', args: { Path: path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convUuid, 'cat_gen.png') } } }, 'allow'],
       [{ toolCall: { name: 'read_file', args: { Path: path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convUuid, '.system_generated', 'logs', 'transcript_full.jsonl') } } }, 'deny'],

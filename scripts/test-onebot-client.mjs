@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import {
   OneBotClient,
   ONEBOT_PRESETS,
@@ -18,6 +19,7 @@ import {
   reply,
   image,
 } from '../src/onebot-client.js';
+import { buildMcpConsoleHtml, createConsoleMcpServer, CONSOLE_APP_URI } from '../src/mcp-console-app.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -702,6 +704,28 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
     });
     fs.rmSync(tmpDataDir, { recursive: true, force: true });
   }
+});
+
+await test('MCP Global/Aux-Pane App single-file HTML bundle & stateless Sidecar proxy shell', async () => {
+  const mcpHtml = buildMcpConsoleHtml();
+  assert.ok(mcpHtml.includes('window.__CAT_MCP_APP__ = true'), 'MCP HTML must enable __CAT_MCP_APP__');
+  assert.ok(mcpHtml.includes('globalThis.__MCP_EXT_APPS__='), 'MCP HTML must inline @modelcontextprotocol/ext-apps');
+  assert.ok(mcpHtml.includes('window.__catMcpApiCall'), 'MCP HTML must expose __catMcpApiCall');
+  assert.ok(mcpHtml.length < 2 * 1024 * 1024, 'MCP HTML must stay well under 10 MiB limit');
+
+  // Verify every inline <script> inside the assembled MCP App HTML parses cleanly
+  const scriptRe = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+  let m;
+  let scriptCount = 0;
+  while ((m = scriptRe.exec(mcpHtml)) !== null) {
+    new vm.Script(m[1], { filename: `mcp-console-app.html#${++scriptCount}` });
+  }
+  assert.ok(scriptCount >= 4, 'MCP App HTML must contain ext-apps IIFE + adapter + console scripts');
+
+  const mcpSrv = createConsoleMcpServer();
+  assert.ok(mcpSrv._registeredResources[CONSOLE_APP_URI], 'Must register ui://qq-cat/console.html resource');
+  assert.ok(mcpSrv._registeredTools.open_qq_cat_console, 'Must register open_qq_cat_console entrypoint tool');
+  assert.ok(mcpSrv._registeredTools.qq_cat_api_proxy, 'Must register app-only qq_cat_api_proxy tool');
 });
 
 console.log(`\nAll ${passed} OneBot & bridge E2E tests passed!`);

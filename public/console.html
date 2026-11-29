@@ -2430,7 +2430,7 @@ button:active:not(:disabled) {
   <div class="workspace">
     <header class="topbar">
       <div class="breadcrumb">工作空间<span>/</span><span id="breadcrumbPage">运行总览</span></div>
-      <div class="topbar-actions"><span class="status-badge" id="statusText" role="status">正在连接…</span><button id="themeToggle" class="icon-button" type="button" aria-label="切换深色模式" aria-pressed="false" title="切换深色 / 浅色主题">☾</button><button id="refreshConsole" class="icon-button" aria-label="刷新控制台状态" title="刷新状态">↻</button></div>
+      <div class="topbar-actions"><span class="status-badge" id="statusText" role="status">正在连接…</span><button id="openExternalBrowser" class="icon-button" type="button" aria-label="在系统浏览器中全屏打开" title="在系统浏览器中免密全屏打开">🌐</button><button id="themeToggle" class="icon-button" type="button" aria-label="切换深色模式" aria-pressed="false" title="切换深色 / 浅色主题">☾</button><button id="refreshConsole" class="icon-button" aria-label="刷新控制台状态" title="刷新状态">↻</button></div>
     </header>
     <main id="mainContent" tabindex="-1">
       <div class="page-heading"><div><div class="eyebrow">ANTIGRAVITY QQ CAT / ONEBOT V11</div><h1 id="pageTitle">让每一次连接，都自然发生。</h1><p id="pageDescription">掌握桥接状态，轻松管理你的 QQ 智能伙伴。</p></div>
@@ -3480,15 +3480,30 @@ button:active:not(:disabled) {
   <noscript><div class="connection-alert">控制台需要启用 JavaScript 才能加载状态及保存设置。</div></noscript>
 
 <script>
+// 沙箱安全存储垫片（兼容 MCP App 不透明 Origin 下禁用 localStorage 的严格沙箱环境）
+const __memStorage = new Map();
+function safeStorageGet(k) {
+  try { return window.localStorage.getItem(k); } catch (_) { return __memStorage.has(k) ? __memStorage.get(k) : null; }
+}
+function safeStorageSet(k, v) {
+  const s = String(v ?? '');
+  __memStorage.set(k, s);
+  try { window.localStorage.setItem(k, s); } catch (_) {}
+}
+function safeStorageRemove(k) {
+  __memStorage.delete(k);
+  try { window.localStorage.removeItem(k); } catch (_) {}
+}
+
 (function () {
-  // 仅在非客户端 Sidecar 独立浏览器模式下，才将 URL 上的 ?token= 作为 consoleToken 存入并清理 URL；
-  // 客户端 Sidecar 模式下 URL 上的 ?token= 是宿主网关令牌（ANTIGRAVITY_SIDECAR_UI_TOKEN），绝不能覆盖 consoleToken 或抹掉！
-  if (window.__CAT_SIDECAR__ && window.__CAT_SIDECAR__.embedded) return;
+  // 仅在非客户端 Sidecar / MCP App 的独立浏览器模式下，才将 URL 上的 ?token= 作为 consoleToken 存入并清理 URL；
+  // 客户端内嵌模式下 URL 上的 ?token= 是宿主网关令牌（ANTIGRAVITY_SIDECAR_UI_TOKEN），绝不能覆盖 consoleToken 或抹掉！
+  if ((window.__CAT_SIDECAR__ && window.__CAT_SIDECAR__.embedded) || window.__CAT_MCP_APP__) return;
   const qs = new URLSearchParams(location.search);
   const token = qs.get('token');
   if (token) {
-    localStorage.setItem('consoleToken', token);
-    history.replaceState({}, '', location.pathname + location.hash);
+    safeStorageSet('consoleToken', token);
+    try { history.replaceState({}, '', location.pathname + location.hash); } catch (_) {}
   }
 })();
 
@@ -3564,12 +3579,21 @@ function uiAlert(message) {
 }
 
 async function api(path, method, body, _retried = 0) {
+  const relPath = String(path || '').startsWith('/') ? String(path).replace(/^\/+/, '') : String(path || '');
+  // 通道 1：官方 MCP App JSON-RPC 桥接（左侧主栏全屏视图 / Aux Pane MCP 视图，零端口依赖、无视 CSP）
+  if (window.__CAT_MCP_APP__ && typeof window.__catMcpApiCall === 'function') {
+    const rpcRes = await window.__catMcpApiCall(relPath, method || 'GET', body);
+    if (rpcRes && rpcRes.json !== undefined) {
+      return rpcRes.json;
+    }
+    return rpcRes || { ok: false, error: 'MCP App 调用未返回内容' };
+  }
+
   const headers = body ? {'content-type':'application/json'} : {};
   const sidecarBoot = window.__CAT_SIDECAR__ || null;
-  const token = (sidecarBoot && sidecarBoot.consoleToken) || localStorage.getItem('consoleToken');
+  const token = (sidecarBoot && sidecarBoot.consoleToken) || safeStorageGet('consoleToken');
   if (token) headers['x-console-token'] = token;
   if (sidecarBoot && sidecarBoot.sidecarToken) headers['x-sidecar-token'] = sidecarBoot.sidecarToken;
-  const relPath = String(path || '').startsWith('/') ? String(path).replace(/^\/+/, '') : String(path || '');
   const fetchFn = (window.sidecar && typeof window.sidecar.fetch === 'function')
     ? window.sidecar.fetch.bind(window.sidecar)
     : window.fetch.bind(window);
@@ -3590,15 +3614,15 @@ async function api(path, method, body, _retried = 0) {
   }
   if (res.status === 401) {
     if (_retried >= 2) {
-      localStorage.removeItem('consoleToken');
+      safeStorageRemove('consoleToken');
       throw new Error('未授权');
     }
     const t = await uiPrompt('请输入控制台访问令牌：', '');
     if (t) {
-      localStorage.setItem('consoleToken', t.trim());
+      safeStorageSet('consoleToken', t.trim());
       return api(path, method, body, _retried + 1);
     }
-    localStorage.removeItem('consoleToken');
+    safeStorageRemove('consoleToken');
     throw new Error('未授权');
   }
   const textBody = await res.text();
@@ -5589,8 +5613,8 @@ async function changeConsoleToken(generate) {
     msg.className = 'meta err';
     return;
   }
-  // 保存到 localStorage，当前页面继续使用新令牌
-  localStorage.setItem('consoleToken', r.token);
+  // 保存到安全存储，当前页面继续使用新令牌
+  safeStorageSet('consoleToken', r.token);
   input.value = r.token;
   msg.textContent = r.generated ? '已生成随机令牌，当前页面已自动使用。可点击显示后复制。' : '已保存新令牌';
   msg.className = 'meta ok';
@@ -6940,7 +6964,22 @@ function scheduleLiveReconnect() {
   }, wait);
 }
 
+let mcpLivePollTimer = null;
+
 async function connectLiveStream() {
+  if (window.__CAT_MCP_APP__) {
+    setLiveConnState('online', '已连接 · MCP 实时流');
+    await refreshLiveStatus();
+    if (!mcpLivePollTimer) {
+      mcpLivePollTimer = setInterval(() => {
+        if (document.hidden) return;
+        if (currentConsolePage === 'live' || currentActiveTurns > 0) {
+          void refreshLiveStatus();
+        }
+      }, 1800);
+    }
+    return;
+  }
   if (liveStreamAbort) {
     try { liveStreamAbort.abort(); } catch {}
     liveStreamAbort = null;
@@ -6952,7 +6991,7 @@ async function connectLiveStream() {
   try {
     const headers = { accept: 'text/event-stream' };
     const sidecarBoot = window.__CAT_SIDECAR__ || null;
-    const token = (sidecarBoot && sidecarBoot.consoleToken) || localStorage.getItem('consoleToken');
+    const token = (sidecarBoot && sidecarBoot.consoleToken) || safeStorageGet('consoleToken');
     if (token) headers['x-console-token'] = token;
     const qsSidecarToken = (sidecarBoot && sidecarBoot.embedded) ? (new URLSearchParams(location.search).get('token') || '') : '';
     const sTok = (sidecarBoot && sidecarBoot.sidecarToken) || qsSidecarToken;
@@ -7586,6 +7625,22 @@ document.getElementById('obSaveWhitelistBtn').addEventListener('click', async fu
   } catch (err) {
     msg.textContent = '❌ ' + (err?.message ?? err);
     msg.className = 'meta err';
+  } finally {
+    this.disabled = false;
+  }
+});
+
+document.getElementById('openExternalBrowser').addEventListener('click', async function () {
+  this.disabled = true;
+  try {
+    if (window.__CAT_MCP_APP__ && typeof window.__catMcpOpenBrowser === 'function') {
+      await window.__catMcpOpenBrowser();
+    } else {
+      await api('/api/open-browser', 'POST', {});
+    }
+    showConsoleToast('🌐 已在系统默认浏览器免密打开全屏控制台');
+  } catch (err) {
+    showConsoleToast('打开浏览器失败：' + (err?.message ?? err));
   } finally {
     this.disabled = false;
   }

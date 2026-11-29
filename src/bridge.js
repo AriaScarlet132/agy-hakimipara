@@ -7,7 +7,7 @@ import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn as spawnDetached } from 'node:child_process';
 import { GEN1_ROLE_LINE_RE, parseRoleSections, roleCharStats, roleSectionReport, selectRoleText } from './role-card.js';
 import { fileURLToPath } from 'node:url';
 import { OneBotClient, ONEBOT_PRESETS, ONEBOT_MODES, normalizeOneBotConfig, probeOneBotConnection, inspectLocalOneBotConfigFile, discoverLocalOneBotConfig, text } from './onebot-client.js';
@@ -8647,6 +8647,20 @@ async function main() {
           try { fs.writeFileSync(ACTIVITY_LOG, ''); } catch {}
           log(`控制台：已清空 QQ 聊天工作区（停止 ${stoppedCount} 个、归档 ${archivedCount} 个会话，映射与活动日志已清空）`);
           sendJson({ ok: true, archivedCount, stoppedCount });
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/open-browser') {
+          const targetUrl = consoleToken
+            ? `http://127.0.0.1:${boundBridgePort}/?token=${encodeURIComponent(consoleToken)}`
+            : `http://127.0.0.1:${boundBridgePort}/`;
+          if (process.platform === 'win32') {
+            spawnDetached('rundll32.exe', ['url.dll,FileProtocolHandler', targetUrl], { detached: true, stdio: 'ignore' }).unref();
+          } else if (process.platform === 'darwin') {
+            spawnDetached('open', [targetUrl], { detached: true, stdio: 'ignore' }).unref();
+          } else {
+            spawnDetached('xdg-open', [targetUrl], { detached: true, stdio: 'ignore' }).unref();
+          }
+          sendJson({ ok: true, port: boundBridgePort });
           return;
         }
         // ── 重启桥接（Sidecar 模式下执行进程内无损热重连，避免客户端 Gateway 端口漂移断联） ──

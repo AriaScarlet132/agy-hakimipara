@@ -7,13 +7,14 @@ description: 打开和管理 Antigravity QQ 猫猫插件（支持 NapCat / Lagra
 
 本插件通过内置常驻 Sidecar (`antigravity-qq-cat/cat_studio`) 在后台运行 OneBot v11 ↔ Antigravity CLI 桥接服务，并在客户端右侧辅助面板（Aux Pane）直接渲染完整的可视化管理界面。
 
-## 1. 在客户端内一键打开面板
+## 1. 在客户端内一键打开面板（三种永不失联入口）
 
-当用户希望打开养猫界面、接入机器人、修改白名单、切换模型或实时围观猫猫聊天时，直接在回复中向用户提供以下胶囊链接（点击即在客户端右侧面板展开）：
-
-```markdown
-[QQ 猫猫控制台](sidecar://antigravity-qq-cat/cat_studio/)
-```
+1. **客户端左侧主导航栏全屏入口（最推荐）**：启用插件后，客户端最左侧主栏直接常驻 **「QQ 猫猫控制台」** 图标，点击即可全屏打开完整控制台（不依赖任何聊天窗口状态）。
+2. **在对话中直接唤起面板**：调用 `antigravity-qq-cat_console` MCP 服务的 `open_qq_cat_console` 工具，或在回复中向用户提供胶囊链接：
+   ```markdown
+   [QQ 猫猫控制台](sidecar://antigravity-qq-cat/cat_studio/)
+   ```
+3. **系统浏览器免密全屏打开**：点击面板右上角的 `🌐` 按钮，或运行仓库根目录的 `打开猫猫控制台.bat`（`npm run console`）。
 
 ## 2. 运行时数据与配置位置
 

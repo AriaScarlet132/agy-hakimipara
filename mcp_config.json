@@ -1,5 +1,11 @@
 {
   "mcpServers": {
+    "console": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/src/mcp-console-app.js"
+      ]
+    },
     "onebot": {
       "command": "node",
       "args": [

@@ -41,6 +41,7 @@ Required Notice:
 | 组件 | 许可 | 用途 |
 | --- | --- | --- |
 | `@modelcontextprotocol/sdk` | MIT | 本地安全 MCP Server 协议通信 |
+| `@modelcontextprotocol/ext-apps` | MIT | 客户端左侧栏全局全屏与侧边栏 MCP App 原生界面通信 |
 | `js-yaml` | MIT | 角色与提示词元数据解析 |
 | `zod` | MIT | MCP 工具输入参数 Schema 强校验 |
 
