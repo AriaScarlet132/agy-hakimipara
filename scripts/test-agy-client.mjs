@@ -16,6 +16,7 @@ import {
 import { evaluateClientHook, SANDBOX_PROMPT_MARKER } from '../hooks/client-guard.mjs';
 import { registerCatClientConversation } from '../src/client-ls-runner.js';
 import { createTurnCollector, unwrap } from '../src/turn-collector.js';
+import { generateImageWithCodex, resolveCodexBinary } from '../src/codex-imagegen.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -849,6 +850,102 @@ try {
     assert.equal(turn2End?.reason?.kind, 'completed');
     assert.equal(turn2End?.text, '第二轮续聊也成功啦');
     assert.ok(rpcCalls.some((c) => c.method === 'LanguageServerService/SendUserCascadeMessage' && c.body?.cascadeId === 'client-conv-0001'));
+  });
+
+  await test('codex-imagegen runs strictly under -s read-only, passes reference images, validates PNG magic bytes & guard-hook allows qq_codex_generate_image', async () => {
+    // 1. Verify guard-hook allows qq_codex_generate_image on both runtime and client MCP server names
+    const allowRes1 = await runGuardHook(JSON.stringify({
+      toolCall: {
+        name: 'call_mcp_tool',
+        parameters: {
+          ServerName: 'antigravity-qq-cat_onebot',
+          ToolName: 'qq_codex_generate_image',
+          Arguments: { key: 'group:100001', prompt: '一只戴墨镜的橘猫', token: 'tok' },
+        },
+      },
+    }));
+    assert.equal(allowRes1.decision, 'allow');
+
+    const allowRes2 = await runGuardHook(JSON.stringify({
+      toolCall: {
+        name: 'mcp_antigravity-qq-cat_onebot_qq_codex_generate_image',
+        parameters: { key: 'group:100001', prompt: '一只戴墨镜的橘猫', token: 'tok' },
+      },
+    }));
+    assert.equal(allowRes2.decision, 'allow');
+
+    // 2. Offline mock Codex CLI binary test
+    const fakeCodexHome = path.join(tmpDir, 'fake-codex-home');
+    const codexCapture = path.join(tmpDir, 'codex-captured.json');
+    const fakeCodexMjs = path.join(tmpDir, 'fake-codex-cli.mjs');
+    fs.writeFileSync(
+      fakeCodexMjs,
+      `import fs from 'node:fs';
+import path from 'node:path';
+const args = process.argv.slice(2);
+let stdinBuf = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (c) => { stdinBuf += c; });
+process.stdin.on('end', () => {
+  const sid = '019d3d00-0000-7000-8000-000000000001';
+  process.stderr.write('OpenAI Codex v0.117.0\\nsession id: ' + sid + '\\n');
+  const iIdx = args.indexOf('-i');
+  const refExists = iIdx >= 0 && fs.existsSync(args[iIdx + 1]);
+  fs.writeFileSync(${JSON.stringify(codexCapture)}, JSON.stringify({ args, stdinBuf, refExists }), 'utf8');
+  const outDir = path.join(process.env.CODEX_HOME, 'generated_images', sid);
+  fs.mkdirSync(outDir, { recursive: true });
+  // Valid PNG header + 20KB payload (> 16KB threshold)
+  const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const body = Buffer.alloc(20480, 0x42);
+  fs.writeFileSync(path.join(outDir, 'exec-mock.png'), Buffer.concat([pngHeader, body]));
+  setTimeout(() => process.exit(0), 100);
+});
+`,
+      'utf8',
+    );
+
+    let fakeCodexLauncher = fakeCodexMjs;
+    if (process.platform === 'win32') {
+      fakeCodexLauncher = path.join(tmpDir, 'fake-codex.cmd');
+      fs.writeFileSync(fakeCodexLauncher, `@echo off\r\n"${process.execPath}" "${fakeCodexMjs}" %*\r\n`, 'utf8');
+    } else {
+      const shPath = path.join(tmpDir, 'fake-codex');
+      fs.writeFileSync(shPath, `#!/bin/sh\nexec "${process.execPath}" "${fakeCodexMjs}" "$@"\n`, { mode: 0o755 });
+      fakeCodexLauncher = shPath;
+    }
+
+    assert.equal(resolveCodexBinary(fakeCodexLauncher), fakeCodexLauncher);
+
+    const prevCodexHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = fakeCodexHome;
+    try {
+      const outDir = path.join(tmpDir, 'codex-out');
+      const refBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
+      const res = await generateImageWithCodex({
+        prompt: '把参考图里的小猫改成赛博朋克霓虹风格',
+        referenceImages: [{ buffer: refBuf, mimeType: 'image/png' }],
+        shape: '16:9 landscape',
+        transparent: false,
+        outputDir: outDir,
+        timeoutMs: 15_000,
+        codexBin: fakeCodexLauncher,
+      });
+
+      assert.equal(res.ok, true);
+      assert.ok(fs.existsSync(res.outputPath));
+      assert.ok(res.bytes > 20_000);
+
+      const cap = JSON.parse(fs.readFileSync(codexCapture, 'utf8'));
+      assert.ok(cap.args.includes('exec'));
+      assert.ok(cap.args.includes('-s'));
+      assert.equal(cap.args[cap.args.indexOf('-s') + 1], 'read-only');
+      assert.equal(cap.refExists, true);
+      assert.ok(cap.stdinBuf.includes('16:9 landscape'));
+      assert.ok(cap.stdinBuf.includes('赛博朋克霓虹风格'));
+    } finally {
+      if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = prevCodexHome;
+    }
   });
 
   console.log(`\nAll ${passed} agy-client tests passed!`);

@@ -14,6 +14,7 @@ import { OneBotClient, ONEBOT_PRESETS, ONEBOT_MODES, normalizeOneBotConfig, prob
 import { unwrap, createTurnCollector } from './turn-collector.js';
 import { AgyApiClient, AGY_EFFORT_OPTIONS, resolveAgyBinary } from './agy-client.js';
 import { CODE_ROOT, ensureRuntimeInitialized } from './runtime-paths.js';
+import { resolveCodexBinary, generateImageWithCodex } from './codex-imagegen.js';
 import { mdToPlain, splitForQQ, truncateText, truncateTextTail } from './md-to-plain.js';
 import { SENSITIVE_RE } from './sensitive.js';
 import { looksLikeUnfinished } from './v2-wait.js';
@@ -491,7 +492,7 @@ function isSilentMarker(text) {
 
 // DSH MCP 发送类工具：一旦 AI 在回合里调用过这些工具，说明消息已经由工具发出，
 // 桥接应跳过该回合的自动转发，避免“工具发一条 + 自动转发一条”的重复。
-const SEND_TOOL_RE = /^mcp__(?:onebot|onebot-safe)__qq_(send_group_message|send_private_message|reply|send_burst|send_message)$/;
+const SEND_TOOL_RE = /^mcp__(?:onebot|onebot-safe)__qq_(send_group_message|send_private_message|reply|send_burst|send_message|send_sticker|send_self_image|send_generated_image|codex_generate_image)$/;
 function isSendToolName(name) {
   return SEND_TOOL_RE.test(String(name ?? ''));
 }
@@ -6076,6 +6077,7 @@ async function main() {
             getSelfImage: 'qq_get_self_image',
             sendSelfImage: 'qq_send_self_image',
             sendGeneratedImage: 'qq_send_generated_image',
+            ...(resolveCodexBinary() ? { codexGenerateImage: 'qq_codex_generate_image' } : {}),
             sendVoice: 'qq_send_voice / qq_list_voices'
           };
           const tools = cfg.socialV2?.tools ?? {};
@@ -6971,6 +6973,82 @@ async function main() {
             sendJson({ ok: true, key, messageId: result.messageId });
           } catch (error) {
             sendJson({ ok: false, error: `发送生成图片失败：${error?.message ?? error}` }, 500);
+          }
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/socialV2/codex-generate-image') {
+          const body = await readBody();
+          const key = String(body.key ?? '').trim();
+          const promptText = String(body.prompt ?? '').trim();
+          if (!key || !promptText) { sendJson({ ok: false, error: 'key 和 prompt 不能为空' }, 400); return; }
+          if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
+          if (req.headers['x-agent-token'] && !v2ToolEnabled('sendGeneratedImage')) { sendJson({ ok: false, error: '工具未启用：生图发送已关闭' }, 403); return; }
+          if (currentMode !== 'reserved2') { sendJson({ ok: false, error: '该接口仅 reserved2 模式可用' }, 403); return; }
+          if (!req.headers['x-agent-token']) { sendJson({ ok: false, error: 'reserved2 模式发送必须携带 agent token' }, 403); return; }
+          const keyMatch = /^(group|private):(\d+)$/.exec(key);
+          if (!keyMatch) { sendJson({ ok: false, error: 'key 格式应为 group:群号 或 private:QQ号' }, 400); return; }
+          const kind = keyMatch[1];
+          const id = Number(keyMatch[2]);
+          if (!Number.isFinite(id) || id <= 0 || !modeAllowed(key, kind, id, cfg, currentMode)) {
+            sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403);
+            return;
+          }
+          if (shouldBlockSilentReply(key)) { sendJson({ ok: false, error: '静默模式已开启，当前不允许发送' }, 403); return; }
+
+          let outFile = '';
+          try {
+            const refIds = Array.isArray(body.referenceMessageIds)
+              ? body.referenceMessageIds.map((x) => String(x ?? '').trim()).filter(Boolean).slice(0, 3)
+              : [];
+            const refBuffers = [];
+            for (const refId of refIds) {
+              const mediaItems = findMessageMedia(key, refId);
+              if (mediaItems.length > 0) {
+                const fetchedList = await fetchMediaData(mediaItems.slice(0, 2));
+                for (const img of fetchedList) {
+                  if (img?.data) {
+                    refBuffers.push({
+                      buffer: Buffer.from(img.data, 'base64'),
+                      mimeType: img.mimeType || 'image/jpeg',
+                    });
+                  }
+                  if (refBuffers.length >= 3) break;
+                }
+              }
+              if (refBuffers.length >= 3) break;
+            }
+
+            const genRes = await generateImageWithCodex({
+              prompt: promptText,
+              referenceImages: refBuffers,
+              shape: String(body.shape || '1:1 square').trim(),
+              transparent: Boolean(body.transparent),
+              outputDir: path.join(ROOT, 'cat-workspace', 'codex-out'),
+              timeoutMs: 135_000,
+            });
+            outFile = genRes.outputPath;
+
+            const sendRes = await sendGeneratedImageV2(key, outFile, {
+              replyToMessageId: body.replyToMessageId,
+              atUserId: body.atUserId,
+            });
+            log(`[codex-imagegen] 已通过 Codex 生成并发送图片 ${key} (${Math.round(genRes.elapsedMs / 1000)}s, ${Math.round(genRes.bytes / 1024)}KB)`);
+            appendActivity(`${key} [reserved2] 发送 Codex 生成图片`);
+            sendJson({
+              ok: true,
+              key,
+              messageId: sendRes.messageId,
+              elapsedMs: genRes.elapsedMs,
+              referenceCount: refBuffers.length,
+            });
+          } catch (error) {
+            log(`[codex-imagegen] 失败 ${key}:`, error?.message ?? error);
+            sendJson({ ok: false, error: `Codex 生图发送失败：${error?.message ?? error}` }, 500, { safeError: true });
+          } finally {
+            if (outFile) {
+              try { fs.unlinkSync(outFile); } catch {}
+            }
           }
           return;
         }
@@ -12157,6 +12235,9 @@ async function main() {
     const stickerLine = stickerCfg.enabled !== false && stickerCfg.includeInPrompt !== false
       ? `${buildStickerStrategyHint()}\n${buildStickerContext(stickerEntries, stickerCfg.promptMaxStickers ?? 8, key)}\n\n`
       : '';
+    const imageGenLine = (v2ToolEnabled('codexGenerateImage') && resolveCodexBinary())
+      ? '【AI 画图与改图】当有人让你用 Codex / GPT 画图、生图，或参考群内某张图改图/二创时，直接调用 qq_codex_generate_image(key, prompt, token, referenceMessageIds?, shape?, replyToMessageId?) 即可一步生成并发出（无需再调 qq_send_generated_image）；普通生图也可用 image-generator 子代理配合 qq_send_generated_image。\n\n'
+      : '';
     const preSleepMs = Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000);
     const proactiveLine = '【积极性】不要习惯性潜水：群里有你能接的话题就主动参与，偶尔插一句别人的话题也很正常；只有确实没话可说、对方已明确结束、或长时间没人说话时才潜水。\n\n';
     const replyTiming = replyTimingV2(st);
@@ -12193,7 +12274,7 @@ async function main() {
     const initialPromptLine = initialPromptText ? `${initialPromptText}\n\n` : '';
     // 时间感放在 base 的最末尾：紧接着就是【唤醒】原因与行动指令，位置最显眼。
     const timeSenseLine = buildTimeSenseLine(st);
-    const base = roleLine + identityLine + tokenLine + initialPromptLine + antiAiLine + proactiveLine + stickerLine + replyLine + statusLine + wakeLine + memoryLine + participationLine + preSleepLine + timeSenseLine;
+    const base = roleLine + identityLine + tokenLine + initialPromptLine + antiAiLine + proactiveLine + stickerLine + imageGenLine + replyLine + statusLine + wakeLine + memoryLine + participationLine + preSleepLine + timeSenseLine;
     // 唤醒原因里的那条消息本身多旧：`atMention@seq194` 这种形态能反查到原消息。
     const triggeredSeq = wakeReasonSeq(reason);
     const triggeredMsg = triggeredSeq ? findV2MessageBySeq(st, triggeredSeq) : null;

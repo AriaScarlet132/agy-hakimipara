@@ -174,6 +174,7 @@ export function decide(payload) {
   const toolCall = payload?.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
   const toolName = String(toolCall.name || payload?.tool_name || payload?.name || '').trim();
   const args = (toolCall.args && typeof toolCall.args === 'object' ? toolCall.args : null)
+    || (toolCall.parameters && typeof toolCall.parameters === 'object' ? toolCall.parameters : null)
     || (payload?.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : null)
     || (payload?.args && typeof payload.args === 'object' ? payload.args : null)
     || {};

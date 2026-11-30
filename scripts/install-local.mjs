@@ -79,15 +79,9 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
     });
   }
 
-  // 更新已安装 sidecar.json 的轻微缩进/换行以触发客户端 sidecar_manager 热重载并同步更新 Electron 代理端口（切勿直接强杀 Sidecar PID，否则会导致 Electron 代理仍指向旧随机端口报 ERR_CONNECTION_REFUSED）
-  const installedSidecarJson = path.join(dstDir, 'sidecars', 'cat_studio', 'sidecar.json');
-  if (fs.existsSync(installedSidecarJson)) {
-    try {
-      const scObj = JSON.parse(fs.readFileSync(installedSidecarJson, 'utf8'));
-      scObj.description = `Antigravity QQ 猫猫常驻桥接服务与客户端内嵌管理面板（已同步于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}）。`;
-      fs.writeFileSync(installedSidecarJson, `${JSON.stringify(scObj, null, 2)}\n`, 'utf8');
-    } catch {}
-  }
+  // 注意：不要在此处改写已安装的 sidecars/cat_studio/sidecar.json 时间戳！
+  // sidecars/cat_studio/main.mjs 已是常驻无状态反向代理守护壳，保持其进程存活可避免客户端 plugin:// 网关动态端口漂移；
+  // 升级后台桥接逻辑只需平滑重启被托管的 bridge.js 子进程即可自动重连。
 
   return { dstDir };
 }
