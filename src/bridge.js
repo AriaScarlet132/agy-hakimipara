@@ -2569,10 +2569,13 @@ async function main() {
         queueSlangTask(() => runSlangResearch(researchCandidates));
       }
     } catch (error) {
-      if (/会话|session|not found|404/i.test(String(error?.message ?? error))) {
+      const errMsg = String(error?.message ?? error);
+      if (/turn 超时|timeout/i.test(errMsg)) {
+        try { await api.stopSessionWork?.(sessionId); } catch {}
+      } else if (/会话不存在|session.*not found|unknown session|404/i.test(errMsg)) {
         invalidateSlangLearnerSession();
       }
-      log(`黑话提取失败 (${key}):`, error?.message ?? error);
+      log(`黑话提取失败 (${key}):`, errMsg);
     }
   }
 
@@ -3718,10 +3721,13 @@ async function main() {
     const silenceWarnMs = Math.max(60_000, Number(cfg.onebot?.silenceWarnMs) || 10 * 60_000);
     const agoMs = onebotHealth.lastPacketAt ? now - onebotHealth.lastPacketAt : null;
     const silent = onebotHealth.connected && onebotHealth.lastPacketAt > 0 && agoMs > silenceWarnMs;
-    const confirmed = onebotHealth.good === false;
+    // SnowLuma 在群聊安静超过 105 秒无新消息时会临时上报 `{ online: true, good: false }`（receive path stale），
+    // 这并非掉线，只要连接不断且 online !== false 就不应触发「账号离线」假警报刷屏。
+    const confirmed = onebotHealth.accountOnline === false
+      || (!onebotHealth.connected && onebotHealth.good === false);
     let hint = null;
     if (confirmed) {
-      hint = 'OneBot 机器人自报状态异常（good=false / 账号离线），请检查 NapCat / Lagrange / LLOneBot 登录状态。';
+      hint = 'OneBot 机器人自报账号已离线（online=false），请检查机器人客户端登录状态。';
     } else if (silent) {
       hint = `已连接但 ${Math.round(agoMs / 60000)} 分钟未收到任何事件或心跳包，请检查 OneBot 机器人的心跳开关与在线状态。`;
     }
@@ -7481,7 +7487,14 @@ async function main() {
           const defaultMs = Number(waitCfg.defaultMs) || 30000;
           const minMs = Math.max(100, Number(waitCfg.minMs) || 5000);
           const maxMs = Math.max(minMs, Number(waitCfg.maxMs) || 600000);
-          const timeoutMs = Math.min(maxMs, Math.max(minMs, Math.round(Number(body.timeoutMs) || defaultMs)));
+          const requestedTimeoutMs = Math.min(maxMs, Math.max(minMs, Math.round(Number(body.timeoutMs) || defaultMs)));
+          // Google Antigravity 客户端对单次 MCP 工具调用设有 180s (3m0s) 硬超时：
+          // 在 client-ls 模式下将实际阻塞时长钳制在 150s (2.5m) 安全窗口内提前返回，避免触发 context deadline exceeded。
+          const isClientLsMode = isAgyBackend && api.getLiveStatus?.()?.backend === 'client-ls';
+          const CLIENT_MCP_SAFE_WAIT_MS = 150_000;
+          const timeoutMs = (!replyWait && isClientLsMode && requestedTimeoutMs > CLIENT_MCP_SAFE_WAIT_MS)
+            ? CLIENT_MCP_SAFE_WAIT_MS
+            : requestedTimeoutMs;
           const st = getSocialV2State(key);
           // 同一会话只允许一个长轮询等待，避免并发挂起耗尽 HTTP handler。
           // 租约按**归一后的** key 记账：`group:0123` 与 `group:123` 是同一个会话，
@@ -7578,25 +7591,21 @@ async function main() {
             sendJson({ ok: false, error: '等待期间会话已重置或权限已变化，请重新读取会话' }, 403);
             return;
           }
-          const preSleepWaitMs = Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000);
+          const rawPreSleepWaitMs = Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000);
+          const effectivePreSleepWaitMs = isClientLsMode
+            ? Math.min(rawPreSleepWaitMs, CLIENT_MCP_SAFE_WAIT_MS)
+            : rawPreSleepWaitMs;
           // 闸门状态只算一次：既用于 preSleepWaitRemainingMs，也用于下面直接告诉模型"现在能不能收尾"。
           const preSleepBlocked = preSleepWaitBlockedV2(st);
           const preSleepRemainingMs = preSleepBlocked
-            ? Math.max(0, preSleepWaitMs - ((st.lastIncomingAt || 0) ? Date.now() - st.lastIncomingAt : 0))
+            ? Math.max(0, rawPreSleepWaitMs - ((st.lastIncomingAt || 0) ? Date.now() - st.lastIncomingAt : 0))
             : 0;
-          // 这次等待「算不算沉睡前观察」：闸门只认单次 timeoutMs ≥ 观察窗口的调用。
-          // 实测踩过：模型用 timeoutMs=90000 等了 90 秒，以为完成了观察，结果闸门不认，
-          // 只能再补一次 180 秒 —— 白花一轮。所以要在返回里把这件事说破，而不是让它自己悟。
-          const preSleepCountsAsObservation = !replyWait && timeoutMs >= preSleepWaitMs;
+          const preSleepCountsAsObservation = !replyWait && requestedTimeoutMs >= rawPreSleepWaitMs;
           const quiet = (replyWait || (arrived && quietMs > 0)) && (Date.now() - lastNewAt >= quietMs);
-          // 判断这次等待是否是“沉睡前观察尝试”：AI 明确请求等满观察窗口（默认 5 分钟）。
-          // 只有这种尝试里等到新消息，才会把“已观察并看到新消息”标记下来，允许 AI 看过新消息后直接决定不参与并沉睡。
-          const preSleepAttempt = !replyWait && timeoutMs >= preSleepWaitMs;
-          // 只有“没等到新消息且总时长达到观察窗口”或“最后一条新消息之后安静满了观察窗口”才算满足沉睡前等待；
-          // 不能因为总时长到了但最后一条消息才刚过 10 秒就误判满足。
+          const preSleepAttempt = !replyWait && requestedTimeoutMs >= rawPreSleepWaitMs;
           const preSleepSatisfiedNow = !replyWait && (!arrived
-            ? waitedMs >= preSleepWaitMs
-            : (quiet && (Date.now() - lastNewAt) >= preSleepWaitMs));
+            ? waitedMs >= effectivePreSleepWaitMs - 1000
+            : (quiet && (Date.now() - lastNewAt) >= effectivePreSleepWaitMs));
           if (preSleepSatisfiedNow) {
             st.preSleepWaitSatisfiedAt = Date.now();
             st.preSleepWaitObservedAt = 0;

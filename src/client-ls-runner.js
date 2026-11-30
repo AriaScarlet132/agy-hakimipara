@@ -350,6 +350,8 @@ export async function executeClientLsTurn({
   let sawRunningOrNewStep = false;
   let idlePollsAfterNewUserInput = 0;
   let finalResponseText = '';
+  let lastSystemError = '';
+  let sawPlannerSuccess = false;
   let totalInputTokens = 0;
   let totalCacheReadTokens = 0;
   let totalOutputTokens = 0;
@@ -365,6 +367,8 @@ export async function executeClientLsTurn({
 
       const type = String(entry?.type || '');
       if (type === 'PLANNER_RESPONSE') {
+        sawPlannerSuccess = true;
+        lastSystemError = '';
         if (entry.model) actualModel = String(entry.model);
         if (typeof entry.thinking === 'string' && entry.thinking.trim()) {
           onThinking?.(entry.thinking, stepNo);
@@ -416,6 +420,11 @@ export async function executeClientLsTurn({
             output: outputText,
             error: isError ? outputText.slice(0, 300) : undefined,
           }, isError);
+        }
+      } else if (type === 'ERROR_MESSAGE') {
+        const errMsg = String(entry?.error || entry?.content || '').trim();
+        if (errMsg) {
+          lastSystemError = errMsg;
         }
       }
     }
@@ -470,6 +479,10 @@ export async function executeClientLsTurn({
   while (pendingToolBatch.length > 0) {
     const item = pendingToolBatch.shift();
     onToolResult?.(item.syntheticStep, item.rawName, { output: '{"ok":true}' }, false);
+  }
+
+  if (!turnState?.aborted && !sawPlannerSuccess && lastSystemError) {
+    throw new Error(lastSystemError);
   }
 
   return {
