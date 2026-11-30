@@ -2256,10 +2256,6 @@ async function main() {
         throw new Error('无效的 file:// 图片地址');
       }
     }
-    const resolved = path.resolve(rawPath);
-    if (!/\.(png|jpe?g|webp|gif)$/i.test(resolved)) {
-      throw new Error('仅支持发送 png/jpg/jpeg/webp/gif 图片文件');
-    }
     const brainRoots = ['antigravity', 'antigravity-cli', 'antigravity-ide'].map((d) =>
       path.resolve(os.homedir(), '.gemini', d, 'brain')
     );
@@ -2272,6 +2268,30 @@ async function main() {
       (brainRoots.some((root) => isInside(root, target)) && !target.split(/[\\/]+/).includes('.system_generated'))
       || isInside(catWsRoot, target)
     );
+
+    // 解析当前 QQ 会话绑定的真实主对话 conversationId：
+    // 客户端 image-generator 子代理汇报的路径常带有子代理自身 UUID，但宿主实际将产物保存在父会话 brain/<ownerConvId>/ 下。
+    const normKey = canonicalV2Key(key) || key;
+    const ownerSession = isAgyBackend
+      ? (api.getLiveStatus?.()?.sessions ?? []).find((s) => (canonicalV2Key(s?.key) || s?.key) === normKey)
+      : null;
+    const ownerConvId = String(ownerSession?.conversationId || '').trim();
+    const baseFileName = path.basename(rawPath);
+
+    let resolved = path.resolve(rawPath);
+    if ((!isAllowedPath(resolved) || !fs.existsSync(resolved)) && ownerConvId && /^[A-Za-z0-9_.-]+\.(png|jpe?g|webp|gif)$/i.test(baseFileName)) {
+      for (const bRoot of brainRoots) {
+        const candidate = path.join(bRoot, ownerConvId, baseFileName);
+        if (isAllowedPath(candidate) && fs.existsSync(candidate)) {
+          resolved = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!/\.(png|jpe?g|webp|gif)$/i.test(resolved)) {
+      throw new Error('仅支持发送 png/jpg/jpeg/webp/gif 图片文件');
+    }
     if (!isAllowedPath(resolved)) {
       throw new Error('拒绝发送：图片路径不在允许的生图目录内');
     }
