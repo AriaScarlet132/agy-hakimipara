@@ -45,6 +45,12 @@ Required Notice:
 | `js-yaml` | MIT | 角色与提示词元数据解析 |
 | `zod` | MIT | MCP 工具输入参数 Schema 强校验 |
 
+### 2.1.1 内置开源贴图资源致谢
+
+| 资源包 | 许可 | 著作权与来源 |
+| --- | --- | --- |
+| `assets/stickers/gemini-neko/`（Gemini猫娘 v2.2，48 张） | MIT | Copyright (c) 2026 jiangnanquan (<https://github.com/jiangnanquan/agy-meme>)，完整许可文本随附于 `assets/stickers/gemini-neko/LICENSE` |
+
 ### 2.2 已彻底移除的组件声明
 
 为确保开源合规与协议通用性，本软件已**完全剥离并移除**上游曾使用的 `@snowluma/sdk`、`@snowluma/mcp`、`@deepseek-ai/*` 及任何 `postinstall` 补丁脚本：

@@ -11,8 +11,8 @@
 - **🔌 标准 OneBot v11 全协议适配**：纯 Node.js 原生实现 RFC 6455 正向 WebSocket、反向 WebSocket（推荐，零端口配置）与 HTTP API 混合通道，支持在线测试连通性与一键免重启热切换。
 - **🧭 三步可视化接入向导**：内置 NapCatQQ、OpenQQ、SnowLuma、LLOneBot、Lagrange.OneBot 预设卡片、本机配置文件一键导入令牌、反向 WS 地址一键复制、连通性实时诊断，以及**一键拉取群列表/好友列表勾选白名单与主人 QQ**，告别手改 `config.json`。
 - **🐾 二代群聊仿真状态机（`reserved2`）**：
-  - 猫猫不会机械地有求必应，而是像真实群友一样自主阅读未读消息、看图识梗、斗收藏表情包、调节唤醒阈值与安静潜水。
-  - 支持调用 Gemini 原生画图（`generate_image`）自拍或画梗图发群、联网查资料（防 SSRF 加固）、阅读合并转发聊天记录、按群隔离学习群黑话。
+  - 猫猫不会机械地有求必应，而是像真实群友一样自主阅读未读消息、看图识梗、斗表情包（**开箱内置 48 张「Gemini 猫娘」Q 版无字透明贴纸 + 64 张「哈基米」+「Gemini Flash」共 200+ 张默认表情包**，同时自动同步 QQ 收藏表情）、调节唤醒阈值与安静潜水。
+  - 支持调用本机 OpenAI `Codex` CLI（只读沙箱 `qq_codex_generate_image`）或 Antigravity 内置生图（`image-generator`）生成/改图发群、联网查资料（防 SSRF 加固）、阅读合并转发聊天记录、按群隔离学习群黑话。
 - **🛡️ 硬件级安全沙箱（Fail-Closed）**：
   - 猫猫运行在独立隔离工作区，由 `PreToolUse` 钩子（`guard-hook.mjs`）物理拦截一切 Shell 命令执行、本机文件读写与跨工作区逃逸。
   - 代码与用户数据彻底分离：运行时配置、令牌与记忆保存在 `~/.gemini/antigravity-qq-cat/`（Windows 自动收紧 NTFS ACL），更新或分享插件绝不泄露个人隐私与 API 凭据。

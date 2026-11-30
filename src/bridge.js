@@ -1545,10 +1545,24 @@ async function main() {
   const LOCAL_STICKER_EXT_RE = /\.(png|jpe?g|gif|webp)$/i;
   const LOCAL_STICKERS_MAX = 500;
 
-  function parseLocalStickerMeta(relPosix) {
+  function parseLocalStickerMeta(relPosix, packMeta = null) {
     const parts = relPosix.split('/');
     const fileName = parts[parts.length - 1] || relPosix;
     const packDir = parts.length > 1 ? parts[0] : '';
+    const rich = packMeta?.items?.[fileName];
+    if (rich && typeof rich === 'object') {
+      const packLabel = String(packMeta?.name || packDir || '').trim();
+      const rawDesc = String(rich.desc || '').trim();
+      const desc = packLabel && rawDesc && !rawDesc.startsWith(packLabel)
+        ? `${packLabel}：${rawDesc}`
+        : (rawDesc || fileName);
+      const tags = Array.isArray(rich.tags)
+        ? rich.tags.map((t) => String(t || '').trim()).filter((t) => t && t.length <= 24).slice(0, 20)
+        : [];
+      const usage = String(rich.usage || '').trim().slice(0, 200);
+      return { desc, tags, usage };
+    }
+
     const baseName = fileName.replace(/\.[^.]+$/, '').replace(/^\d+[_-]+/, '');
     const tokens = baseName.split(/[_-]+/).map((s) => s.trim()).filter(Boolean);
     const desc = tokens.join(' ') || baseName || fileName;
@@ -1558,12 +1572,15 @@ async function main() {
       if (/^hakimi$/i.test(packDir)) {
         tags.add('哈基米');
         tags.add('猫猫');
+      } else if (/^gemini-neko$/i.test(packDir)) {
+        tags.add('Gemini猫娘');
+        tags.add('猫娘');
       }
     }
     for (const t of tokens) {
       if (t.length <= 24) tags.add(t);
     }
-    return { desc, tags: [...tags].slice(0, 20) };
+    return { desc, tags: [...tags].slice(0, 20), usage: '' };
   }
 
   function scanLocalStickerEntries() {
@@ -1572,6 +1589,21 @@ async function main() {
     const results = [];
     const seenIds = new Set();
     for (const baseDir of roots) {
+      const packMetaCache = new Map();
+      const getPackMeta = (packDir) => {
+        if (!packDir) return null;
+        if (packMetaCache.has(packDir)) return packMetaCache.get(packDir);
+        let parsed = null;
+        const metaPath = path.join(baseDir, packDir, 'pack-meta.json');
+        try {
+          if (fs.existsSync(metaPath)) {
+            parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+          }
+        } catch {}
+        packMetaCache.set(packDir, parsed);
+        return parsed;
+      };
+
       const walk = (dir) => {
         if (results.length >= LOCAL_STICKERS_MAX) return;
         let dirents = [];
@@ -1593,13 +1625,15 @@ async function main() {
           const id = `local:${rel}`;
           if (seenIds.has(id)) continue;
           seenIds.add(id);
-          const meta = parseLocalStickerMeta(rel);
+          const packDir = rel.includes('/') ? rel.split('/')[0] : '';
+          const meta = parseLocalStickerMeta(rel, getPackMeta(packDir));
           const entry = normalizeStickerEntry({
             id,
             resId: id,
             url: `local://${rel}`,
             desc: meta.desc,
             tags: meta.tags,
+            usage: meta.usage || '',
             source: 'manual',
             noteScope: 'global'
           });
@@ -7471,7 +7505,7 @@ async function main() {
           if (!stickerEnabled()) { sendJson({ ok: false, error: '表情包体系已关闭' }, 403); return; }
           const key = String(url.searchParams.get('key') ?? '').trim();
           const query = String(url.searchParams.get('query') ?? '').trim();
-          const maxCount = Math.max(1, Number(cfg.socialV2?.sticker?.maxListCount) || 100);
+          const maxCount = Math.max(1, Number(cfg.socialV2?.sticker?.maxListCount) || 250);
           const count = Math.min(500, Math.max(1, Math.min(Number(url.searchParams.get('count')) || 48, maxCount)));
           // GET 上**不再支持** refresh：强制同步是有副作用的写操作（拉 OneBot 收藏表情并落盘），
           // 挂在 GET 上会绕开「非 GET 必须 application/json + 同源 Origin」的 CSRF 防护。
@@ -7495,7 +7529,7 @@ async function main() {
           const body = await readBody();
           const key = String(body.key ?? '').trim();
           const query = String(body.query ?? '').trim();
-          const maxCount = Math.max(1, Number(cfg.socialV2?.sticker?.maxListCount) || 100);
+          const maxCount = Math.max(1, Number(cfg.socialV2?.sticker?.maxListCount) || 250);
           const count = Math.min(500, Math.max(1, Math.min(Number(body.count) || 48, maxCount)));
           let force = body.refresh === true;
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
@@ -7520,7 +7554,7 @@ async function main() {
         // 管理端表情库接口（控制台）
         if (req.method === 'GET' && url.pathname === '/api/stickers') {
           const query = String(url.searchParams.get('query') ?? '').trim();
-          const maxCount = Math.max(1, Number(cfg.socialV2?.sticker?.maxListCount) || 100);
+          const maxCount = Math.max(1, Number(cfg.socialV2?.sticker?.maxListCount) || 250);
           const count = Math.min(500, Math.max(1, Math.min(Number(url.searchParams.get('count')) || 48, maxCount)));
           // GET 不再触发强制同步（写副作用不能挂在读接口上）：请用 POST /api/stickers/sync。
           try {

@@ -706,6 +706,16 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
     assert.equal(waitRes.status, 200);
     assert.equal(waitJson.ok, true);
     assert.equal(typeof waitJson.preSleepWaitMs, 'number');
+
+    // 7. Verify built-in gemini-neko 48 stickers + pack-meta.json load out of the box in fresh QQ_CAT_DATA_DIR
+    const nekoListRes = await fetch(`http://127.0.0.1:${bridgePort}/api/stickers?query=${encodeURIComponent('Gemini猫娘')}&count=100`, {
+      headers: { 'x-console-token': consoleToken },
+    });
+    const nekoListJson = await nekoListRes.json();
+    assert.equal(nekoListJson.ok, true);
+    assert.equal(nekoListJson.matched, 48, 'Fresh install must include all 48 built-in gemini-neko stickers');
+    assert.ok(nekoListJson.total >= 200, 'Total built-in stickers (gemini-neko + hakimi + gemini-flash) must be >= 200');
+    assert.ok(nekoListJson.stickers.some((s) => s.desc.includes('猫娘捧心发射') && s.usage.includes('爱心')));
   } finally {
     peer?.close();
     child.kill();

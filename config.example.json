@@ -196,7 +196,7 @@
     "sticker": {
       "enabled": true,
       "syncTtlMs": 60000,
-      "maxListCount": 100,
+      "maxListCount": 250,
       "includeInPrompt": true,
       "promptMaxStickers": 8,
       "collect": {
