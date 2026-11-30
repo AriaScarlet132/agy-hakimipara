@@ -2343,7 +2343,7 @@ async function main() {
       try {
         await sleep(randInt(800, 1800));
         assertSendAllowed();
-        const data = await bot.call(action, params, { timeoutMs: 25000 });
+        const data = await bot.call(action, params, { timeoutMs: 45000 });
         sendResolve(data);
       } catch (error) {
         sendReject(error);

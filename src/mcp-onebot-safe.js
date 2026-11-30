@@ -297,7 +297,7 @@ function agentApiLongPoll(path, init = {}) {
         hostname: url.hostname,
         port: url.port || 80,
         path: url.pathname + url.search,
-        method: init.method || 'GET',
+        method: init.method || (init.body != null ? 'POST' : 'GET'),
         headers,
         timeout: 0
       }, (response) => {
@@ -1490,6 +1490,18 @@ if (cfg.socialV2?.tools?.sendGeneratedImage !== false) {
     }
   );
 
+  function normalizeCodexShape(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return '1:1 square';
+    if (s.includes('9:16') || s.includes('3:4') || s.includes('vertical') || s.includes('portrait') || s.includes('竖')) {
+      return '9:16 vertical';
+    }
+    if (s.includes('16:9') || s.includes('4:3') || s.includes('landscape') || s.includes('horizontal') || s.includes('横')) {
+      return '16:9 landscape';
+    }
+    return '1:1 square';
+  }
+
   server.tool(
     'qq_codex_generate_image',
     '调用本机 OpenAI Codex 内置生图工具（image_gen，严格只读沙箱）生成高清图片或基于群聊参考图重绘/改图，并在生成完成后直接发送到当前 QQ 会话（一步到位，无需再调 qq_send_generated_image）。当群友/管理员明确要求「用 Codex / GPT 画图」或需要参考某条群消息里的图片做二创改图时优先使用本工具。',
@@ -1497,7 +1509,7 @@ if (cfg.socialV2?.tools?.sendGeneratedImage !== false) {
       key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
       token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
       prompt: z.string().min(2).max(3000).describe('详细的画面视觉描述（推荐用清晰的英文或中文描述构图、画风、人物特征与光影；若带了 referenceMessageIds，可用 image 1 / image 2 指代参考图）'),
-      shape: z.enum(['1:1 square', '16:9 landscape', '9:16 vertical']).optional().describe('画幅比例，默认 "1:1 square"，横屏插画/分镜用 "16:9 landscape"，竖屏立绘用 "9:16 vertical"'),
+      shape: z.string().optional().describe('画幅比例，支持 "1:1 square"（默认）、"16:9 landscape"（横屏）、"9:16 vertical"（竖屏/portrait）'),
       referenceMessageIds: z.array(z.union([z.string(), z.number()])).max(3).optional().describe('可选，参考图所在的群消息 messageId 列表（最多 3 条），用于按群友发的设计图/原图进行二创改图'),
       replyToMessageId: z.union([z.string(), z.number()]).optional().describe('可选，发图时引用/回复某条消息的 messageId'),
       atUserId: z.union([z.string(), z.number()]).optional().describe('可选，发图时顺便 @ 某位群友的 QQ 号'),
@@ -1507,7 +1519,7 @@ if (cfg.socialV2?.tools?.sendGeneratedImage !== false) {
         const body = {
           key,
           prompt,
-          shape: shape || '1:1 square',
+          shape: normalizeCodexShape(shape),
           referenceMessageIds: Array.isArray(referenceMessageIds) ? referenceMessageIds.map(String) : [],
         };
         if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '') {
@@ -1517,6 +1529,7 @@ if (cfg.socialV2?.tools?.sendGeneratedImage !== false) {
           body.atUserId = String(atUserId).trim();
         }
         const data = await agentApiLongPoll('/api/socialV2/codex-generate-image', {
+          method: 'POST',
           body: JSON.stringify(body),
           headers: { 'x-agent-token': token },
           timeoutMs: 150000,

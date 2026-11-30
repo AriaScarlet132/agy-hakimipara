@@ -183,7 +183,7 @@ test('MCP validates/forwards read watermarks and wait purposes against an isolat
   const api = http.createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
-    requests.push({ url: req.url, body: raw ? JSON.parse(raw) : null, token: req.headers['x-agent-token'] });
+    requests.push({ method: req.method, url: req.url, body: raw ? JSON.parse(raw) : null, token: req.headers['x-agent-token'] });
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, readThroughSeq: 21, messages: [shortMessage], accepted: raw ? JSON.parse(raw) : null }));
   });
@@ -271,6 +271,26 @@ test('MCP validates/forwards read watermarks and wait purposes against an isolat
     assert.deepEqual(requests.at(-1).body, { key: common.key, config: { mode: 'diving' }, throughSeq: 0 });
     await client.callTool({ name: 'qq_set_wake_config', arguments: { ...common, config: { mode: 'active' } } });
     assert.deepEqual(requests.at(-1).body, { key: common.key, config: { mode: 'active' } });
+
+    await client.callTool({
+      name: 'qq_codex_generate_image',
+      arguments: {
+        ...common,
+        prompt: '电影级3D仙侠角色立绘',
+        shape: 'portrait',
+        referenceMessageIds: [1991120879],
+        replyToMessageId: -1423670169,
+      },
+    });
+    assert.equal(requests.at(-1).method, 'POST');
+    assert.equal(requests.at(-1).url, '/api/socialV2/codex-generate-image');
+    assert.deepEqual(requests.at(-1).body, {
+      key: common.key,
+      prompt: '电影级3D仙侠角色立绘',
+      shape: '9:16 vertical',
+      referenceMessageIds: ['1991120879'],
+      replyToMessageId: '-1423670169',
+    });
 
     for (const value of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, '21']) {
       const before = requests.length;
