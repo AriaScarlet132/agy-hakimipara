@@ -2260,14 +2260,16 @@ async function main() {
     if (!/\.(png|jpe?g|webp|gif)$/i.test(resolved)) {
       throw new Error('仅支持发送 png/jpg/jpeg/webp/gif 图片文件');
     }
-    const brainRoot = path.resolve(os.homedir(), '.gemini', 'antigravity-cli', 'brain');
+    const brainRoots = ['antigravity', 'antigravity-cli', 'antigravity-ide'].map((d) =>
+      path.resolve(os.homedir(), '.gemini', d, 'brain')
+    );
     const catWsRoot = path.resolve(ROOT, 'cat-workspace');
     const isInside = (base, target) => {
       const rel = path.relative(base, target);
       return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
     };
     const isAllowedPath = (target) => (
-      (isInside(brainRoot, target) && !target.split(/[\\/]+/).includes('.system_generated'))
+      (brainRoots.some((root) => isInside(root, target)) && !target.split(/[\\/]+/).includes('.system_generated'))
       || isInside(catWsRoot, target)
     );
     if (!isAllowedPath(resolved)) {
@@ -7592,20 +7594,15 @@ async function main() {
             return;
           }
           const rawPreSleepWaitMs = Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000);
-          const effectivePreSleepWaitMs = isClientLsMode
+          const preSleepWaitMs = isClientLsMode
             ? Math.min(rawPreSleepWaitMs, CLIENT_MCP_SAFE_WAIT_MS)
             : rawPreSleepWaitMs;
-          // 闸门状态只算一次：既用于 preSleepWaitRemainingMs，也用于下面直接告诉模型"现在能不能收尾"。
-          const preSleepBlocked = preSleepWaitBlockedV2(st);
-          const preSleepRemainingMs = preSleepBlocked
-            ? Math.max(0, rawPreSleepWaitMs - ((st.lastIncomingAt || 0) ? Date.now() - st.lastIncomingAt : 0))
-            : 0;
-          const preSleepCountsAsObservation = !replyWait && requestedTimeoutMs >= rawPreSleepWaitMs;
+          const preSleepCountsAsObservation = !replyWait && requestedTimeoutMs >= preSleepWaitMs;
           const quiet = (replyWait || (arrived && quietMs > 0)) && (Date.now() - lastNewAt >= quietMs);
-          const preSleepAttempt = !replyWait && requestedTimeoutMs >= rawPreSleepWaitMs;
+          const preSleepAttempt = !replyWait && requestedTimeoutMs >= preSleepWaitMs;
           const preSleepSatisfiedNow = !replyWait && (!arrived
-            ? waitedMs >= effectivePreSleepWaitMs - 1000
-            : (quiet && (Date.now() - lastNewAt) >= effectivePreSleepWaitMs));
+            ? waitedMs >= preSleepWaitMs - 1000
+            : (quiet && (Date.now() - lastNewAt) >= preSleepWaitMs));
           if (preSleepSatisfiedNow) {
             st.preSleepWaitSatisfiedAt = Date.now();
             st.preSleepWaitObservedAt = 0;
@@ -7615,13 +7612,17 @@ async function main() {
             st.preSleepWaitAccumMs = 0;
           } else if (!replyWait) {
             // 等待期间有新消息：
-            // - 如果这是一次 5 分钟沉睡前观察尝试，则标记“已观察”，AI 看过 newMessages 后可自行决定是否参与；
+            // - 如果这是一次沉睡前观察尝试，则标记“已观察”，AI 看过 newMessages 后可自行决定是否参与；
             // - 否则只清空累计，不算完成沉睡前观察。
             if (preSleepAttempt) {
               st.preSleepWaitObservedAt = Date.now();
             }
             st.preSleepWaitAccumMs = 0;
           }
+          const preSleepBlocked = preSleepWaitBlockedV2(st);
+          const preSleepRemainingMs = preSleepBlocked
+            ? Math.max(0, preSleepWaitMs - ((st.lastIncomingAt || 0) ? Date.now() - st.lastIncomingAt : 0))
+            : 0;
           if (!replyWait) saveSocialV2State();
           // Each buffer is governed by its own tool switch: the unread buffer by
           // getUnread, the recent buffer by getRecent. A disabled switch must not leak

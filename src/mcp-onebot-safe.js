@@ -1463,7 +1463,7 @@ if (cfg.socialV2?.tools?.sendGeneratedImage !== false) {
     '把刚用谷歌内置生图工具（invoke_subagent TypeName="image-generator"）画好的本地图片发到当前 QQ 会话。只能发送本次生成的图片路径；同一轮别连续画多张刷屏。',
     {
       key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
-      imagePath: z.string().describe('生图工具返回的本地图片绝对路径（位于 ~/.gemini/antigravity-cli/brain/ 下）'),
+      imagePath: z.string().describe('生图工具返回的本地图片绝对路径（位于 ~/.gemini/{antigravity,antigravity-cli}/brain/ 下）'),
       token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
       replyToMessageId: z.union([z.string(), z.number()]).optional().describe('可选，引用/回复某条消息的 messageId'),
       atUserId: z.union([z.string(), z.number()]).optional().describe('可选，顺便 @ 某位群友的 QQ 号')

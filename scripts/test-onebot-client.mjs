@@ -695,6 +695,17 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
     const roleUpdateJson = await roleUpdateRes.json();
     assert.equal(roleUpdateJson.ok, true);
     assert.ok(fs.readFileSync(path.join(tmpDataDir, 'roles', '傲娇助手.md'), 'utf8').includes('测试更新成功'));
+
+    // 6. Verify /api/socialV2/wait returns valid JSON without ReferenceError
+    const waitRes = await fetch(`http://127.0.0.1:${sidecarPort}/api/socialV2/wait`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-console-token': consoleToken },
+      body: JSON.stringify({ key: 'group:30001', timeoutMs: 200, minMs: 100 }),
+    });
+    const waitJson = await waitRes.json();
+    assert.equal(waitRes.status, 200);
+    assert.equal(waitJson.ok, true);
+    assert.equal(typeof waitJson.preSleepWaitMs, 'number');
   } finally {
     peer?.close();
     child.kill();
