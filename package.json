@@ -32,6 +32,7 @@
     "start": "node src/bridge.js",
     "console": "node scripts/open-console.mjs",
     "install:plugin": "node scripts/install-local.mjs",
+    "set-datadir": "node scripts/set-datadir.mjs",
     "test": "node scripts/test-onebot-client.mjs && node scripts/test-agy-client.mjs && node scripts/test-md-to-plain.mjs && node scripts/test-v2-wait.mjs && node scripts/test-qq-model-view.mjs && node scripts/test-forward.mjs && node scripts/test-role-card.mjs && node scripts/test-token-usage.mjs",
     "test:onebot": "node scripts/test-onebot-client.mjs",
     "test:agy": "node scripts/test-agy-client.mjs",

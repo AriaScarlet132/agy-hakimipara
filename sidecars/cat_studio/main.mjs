@@ -20,9 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { CODE_ROOT, ensureRuntimeInitialized, resolveDataDir } from '../../src/runtime-paths.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = resolveDataDir();
-process.env.QQ_CAT_DATA_DIR = dataDir;
-ensureRuntimeInitialized(dataDir);
+ensureRuntimeInitialized(resolveDataDir());
 
 const sidecarPortRaw = parseInt(
   process.env.ANTIGRAVITY_SIDECAR_WEB_PORT
@@ -48,7 +46,7 @@ if (!sidecarPort) {
 
 function readBridgePort() {
   try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
+    const cfg = JSON.parse(fs.readFileSync(path.join(resolveDataDir(), 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
     const p = Number(cfg?.consolePort);
     if (Number.isInteger(p) && p > 0) return p;
   } catch {}
@@ -56,13 +54,14 @@ function readBridgePort() {
 }
 
 function readConsoleToken() {
+  const curDir = resolveDataDir();
   try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
+    const cfg = JSON.parse(fs.readFileSync(path.join(curDir, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
     const explicit = String(cfg?.consoleToken || '').trim();
     if (/^[A-Za-z0-9_-]{16,128}$/.test(explicit)) return explicit;
   } catch {}
   try {
-    return fs.readFileSync(path.join(dataDir, 'state', 'console-token'), 'utf8').trim();
+    return fs.readFileSync(path.join(curDir, 'state', 'console-token'), 'utf8').trim();
   } catch {
     return '';
   }
@@ -105,12 +104,13 @@ function startImmortalSidecarProxy() {
     bootPromise = (async () => {
       try {
         if (!managedChild || managedChild.exitCode !== null) {
+          const curDir = resolveDataDir();
           const bridgeScript = path.join(CODE_ROOT, 'src', 'bridge.js');
           managedChild = spawn(process.execPath, [bridgeScript], {
-            cwd: dataDir,
+            cwd: curDir,
             env: {
               ...process.env,
-              QQ_CAT_DATA_DIR: dataDir,
+              QQ_CAT_DATA_DIR: curDir,
               QQ_CAT_SIDECAR_MODE: '1',
             },
             stdio: ['ignore', 'inherit', 'inherit'],

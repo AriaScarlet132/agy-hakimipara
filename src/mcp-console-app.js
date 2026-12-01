@@ -26,15 +26,14 @@ import { CODE_ROOT, ensureRuntimeInitialized, resolveDataDir } from './runtime-p
 
 const require = createRequire(import.meta.url);
 export const CONSOLE_APP_URI = 'ui://qq-cat/console.html';
-const DATA_DIR = resolveDataDir();
-ensureRuntimeInitialized(DATA_DIR);
+ensureRuntimeInitialized(resolveDataDir());
 
 let cachedExtAppsIife = null;
 let spawnInFlight = null;
 
 function loadRuntimeConfig() {
   try {
-    const raw = fs.readFileSync(path.join(DATA_DIR, 'config.json'), 'utf8').replace(/^\uFEFF/, '');
+    const raw = fs.readFileSync(path.join(resolveDataDir(), 'config.json'), 'utf8').replace(/^\uFEFF/, '');
     return JSON.parse(raw);
   } catch {
     return {};
@@ -50,7 +49,7 @@ function readConsoleToken(cfg = loadRuntimeConfig()) {
   const explicit = String(cfg?.consoleToken || '').trim();
   if (/^[A-Za-z0-9_-]{16,128}$/.test(explicit)) return explicit;
   try {
-    return fs.readFileSync(path.join(DATA_DIR, 'state', 'console-token'), 'utf8').trim();
+    return fs.readFileSync(path.join(resolveDataDir(), 'state', 'console-token'), 'utf8').trim();
   } catch {
     return '';
   }
@@ -84,12 +83,13 @@ export async function ensureBridgeRunning() {
 
   spawnInFlight = (async () => {
     try {
+      const curDir = resolveDataDir();
       const bridgeScript = path.join(CODE_ROOT, 'src', 'bridge.js');
       const child = spawn(process.execPath, [bridgeScript], {
-        cwd: DATA_DIR,
+        cwd: curDir,
         env: {
           ...process.env,
-          QQ_CAT_DATA_DIR: DATA_DIR,
+          QQ_CAT_DATA_DIR: curDir,
         },
         detached: true,
         stdio: 'ignore',

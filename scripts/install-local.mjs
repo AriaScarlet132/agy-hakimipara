@@ -118,8 +118,9 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const { dstDir } = installLocalPlugin();
+  const { resolveDataDir } = await import('../src/runtime-paths.js');
   console.log(`[install] ✅ 已成功将 Antigravity QQ 猫猫插件安装至: ${dstDir}`);
   console.log(`  客户端面板入口: [QQ 猫猫控制台](sidecar://antigravity-qq-cat/cat_studio/)`);
   console.log(`  插件管理页入口: [QQ 猫猫](customization://antigravity-qq-cat)`);
-  console.log(`  独立数据目录  : ${path.join(os.homedir(), '.gemini', 'antigravity-qq-cat')}`);
+  console.log(`  独立数据目录  : ${resolveDataDir()}`);
 }

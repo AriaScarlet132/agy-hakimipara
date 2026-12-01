@@ -19,13 +19,37 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** 插件/代码包根目录（只读模板、静态控制台页面、MCP 脚本与内置贴纸所在位置） */
 export const CODE_ROOT = path.resolve(__dirname, '..');
 
+/** 读取用户自定义的跨盘数据目录指针（~/.gemini/antigravity-qq-cat-datadir.json） */
+export function readDataDirRedirect(homeDir = os.homedir()) {
+  const pointerFile = path.join(homeDir, '.gemini', 'antigravity-qq-cat-datadir.json');
+  try {
+    if (!fs.existsSync(pointerFile)) return '';
+    const raw = JSON.parse(fs.readFileSync(pointerFile, 'utf8').replace(/^\uFEFF/, ''));
+    const target = String(raw?.dataDir || '').trim();
+    return target ? path.resolve(target) : '';
+  } catch {
+    return '';
+  }
+}
+
 /** 解析可写运行时数据目录 */
 export function resolveDataDir(explicitDir = '') {
   const fromArg = String(explicitDir || '').trim();
   if (fromArg) return path.resolve(fromArg);
 
+  const redirected = readDataDirRedirect();
+  const defaultHomeDataDir = path.join(os.homedir(), '.gemini', 'antigravity-qq-cat');
+
   const fromEnv = String(process.env.QQ_CAT_DATA_DIR || '').trim();
-  if (fromEnv) return path.resolve(fromEnv);
+  if (fromEnv) {
+    const resolvedEnv = path.resolve(fromEnv);
+    // 若由尚未重启的旧版常驻 Sidecar 传入了默认路径，而用户已配置跨盘重定向，则优先采用重定向目录
+    if (!(redirected && process.env.QQ_CAT_SIDECAR_MODE === '1' && resolvedEnv.toLowerCase() === defaultHomeDataDir.toLowerCase())) {
+      return resolvedEnv;
+    }
+  }
+
+  if (redirected) return redirected;
 
   // 若当前代码目录位于 ~/.gemini/config/plugins/ 下，或由 Antigravity Sidecar 拉起，默认使用 ~/.gemini/antigravity-qq-cat
   const normalizedRoot = CODE_ROOT.replace(/\\/g, '/').toLowerCase();

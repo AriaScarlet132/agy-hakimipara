@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { decide } from '../cat-workspace/.agents/plugins/qq-cat-runtime/guard-hook.mjs';
+import { resolveDataDir } from '../src/runtime-paths.js';
 
 export const SANDBOX_PROMPT_MARKER = '<!-- qq-cat-sandbox -->';
 
@@ -37,6 +38,10 @@ const NORMAL_SESSION_AUTO_ALLOW_TOOLS = new Set([
 function getCandidateDataDirs() {
   const dirs = [];
   if (process.env.QQ_CAT_DATA_DIR) dirs.push(path.resolve(process.env.QQ_CAT_DATA_DIR));
+  try {
+    const resolved = resolveDataDir();
+    if (resolved) dirs.push(resolved);
+  } catch {}
   dirs.push(path.join(os.homedir(), '.gemini', 'antigravity-qq-cat'));
   return [...new Set(dirs)];
 }
