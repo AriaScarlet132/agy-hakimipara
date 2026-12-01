@@ -12,7 +12,9 @@ import { spawn } from 'node:child_process';
 import { ensureRuntimeInitialized, resolveDataDir } from '../src/runtime-paths.js';
 
 const dataDir = resolveDataDir();
-ensureRuntimeInitialized(dataDir);
+try {
+  ensureRuntimeInitialized(dataDir);
+} catch {}
 
 let port = 3120;
 let token = '';

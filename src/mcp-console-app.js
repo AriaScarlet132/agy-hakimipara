@@ -435,4 +435,8 @@ const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve
 if (isMain) {
   const server = createConsoleMcpServer();
   await server.connect(new StdioServerTransport());
+  // 客户端启动时延迟 2 秒做一次后台桥接自检保活（若 Sidecar 已拉起则直接复用，否则自动兜底启动）
+  setTimeout(() => {
+    void ensureBridgeRunning().catch(() => {});
+  }, 2000).unref?.();
 }

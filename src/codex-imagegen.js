@@ -266,6 +266,11 @@ export async function generateImageWithCodex({
     const outFile = path.join(outputDir, `codex_gen_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.png`);
     fs.writeFileSync(outFile, buf);
 
+    // 提取完成后立即清理本次 Codex 会话在 ~/.codex/generated_images/<sessionId> 留下的大图缓存，防止长期挤占系统盘空间
+    if (sessionId) {
+      try { fs.rmSync(path.join(genRoot, sessionId), { recursive: true, force: true }); } catch {}
+    }
+
     return {
       ok: true,
       outputPath: outFile,

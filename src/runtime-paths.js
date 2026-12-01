@@ -99,11 +99,16 @@ export function ensureRuntimeInitialized(dataDir = resolveDataDir()) {
     fs.copyFileSync(srcAgentsMd, dstAgentsMd);
   }
 
-  // 同步运行时插件守卫脚本与 MCP 路由（注入当前 CODE_ROOT 与 QQ_CAT_DATA_DIR，支持任意安装位置）
+  // 同步运行时插件守卫脚本与 MCP 路由（注入当前 CODE_ROOT 与 QQ_CAT_DATA_DIR，支持任意安装位置；磁盘满 ENOSPC 时保留既有文件优雅降级）
   for (const fn of ['plugin.json', 'hooks.json', 'guard-hook.mjs']) {
     const srcFile = path.join(CODE_ROOT, 'cat-workspace', '.agents', 'plugins', 'qq-cat-runtime', fn);
+    const dstFile = path.join(dstPluginDir, fn);
     if (fs.existsSync(srcFile)) {
-      fs.copyFileSync(srcFile, path.join(dstPluginDir, fn));
+      try {
+        fs.copyFileSync(srcFile, dstFile);
+      } catch (err) {
+        if (err?.code !== 'ENOSPC' || !fs.existsSync(dstFile)) throw err;
+      }
     }
   }
 
@@ -130,7 +135,12 @@ export function ensureRuntimeInitialized(dataDir = resolveDataDir()) {
         },
       },
     };
-    fs.writeFileSync(path.join(dstPluginDir, 'mcp_config.json'), `${JSON.stringify(mcpConfig, null, 2)}\n`, 'utf8');
+    const dstMcpCfg = path.join(dstPluginDir, 'mcp_config.json');
+    try {
+      fs.writeFileSync(dstMcpCfg, `${JSON.stringify(mcpConfig, null, 2)}\n`, 'utf8');
+    } catch (err) {
+      if (err?.code !== 'ENOSPC' || !fs.existsSync(dstMcpCfg)) throw err;
+    }
   }
 
   return {

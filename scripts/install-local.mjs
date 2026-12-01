@@ -25,6 +25,20 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
         'plugins',
       );
   const dstDir = path.join(pluginsDir, 'antigravity-qq-cat');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+
+  // 磁盘空间预检：防止在系统盘满（ENOSPC）时覆盖写入导致已安装目录出现 0 字节或缺文件损坏
+  if (typeof fs.statfsSync === 'function') {
+    try {
+      const st = fs.statfsSync(pluginsDir);
+      const freeBytes = Number(st.bavail) * Number(st.bsize);
+      if (Number.isFinite(freeBytes) && freeBytes > 0 && freeBytes < 100 * 1024 * 1024) {
+        throw new Error(`目标磁盘可用空间不足 100MB（当前仅剩 ${(freeBytes / 1024 / 1024).toFixed(1)}MB），已中止安装以保护现有插件文件`);
+      }
+    } catch (err) {
+      if (String(err?.message || '').includes('可用空间不足')) throw err;
+    }
+  }
 
   if (fs.existsSync(dstDir) && fs.lstatSync(dstDir).isSymbolicLink()) {
     fs.rmSync(dstDir, { recursive: true, force: true });
@@ -82,6 +96,22 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
   // 注意：不要在此处改写已安装的 sidecars/cat_studio/sidecar.json 时间戳！
   // sidecars/cat_studio/main.mjs 已是常驻无状态反向代理守护壳，保持其进程存活可避免客户端 plugin:// 网关动态端口漂移；
   // 升级后台桥接逻辑只需平滑重启被托管的 bridge.js 子进程即可自动重连。
+
+  // 安装后核心入口完整性校验
+  const requiredFiles = [
+    ['src', 'bridge.js'],
+    ['src', 'codex-imagegen.js'],
+    ['src', 'mcp-onebot-safe.js'],
+    ['src', 'mcp-console-app.js'],
+    ['sidecars', 'cat_studio', 'main.mjs'],
+    ['public', 'console.html'],
+  ];
+  for (const segs of requiredFiles) {
+    const f = path.join(dstDir, ...segs);
+    if (!fs.existsSync(f) || fs.statSync(f).size === 0) {
+      throw new Error(`安装完整性校验失败：缺失或空文件 ${segs.join('/')}`);
+    }
+  }
 
   return { dstDir };
 }
