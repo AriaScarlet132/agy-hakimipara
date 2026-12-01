@@ -20,6 +20,7 @@ import {
   image,
 } from '../src/onebot-client.js';
 import { buildMcpConsoleHtml, createConsoleMcpServer, CONSOLE_APP_URI } from '../src/mcp-console-app.js';
+import { checkPluginUpdate, getLocalVersionInfo, INSTALL_META_FILE, performOnlineUpdate, resolveRepoSlug } from '../src/self-updater.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -716,6 +717,26 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
     assert.equal(nekoListJson.matched, 48, 'Fresh install must include all 48 built-in gemini-neko stickers');
     assert.ok(nekoListJson.total >= 200, 'Total built-in stickers (gemini-neko + hakimi + gemini-flash) must be >= 200');
     assert.ok(nekoListJson.stickers.some((s) => s.desc.includes('猫娘捧心发射') && s.usage.includes('爱心')));
+
+    // 8. Verify /api/system/version works for admin console and strictly rejects agent calls (403)
+    const sysVerRes = await fetch(`http://127.0.0.1:${bridgePort}/api/system/version`, {
+      headers: { 'x-console-token': consoleToken },
+    });
+    const sysVerJson = await sysVerRes.json();
+    assert.equal(sysVerRes.status, 200);
+    assert.equal(sysVerJson.ok, true);
+    assert.ok(sysVerJson.local?.version);
+
+    const sysAgentBlocked = await fetch(`http://127.0.0.1:${bridgePort}/api/system/update-apply`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-console-token': consoleToken,
+        'x-agent-call': '1',
+      },
+      body: JSON.stringify({}),
+    });
+    assert.equal(sysAgentBlocked.status, 403, 'Agent calls must be strictly blocked from /api/system/*');
   } finally {
     peer?.close();
     child.kill();
@@ -747,6 +768,80 @@ await test('MCP Global/Aux-Pane App single-file HTML bundle & stateless Sidecar 
   assert.ok(mcpSrv._registeredResources[CONSOLE_APP_URI], 'Must register ui://qq-cat/console.html resource');
   assert.ok(mcpSrv._registeredTools.open_qq_cat_console, 'Must register open_qq_cat_console entrypoint tool');
   assert.ok(mcpSrv._registeredTools.qq_cat_api_proxy, 'Must register app-only qq_cat_api_proxy tool');
+});
+
+await test('Self-updater offline checkPluginUpdate & performOnlineUpdate staging sync', async () => {
+  assert.equal(resolveRepoSlug(ROOT), 'LeisureLake/antigravity-qq-cat');
+
+  const tmpUpd = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-cat-updater-test-'));
+  try {
+    const installedDir = path.join(tmpUpd, 'installed-plugin');
+    const upstreamDir = path.join(tmpUpd, 'mock-upstream');
+    fs.mkdirSync(installedDir, { recursive: true });
+    fs.mkdirSync(upstreamDir, { recursive: true });
+
+    // Seed old installed version
+    fs.writeFileSync(path.join(installedDir, 'package.json'), JSON.stringify({ name: 'antigravity-qq-cat', version: '1.0.0', dependencies: { zod: '^4.6.7' } }), 'utf8');
+    fs.mkdirSync(path.join(installedDir, 'node_modules', '@modelcontextprotocol', 'sdk'), { recursive: true });
+    fs.writeFileSync(
+      path.join(installedDir, INSTALL_META_FILE),
+      JSON.stringify({ version: '1.0.0', commitSha: '1111111111111111111111111111111111111111', repo: 'LeisureLake/antigravity-qq-cat' }),
+      'utf8',
+    );
+
+    // Mock GitHub API fetch
+    const mockFetch = async (url) => {
+      const u = String(url);
+      if (u.includes('/commits/')) {
+        return {
+          ok: true,
+          json: async () => ({
+            sha: '2222222222222222222222222222222222222222',
+            commit: { message: 'feat: shiny online update', committer: { date: '2026-12-02T00:00:00Z' } },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({ version: '1.1.0' }),
+      };
+    };
+
+    const chk = await checkPluginUpdate({ codeRoot: installedDir, fetchImpl: mockFetch });
+    assert.equal(chk.hasUpdate, true);
+    assert.equal(chk.local.shortSha, '1111111');
+    assert.equal(chk.remote.shortSha, '2222222');
+    assert.equal(chk.remote.version, '1.1.0');
+
+    // Prepare mock upstream source with required core files and same dependencies (reuses node_modules)
+    fs.writeFileSync(path.join(upstreamDir, 'package.json'), JSON.stringify({ name: 'antigravity-qq-cat', version: '1.1.0', dependencies: { zod: '^4.6.7' } }), 'utf8');
+    for (const rel of [
+      ['src', 'bridge.js'],
+      ['src', 'self-updater.js'],
+      ['src', 'codex-imagegen.js'],
+      ['src', 'mcp-onebot-safe.js'],
+      ['src', 'mcp-console-app.js'],
+      ['sidecars', 'cat_studio', 'main.mjs'],
+      ['public', 'console.html'],
+    ]) {
+      const f = path.join(upstreamDir, ...rel);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, '// updated content v1.1.0\n', 'utf8');
+    }
+
+    const upd = await performOnlineUpdate({
+      codeRoot: installedDir,
+      targetPluginDir: installedDir,
+      sourceTarballDir: upstreamDir,
+    });
+    assert.equal(upd.ok, true);
+    assert.equal(upd.updated, true);
+    assert.equal(upd.depsReinstalled, false);
+    assert.equal(upd.current.version, '1.1.0');
+    assert.equal(getLocalVersionInfo(installedDir).shortSha, 'fffffff');
+  } finally {
+    fs.rmSync(tmpUpd, { recursive: true, force: true });
+  }
 });
 
 console.log(`\nAll ${passed} OneBot & bridge E2E tests passed!`);

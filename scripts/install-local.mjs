@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { INSTALL_META_FILE, readGitHeadMeta, resolveRepoSlug } from '../src/self-updater.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -61,6 +62,7 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
     'hooks',
     'public',
     'roles',
+    'scripts',
     'sidecars',
     'skills',
     'src',
@@ -112,6 +114,23 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
       throw new Error(`安装完整性校验失败：缺失或空文件 ${segs.join('/')}`);
     }
   }
+
+  // 写入安装版本指纹 (.install-meta.json)，供控制台「在线更新」精确比对远端 Commit SHA
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+    const gitMeta = readGitHeadMeta(repoRoot);
+    const metaPayload = {
+      version: String(pkg?.version || '1.0.0'),
+      commitSha: gitMeta?.commitSha || '',
+      commitDate: gitMeta?.commitDate || '',
+      commitMessage: gitMeta?.commitMessage || '',
+      installedAt: new Date().toISOString(),
+      repo: resolveRepoSlug(repoRoot),
+      branch: 'main',
+      method: 'local-install',
+    };
+    fs.writeFileSync(path.join(dstDir, INSTALL_META_FILE), `${JSON.stringify(metaPayload, null, 2)}\n`, 'utf8');
+  } catch {}
 
   return { dstDir };
 }

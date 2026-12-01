@@ -15,6 +15,8 @@ import { unwrap, createTurnCollector } from './turn-collector.js';
 import { AgyApiClient, AGY_EFFORT_OPTIONS, resolveAgyBinary } from './agy-client.js';
 import { CODE_ROOT, ensureRuntimeInitialized } from './runtime-paths.js';
 import { resolveCodexBinary, generateImageWithCodex } from './codex-imagegen.js';
+import { checkPluginUpdate, getInstalledPluginDir, getLocalVersionInfo, performOnlineUpdate } from './self-updater.js';
+import { callClientLsRpc, discoverClientLanguageServer } from './client-ls-runner.js';
 import { mdToPlain, splitForQQ, truncateText, truncateTextTail } from './md-to-plain.js';
 import { SENSITIVE_RE } from './sensitive.js';
 import { looksLikeUnfinished } from './v2-wait.js';
@@ -4348,6 +4350,7 @@ async function main() {
             reverseWsUrl: `ws://127.0.0.1:${boundBridgePort}${cfg.onebot?.reversePath || '/onebot/v11/ws'}`,
             sidecarMode: Boolean(process.env.QQ_CAT_SIDECAR_MODE),
             dataDir: ROOT,
+            pluginVersion: getLocalVersionInfo(CODE_ROOT),
             activity: readActivityTail(100)
           });
           return;
@@ -8804,6 +8807,90 @@ async function main() {
           }
           sendJson({ ok: true, port: boundBridgePort });
           return;
+        }
+        // ── 插件在线检查更新与一键无损升级（仅限本地控制台管理员访问） ──────────
+        if (url.pathname.startsWith('/api/system/')) {
+          if (req.headers['x-agent-token'] || req.headers['x-agent-call'] !== undefined) {
+            sendJson({ ok: false, error: '该接口仅控制台管理员可用' }, 403);
+            return;
+          }
+          if (req.method === 'GET' && url.pathname === '/api/system/version') {
+            sendJson({ ok: true, local: getLocalVersionInfo(CODE_ROOT), installedDir: getInstalledPluginDir() });
+            return;
+          }
+          if (req.method === 'GET' && url.pathname === '/api/system/update-check') {
+            try {
+              const targetRoot = fs.existsSync(getInstalledPluginDir()) ? getInstalledPluginDir() : CODE_ROOT;
+              const checkRes = await checkPluginUpdate({
+                codeRoot: targetRoot,
+                repo: String(cfg?.updater?.repo || ''),
+                branch: String(cfg?.updater?.branch || 'main'),
+              });
+              sendJson(checkRes);
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 502, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/system/update-apply') {
+            if (globalThis.__qqCatUpdateBusy) {
+              sendJson({ ok: false, error: '正在执行在线更新，请勿重复点击' }, 409, { safeError: true });
+              return;
+            }
+            globalThis.__qqCatUpdateBusy = true;
+            try {
+              const body = await readBody();
+              const targetPluginDir = getInstalledPluginDir();
+              log('[updater] 管理员触发在线更新...');
+              const res = await performOnlineUpdate({
+                codeRoot: CODE_ROOT,
+                targetPluginDir,
+                repo: String(body?.repo || cfg?.updater?.repo || ''),
+                branch: String(body?.branch || cfg?.updater?.branch || 'main'),
+              });
+
+              // 通知正在运行的 Antigravity 客户端热刷新 4 个 MCP 服务
+              try {
+                const ep = await discoverClientLanguageServer({ force: true });
+                if (ep) {
+                  for (const sName of [
+                    'antigravity-qq-cat_console',
+                    'antigravity-qq-cat_onebot',
+                    'antigravity-qq-cat_onebot-host',
+                    'antigravity-qq-cat_web-search-safe',
+                  ]) {
+                    await callClientLsRpc(ep, 'exa.language_server_pb.LanguageServerService/RefreshMcpServers', { serverName: sName });
+                  }
+                }
+              } catch {}
+
+              appendActivity(`插件已在线更新至 v${res.current.version} (${res.current.shortSha})`);
+              const shouldRecycle = body?.restart !== false;
+              sendJson({
+                ...res,
+                restarting: shouldRecycle,
+                message: shouldRecycle
+                  ? `已成功更新至 v${res.current.version} (${res.current.shortSha})，桥接正在热重启生效…`
+                  : `已成功更新至 v${res.current.version} (${res.current.shortSha})`,
+              });
+
+              if (shouldRecycle) {
+                setTimeout(() => {
+                  log('[updater] 在线更新完成，正在平滑退出子进程以便守护器加载新版代码…');
+                  try { saveState(); } catch {}
+                  try { saveSocialV2State(); } catch {}
+                  releaseLock();
+                  process.exit(0);
+                }, 900);
+              }
+            } catch (err) {
+              log('[updater] 在线更新失败:', err?.message ?? err);
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 500, { safeError: true });
+            } finally {
+              globalThis.__qqCatUpdateBusy = false;
+            }
+            return;
+          }
         }
         // ── 重启桥接（Sidecar 模式下执行进程内无损热重连，避免客户端 Gateway 端口漂移断联） ──
         if (req.method === 'POST' && url.pathname === '/api/restart') {
