@@ -78,6 +78,8 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
       filter: (p) => !p.includes('node_modules') && !p.endsWith('.tmp') && !p.endsWith('.bak'),
     });
   }
+  // 清理历史版本遗留的废弃角色卡模板
+  try { fs.rmSync(path.join(dstDir, 'roles', '小鲸鱼.md'), { force: true }); } catch {}
 
   // 若本地仓库已装好 node_modules，直接快速同步纯 JS 依赖；否则在目标目录执行 npm install --omit=dev
   const srcNodeModules = path.join(repoRoot, 'node_modules');

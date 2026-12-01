@@ -105,4 +105,9 @@ test('真实人格卡可用，且筛选不丢公共内容', () => {
   }
   // 二代注入的文本里不应再出现一代的分条机制
   assert.doesNotMatch(v2, /空格分隔（例如|\[SILENT\]/);
+
+  const broFile = new URL('../roles/贴吧老哥.md', import.meta.url);
+  const broRaw = fs.readFileSync(broFile, 'utf8');
+  assert.match(selectRoleText(broRaw, 'v2'), /贴吧老哥/);
+  assert.doesNotMatch(selectRoleText(broRaw, 'v2'), /\[SILENT\]/);
 });

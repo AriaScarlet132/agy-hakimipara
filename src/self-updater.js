@@ -394,6 +394,7 @@ export async function performOnlineUpdate({
         filter: (p) => !p.includes('node_modules') && !p.endsWith('.tmp') && !p.endsWith('.bak'),
       });
     }
+    try { fs.rmSync(path.join(dstDir, 'roles', '小鲸鱼.md'), { force: true }); } catch {}
 
     if (!depsUnchanged) {
       const npmArgs = ['install', '--omit=dev', '--no-audit', '--no-fund'];
