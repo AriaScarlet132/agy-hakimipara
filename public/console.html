@@ -2465,59 +2465,175 @@ button:active:not(:disabled) {
   }
 
 
-  /* ================= AGY哈基米控制台 · 星云樱光玻璃美学升级 (By Bilibili 陆嘉静) ================= */
+  /* ================= AGY哈基米控制台 · Apple Liquid Glass 苹果液态玻璃美学系统 (By Bilibili 陆嘉静) ================= */
   :root {
-    --bg: #f4f6fc;
-    --surface: rgba(255, 255, 255, 0.88);
-    --card: rgba(255, 255, 255, 0.90);
-    --topbar-bg: rgba(248, 250, 255, 0.78);
-    --card-border: rgba(214, 223, 242, 0.85);
-    --accent: #526dff;
-    --accent-hover: #425cf0;
-    --brand-grad: linear-gradient(135deg, #526dff 0%, #7c5cff 58%, #ec6ead 100%);
-    --decor-a: rgba(82, 109, 255, 0.12);
-    --decor-b: rgba(236, 110, 173, 0.11);
-    --shadow-card: 0 2px 6px rgba(25, 42, 86, 0.035), 0 14px 34px rgba(25, 42, 86, 0.045);
-    --radius: 18px;
+    --bg: #eaf0f8;
+    --surface: rgba(255, 255, 255, 0.54);
+    --surface-subtle: rgba(255, 255, 255, 0.42);
+    --surface-sunken: rgba(235, 242, 252, 0.58);
+    --surface-hover: rgba(255, 255, 255, 0.74);
+    --surface-chip: rgba(255, 255, 255, 0.62);
+    --surface-chip-strong: rgba(255, 255, 255, 0.82);
+    --surface-open: rgba(255, 255, 255, 0.48);
+    --card: rgba(255, 255, 255, 0.56);
+    --topbar-bg: rgba(255, 255, 255, 0.58);
+    --save-bar-bg: rgba(255, 255, 255, 0.72);
+    --card-border: rgba(255, 255, 255, 0.78);
+    --border: rgba(255, 255, 255, 0.72);
+    --border-input: rgba(255, 255, 255, 0.80);
+    --border-subtle: rgba(255, 255, 255, 0.55);
+    --text: #1d1d1f;
+    --text-strong: #0b0c10;
+    --text-secondary: #3a3f4b;
+    --label: #424856;
+    --muted: #555e70;
+    --muted-soft: #6e778a;
+    --accent: #007aff;
+    --accent-hover: #0066d6;
+    --accent-soft-bg: rgba(0, 122, 255, 0.13);
+    --accent-soft-fg: #0062cc;
+    --brand-grad: linear-gradient(135deg, #007aff 0%, #5856d6 52%, #ff2d55 100%);
+    --lg-blur: blur(40px) saturate(210%) brightness(1.04);
+    --lg-rim:
+      inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
+      inset 0 -1px 1.5px rgba(255, 255, 255, 0.52),
+      inset 1px 0 1px rgba(255, 255, 255, 0.70),
+      inset -1px 0 1px rgba(255, 255, 255, 0.48);
+    --lg-shadow:
+      0 16px 40px -10px rgba(18, 35, 72, 0.10),
+      0 3px 10px -2px rgba(18, 35, 72, 0.05),
+      0 0 0 0.5px rgba(120, 145, 190, 0.18);
+    --lg-pill-rim:
+      inset 0 1.2px 0.8px rgba(255, 255, 255, 0.95),
+      inset 0 -1px 1px rgba(255, 255, 255, 0.45),
+      0 4px 14px -3px rgba(18, 35, 72, 0.08),
+      0 0 0 0.5px rgba(130, 155, 200, 0.20);
+    --lg-well:
+      inset 0 1.5px 3px rgba(16, 30, 62, 0.06),
+      inset 0 -1px 0.5px rgba(255, 255, 255, 0.85),
+      0 0 0 0.5px rgba(130, 155, 200, 0.22);
+    --lg-sheen: linear-gradient(160deg, rgba(255, 255, 255, 0.52) 0%, rgba(255, 255, 255, 0.12) 38%, rgba(255, 255, 255, 0.02) 68%, rgba(255, 255, 255, 0.22) 100%);
+    --lg-spot: rgba(255, 255, 255, 0.55);
+    --radius: 26px;
   }
+
   [data-theme="dark"] {
-    --bg: #0b0f17;
-    --surface: rgba(21, 27, 40, 0.86);
-    --card: rgba(21, 27, 40, 0.88);
-    --topbar-bg: rgba(13, 18, 28, 0.78);
-    --card-border: rgba(52, 66, 94, 0.65);
-    --accent: #738bff;
-    --accent-hover: #8aa0ff;
-    --decor-a: rgba(88, 114, 255, 0.19);
-    --decor-b: rgba(236, 110, 173, 0.14);
-    --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.35), 0 18px 42px rgba(0, 0, 0, 0.38);
+    --bg: #070a12;
+    --surface: rgba(26, 32, 48, 0.50);
+    --surface-subtle: rgba(30, 38, 56, 0.42);
+    --surface-sunken: rgba(10, 14, 24, 0.56);
+    --surface-hover: rgba(44, 54, 78, 0.62);
+    --surface-chip: rgba(36, 44, 64, 0.56);
+    --surface-chip-strong: rgba(50, 62, 88, 0.72);
+    --surface-open: rgba(28, 35, 52, 0.48);
+    --card: rgba(24, 30, 46, 0.52);
+    --topbar-bg: rgba(22, 28, 44, 0.56);
+    --save-bar-bg: rgba(24, 31, 48, 0.72);
+    --card-border: rgba(255, 255, 255, 0.14);
+    --border: rgba(255, 255, 255, 0.13);
+    --border-input: rgba(255, 255, 255, 0.15);
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --text: #f5f5f7;
+    --text-strong: #ffffff;
+    --text-secondary: #d2d8e6;
+    --label: #b8c2d6;
+    --muted: #9aa6be;
+    --muted-soft: #7f8ca6;
+    --accent: #0a84ff;
+    --accent-hover: #409cff;
+    --accent-soft-bg: rgba(10, 132, 255, 0.22);
+    --accent-soft-fg: #82c2ff;
+    --brand-grad: linear-gradient(135deg, #409cff 0%, #8e8ce8 50%, #ff6482 100%);
+    --lg-blur: blur(42px) saturate(195%) brightness(1.08);
+    --lg-rim:
+      inset 0 1.2px 0.8px rgba(255, 255, 255, 0.30),
+      inset 0 -1px 1.2px rgba(255, 255, 255, 0.07),
+      inset 1px 0 0.8px rgba(255, 255, 255, 0.15),
+      inset -1px 0 0.8px rgba(255, 255, 255, 0.10);
+    --lg-shadow:
+      0 20px 50px -12px rgba(0, 0, 0, 0.62),
+      0 4px 14px -2px rgba(0, 0, 0, 0.42),
+      0 0 0 0.5px rgba(255, 255, 255, 0.08);
+    --lg-pill-rim:
+      inset 0 1px 0.6px rgba(255, 255, 255, 0.28),
+      inset 0 -1px 0.8px rgba(255, 255, 255, 0.06),
+      0 6px 18px -4px rgba(0, 0, 0, 0.50),
+      0 0 0 0.5px rgba(255, 255, 255, 0.10);
+    --lg-well:
+      inset 0 1.5px 4px rgba(0, 0, 0, 0.42),
+      inset 0 -1px 0.5px rgba(255, 255, 255, 0.12),
+      0 0 0 0.5px rgba(255, 255, 255, 0.09);
+    --lg-sheen: linear-gradient(160deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.03) 36%, rgba(255, 255, 255, 0.0) 68%, rgba(255, 255, 255, 0.05) 100%);
+    --lg-spot: rgba(255, 255, 255, 0.14);
   }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+    letter-spacing: -0.01em;
+    background: var(--bg);
+  }
+
+  /* 底层苹果流体虹彩光场（穿透液态玻璃形成真实冷暖色散） */
+  .bg-decor {
+    background:
+      radial-gradient(65vmax 55vmax at 12% 10%, rgba(0, 122, 255, 0.22), transparent 68%),
+      radial-gradient(58vmax 52vmax at 88% 16%, rgba(255, 55, 95, 0.19), transparent 68%),
+      radial-gradient(60vmax 58vmax at 78% 86%, rgba(90, 200, 250, 0.22), transparent 70%),
+      radial-gradient(52vmax 48vmax at 22% 88%, rgba(175, 82, 222, 0.17), transparent 70%);
+  }
+  [data-theme="dark"] .bg-decor {
+    background:
+      radial-gradient(65vmax 55vmax at 12% 10%, rgba(10, 132, 255, 0.26), transparent 68%),
+      radial-gradient(58vmax 52vmax at 88% 16%, rgba(255, 55, 95, 0.20), transparent 68%),
+      radial-gradient(60vmax 58vmax at 78% 86%, rgba(50, 173, 230, 0.20), transparent 70%),
+      radial-gradient(52vmax 48vmax at 22% 88%, rgba(191, 90, 242, 0.21), transparent 70%);
+  }
+  .bg-decor .liquid-orb-c {
+    position: absolute;
+    width: 44vmax;
+    height: 44vmax;
+    left: 34%;
+    top: 26%;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 50%, rgba(88, 86, 214, 0.16), rgba(255, 100, 130, 0.10) 45%, transparent 72%);
+    filter: blur(28px);
+    animation: decorDriftA 38s ease-in-out infinite alternate-reverse;
+  }
+
+  /* 空间悬浮液态胶囊侧边坞 (Floating Spatial Dock) */
   .sidebar {
+    top: 14px;
+    left: 14px;
+    bottom: 14px;
     width: 248px;
-    background: var(--surface);
-    backdrop-filter: blur(20px) saturate(165%);
-    -webkit-backdrop-filter: blur(20px) saturate(165%);
-    border-right: 1px solid var(--card-border);
-    padding: 26px 16px 18px;
-    box-shadow: 4px 0 28px rgba(18, 30, 64, 0.03);
+    border-radius: 28px;
+    background: var(--lg-sheen), var(--surface);
+    backdrop-filter: var(--lg-blur);
+    -webkit-backdrop-filter: var(--lg-blur);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--lg-rim), var(--lg-shadow);
+    padding: 22px 15px 15px;
   }
   .workspace {
-    margin-left: 248px;
+    margin-left: 276px;
   }
   @media (max-width: 1120px) {
-    .sidebar { width: 220px; }
-    .workspace { margin-left: 220px; }
+    .sidebar { width: 222px; }
+    .workspace { margin-left: 250px; }
   }
   @media (max-width: 860px) {
+    .sidebar { top: 0; left: 0; bottom: 0; border-radius: 0 26px 26px 0; }
     .workspace { margin-left: 0; }
   }
+
+  /* 品牌头像与液态流光标题 */
   .brand {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 8px 10px 20px;
-    margin-bottom: 4px;
-    border-bottom: 1px solid var(--card-border);
+    padding: 6px 10px 18px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--border-subtle);
   }
   .brand-avatar-wrap {
     position: relative;
@@ -2527,7 +2643,9 @@ button:active:not(:disabled) {
     border-radius: 14px;
     padding: 2px;
     background: var(--brand-grad);
-    box-shadow: 0 6px 18px rgba(124, 92, 255, 0.26);
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.8),
+      0 8px 20px -4px rgba(0, 122, 255, 0.35);
   }
   .brand-avatar {
     width: 100%;
@@ -2535,7 +2653,6 @@ button:active:not(:disabled) {
     object-fit: cover;
     border-radius: 12px;
     display: block;
-    background: #fff;
   }
   .brand-text-wrap {
     min-width: 0;
@@ -2544,8 +2661,8 @@ button:active:not(:disabled) {
   }
   .brand-title {
     font-size: 16.5px;
-    font-weight: 750;
-    letter-spacing: -0.3px;
+    font-weight: 760;
+    letter-spacing: -0.35px;
     background: var(--brand-grad);
     -webkit-background-clip: text;
     background-clip: text;
@@ -2560,45 +2677,65 @@ button:active:not(:disabled) {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+
+  /* 侧边栏液态水滴导航项 */
   .nav-item {
     position: relative;
-    border-radius: 11px;
-    padding: 10px 13px;
+    border-radius: 15px;
+    padding: 10px 14px;
     margin: 3px 0;
-    font-weight: 500;
-    transition: all 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+    font-weight: 520;
+    color: var(--text-secondary);
+    transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.18s ease, box-shadow 0.18s ease, color 0.18s ease;
   }
   .nav-item:hover {
-    transform: translateX(2px);
+    background: var(--surface-hover);
+    box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.65);
+    transform: translateX(2px) scale(1.01);
+  }
+  [data-theme="dark"] .nav-item:hover {
+    box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.18);
   }
   .nav-item.active {
-    background: linear-gradient(90deg, rgba(82, 109, 255, 0.14), rgba(236, 110, 173, 0.08));
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0.62) 100%);
     color: var(--accent);
-    font-weight: 650;
-    box-shadow: inset 3px 0 0 var(--accent);
+    font-weight: 660;
+    box-shadow:
+      inset 0 1.5px 1px rgba(255, 255, 255, 0.98),
+      inset 0 -1px 1px rgba(0, 122, 255, 0.10),
+      0 6px 18px -4px rgba(0, 122, 255, 0.18),
+      0 0 0 0.5px rgba(0, 122, 255, 0.22);
   }
   [data-theme="dark"] .nav-item.active {
-    background: linear-gradient(90deg, rgba(115, 139, 255, 0.20), rgba(236, 110, 173, 0.11));
-    color: #b8c6ff;
+    background: linear-gradient(180deg, rgba(64, 156, 255, 0.28) 0%, rgba(10, 132, 255, 0.14) 100%);
+    color: #82c2ff;
+    box-shadow:
+      inset 0 1.2px 0.8px rgba(255, 255, 255, 0.34),
+      inset 0 -1px 1px rgba(10, 132, 255, 0.18),
+      0 8px 20px -4px rgba(0, 0, 0, 0.45),
+      0 0 0 0.5px rgba(100, 180, 255, 0.28);
   }
+
+  /* 侧边栏底部作者液态水晶名片舱 */
   .author-card {
-    margin: auto 4px 0;
+    margin: auto 2px 0;
     padding: 11px 12px;
-    border-radius: 14px;
+    border-radius: 18px;
     border: 1px solid var(--card-border);
-    background: linear-gradient(135deg, rgba(82, 109, 255, 0.06), rgba(236, 110, 173, 0.07));
+    background: var(--lg-sheen), var(--surface-chip);
+    box-shadow: var(--lg-pill-rim);
     display: flex;
     align-items: center;
     gap: 10px;
   }
   .author-card-avatar {
-    width: 36px;
-    height: 36px;
+    width: 38px;
+    height: 38px;
     border-radius: 50%;
     object-fit: cover;
-    border: 2px solid rgba(236, 110, 173, 0.55);
+    border: 2px solid rgba(255, 255, 255, 0.85);
     flex-shrink: 0;
-    box-shadow: 0 3px 10px rgba(236, 110, 173, 0.22);
+    box-shadow: 0 4px 12px rgba(255, 45, 85, 0.25);
   }
   .author-card-info {
     min-width: 0;
@@ -2609,18 +2746,18 @@ button:active:not(:disabled) {
     align-items: center;
     gap: 6px;
     font-size: 12.5px;
-    font-weight: 650;
+    font-weight: 680;
     color: var(--text-strong);
     line-height: 1.2;
   }
   .author-bili-pill {
     font-size: 10px;
-    font-weight: 600;
-    padding: 1px 6px;
+    font-weight: 650;
+    padding: 1.5px 7px;
     border-radius: 999px;
-    background: linear-gradient(135deg, #fb7299, #ff92ae);
+    background: linear-gradient(180deg, #ff7ea5 0%, #fb5b86 100%);
     color: #fff;
-    letter-spacing: 0.2px;
+    box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.65), 0 2px 6px rgba(251, 91, 134, 0.32);
   }
   .author-card small {
     margin: 4px 0 0 0 !important;
@@ -2633,91 +2770,238 @@ button:active:not(:disabled) {
     text-overflow: ellipsis;
   }
   .local-dot {
-    background: var(--ok);
-    box-shadow: 0 0 0 3px rgba(22, 132, 103, 0.18);
+    background: #30d158;
+    box-shadow: 0 0 0 3px rgba(48, 209, 88, 0.22);
     margin-right: 6px;
     flex-shrink: 0;
   }
+
+  /* 顶部悬浮灵动胶囊液态岛 (Floating Capsule Topbar) */
   .topbar {
     position: sticky;
-    top: 0;
+    top: 14px;
     z-index: 25;
-    backdrop-filter: blur(18px) saturate(170%);
-    -webkit-backdrop-filter: blur(18px) saturate(170%);
-    height: 70px;
+    margin: 14px 36px 0;
+    height: 60px;
+    padding: 0 22px;
+    border-radius: 999px;
+    background: var(--lg-sheen), var(--topbar-bg);
+    backdrop-filter: var(--lg-blur);
+    -webkit-backdrop-filter: var(--lg-blur);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--lg-rim), var(--lg-shadow);
   }
+  @media (max-width: 860px) {
+    .topbar { margin: 10px 14px 0; height: 54px; padding: 0 16px; }
+  }
+
+  main {
+    padding: 28px 36px 28px;
+  }
+  @media (max-width: 860px) {
+    main { padding: 20px 16px 20px; }
+  }
+
   .eyebrow {
     display: inline-block;
-    padding: 3px 10px;
+    padding: 4px 12px;
     border-radius: 999px;
-    background: linear-gradient(90deg, rgba(82, 109, 255, 0.11), rgba(236, 110, 173, 0.12));
+    background: var(--surface-chip);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--lg-pill-rim);
     color: var(--accent);
-    letter-spacing: 1.4px;
+    letter-spacing: 1.3px;
     font-size: 10.5px;
     font-weight: 700;
   }
-  [data-theme="dark"] .eyebrow {
-    color: #a8baff;
-  }
-  /* Bento 独立悬浮指标矩阵（替代旧版连体竖线框） */
+
+  /* 液态玻璃 Bento 悬浮指标卡 + 鼠标跟随动态水滴镜面高光 */
   .overview-summary {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
-    gap: 14px;
+    gap: 15px;
     background: transparent !important;
     border: 0 !important;
     padding: 0 !important;
     margin-bottom: 24px;
   }
-  .overview-summary .metric {
+  .overview-summary .metric,
+  .card,
+  .modal,
+  .save-bar {
     position: relative;
-    overflow: hidden;
-    background: var(--card);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background:
+      radial-gradient(360px circle at var(--lx, 18%) var(--ly, 0%), var(--lg-spot), transparent 65%),
+      var(--lg-sheen),
+      var(--card);
+    backdrop-filter: var(--lg-blur);
+    -webkit-backdrop-filter: var(--lg-blur);
     border: 1px solid var(--card-border) !important;
-    border-radius: 16px;
-    padding: 18px 20px;
-    box-shadow: var(--shadow-card);
-    transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+    box-shadow: var(--lg-rim), var(--lg-shadow);
   }
-  .overview-summary .metric::before {
-    content: "";
-    position: absolute;
-    inset: 0 0 auto 0;
-    height: 3px;
-    background: var(--brand-grad);
-    opacity: 0.72;
+  .overview-summary .metric {
+    border-radius: 24px;
+    padding: 19px 22px;
+    overflow: hidden;
+    transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.22s ease;
   }
   .overview-summary .metric-link:hover {
-    transform: translateY(-2px);
-    border-color: var(--accent-border-hover) !important;
-    box-shadow: 0 10px 28px rgba(82, 109, 255, 0.12);
+    transform: translateY(-3px) scale(1.012);
+    box-shadow:
+      var(--lg-rim),
+      0 22px 46px -10px rgba(0, 122, 255, 0.16),
+      0 4px 12px rgba(0, 122, 255, 0.08);
   }
+  .overview-summary .metric-link:active {
+    transform: scale(0.985);
+  }
+
   .card {
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    box-shadow: var(--shadow-card);
-    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+    border-radius: var(--radius);
+    padding: 26px 28px;
+    transition: transform 0.24s ease, box-shadow 0.24s ease;
   }
-  button.active, .primary {
-    background: linear-gradient(135deg, #526dff 0%, #745bff 100%);
-    border-color: transparent;
-    color: #fff;
-    font-weight: 550;
-    box-shadow: 0 4px 14px rgba(82, 109, 255, 0.28);
+  .modal {
+    border-radius: 28px;
   }
-  button.active:hover, .primary:hover {
-    background: linear-gradient(135deg, #435ef2 0%, #654bf5 100%);
+  .save-bar {
+    border-radius: 999px;
+    padding: 11px 22px;
+  }
+
+  /* 液态药丸按钮系统与弹簧回弹手感 */
+  button,
+  .update-pill-btn,
+  .icon-button {
+    border-radius: 999px;
+    background: var(--lg-sheen), var(--surface-chip-strong);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--lg-pill-rim);
+    font-weight: 540;
+    transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.18s ease, background 0.18s ease, color 0.18s ease;
+  }
+  button:hover:not(:disabled),
+  .update-pill-btn:hover:not(:disabled),
+  .icon-button:hover:not(:disabled) {
+    transform: translateY(-1px);
+    background: var(--surface-hover);
+  }
+  button:active:not(:disabled),
+  .update-pill-btn:active:not(:disabled),
+  .icon-button:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+  .mode-row button,
+  .ob-mode-tabs button {
+    border-radius: 20px;
+  }
+
+  /* Apple iOS 26 液态蓝宝石水滴主按钮 */
+  button.active,
+  .primary {
+    background: linear-gradient(180deg, rgba(64, 160, 255, 0.94) 0%, rgba(0, 113, 227, 0.96) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.42);
+    color: #ffffff;
+    font-weight: 600;
+    text-shadow: 0 1px 1px rgba(0, 40, 90, 0.18);
+    box-shadow:
+      inset 0 1.5px 1px rgba(255, 255, 255, 0.68),
+      inset 0 -1.5px 2px rgba(0, 50, 120, 0.28),
+      0 8px 22px -4px rgba(0, 122, 255, 0.42),
+      0 2px 6px rgba(0, 122, 255, 0.22);
+  }
+  button.active:hover:not(:disabled),
+  .primary:hover:not(:disabled) {
+    background: linear-gradient(180deg, rgba(82, 172, 255, 0.98) 0%, rgba(0, 122, 255, 0.98) 100%);
+    border-color: rgba(255, 255, 255, 0.58);
+    color: #ffffff;
+    box-shadow:
+      inset 0 1.5px 1.2px rgba(255, 255, 255, 0.78),
+      inset 0 -1.5px 2px rgba(0, 50, 120, 0.25),
+      0 12px 28px -4px rgba(0, 122, 255, 0.52);
+  }
+  /* 侧边栏未选中项保持透明悬浮，选中项维持立体液态水滴胶囊 */
+  .sidebar .nav-item:not(.active) {
+    border-radius: 15px;
+    background: transparent;
     border-color: transparent;
-    color: #fff;
-    box-shadow: 0 6px 18px rgba(82, 109, 255, 0.36);
+    box-shadow: none;
+    text-shadow: none;
+  }
+  .sidebar .nav-item:not(.active):hover {
+    background: var(--surface-hover);
+    box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.65);
+  }
+  [data-theme="dark"] .sidebar .nav-item:not(.active):hover {
+    box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.16);
+  }
+  .sidebar .nav-item.active {
+    text-shadow: none;
+  }
+  .mode-row button.active,
+  .ob-mode-tabs button.active {
+    background: linear-gradient(180deg, rgba(0, 122, 255, 0.16) 0%, rgba(0, 122, 255, 0.08) 100%);
+    color: var(--accent);
+    border-color: rgba(0, 122, 255, 0.42);
+    text-shadow: none;
+    box-shadow:
+      inset 0 1.5px 1px rgba(255, 255, 255, 0.90),
+      0 8px 22px -6px rgba(0, 122, 255, 0.22);
+  }
+  [data-theme="dark"] .mode-row button.active,
+  [data-theme="dark"] .ob-mode-tabs button.active {
+    background: linear-gradient(180deg, rgba(10, 132, 255, 0.28) 0%, rgba(10, 132, 255, 0.14) 100%);
+    color: #82c2ff;
+    border-color: rgba(100, 180, 255, 0.42);
+    box-shadow:
+      inset 0 1.2px 0.8px rgba(255, 255, 255, 0.30),
+      0 10px 26px -6px rgba(0, 0, 0, 0.50);
+  }
+
+  /* 凹陷式冰透输入槽 (Recessed Liquid Input Wells) */
+  input[type=text],
+  input[type=search],
+  input[type=password],
+  input[type=number],
+  textarea,
+  select {
+    border-radius: 14px;
+    background: var(--surface-sunken);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--border-input);
+    box-shadow: var(--lg-well);
+  }
+  .search-wrap input {
+    border-radius: 999px;
+    padding: 9px 16px;
+  }
+  .settings-group {
+    border-radius: 18px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+    box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.45);
+  }
+  [data-theme="dark"] .settings-group {
+    box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.10);
+  }
+  .settings-group[open] summary {
+    border-radius: 18px 18px 0 0;
+  }
+  pre {
+    border-radius: 16px;
+    background: var(--surface-sunken);
+    box-shadow: var(--lg-well);
   }
 
 </style>
 </head>
 <body>
-  <div class="bg-decor" aria-hidden="true"></div>
+  <div class="bg-decor" aria-hidden="true"><span class="liquid-orb-c"></span></div>
   <a class="skip-link" href="#mainContent">跳到主要内容</a>
   <aside class="sidebar" aria-label="控制台导航">
     <a href="#overview" class="brand"><span class="brand-avatar-wrap"><img src="/author-avatar.jpg" alt="陆嘉静" class="brand-avatar"></span><span class="brand-text-wrap"><span class="brand-title">AGY哈基米控制台</span><small id="brandSubtitle">客户端内置引擎工作台</small></span></a>
@@ -8192,6 +8476,26 @@ document.addEventListener('visibilitychange', () => {
   media.addEventListener('change', function (event) {
     if (!stored()) apply(event.matches ? 'dark' : 'light', false);
   });
+})();
+
+// Apple Liquid Glass 鼠标跟随动态水滴镜面折射高光（零重排、遵循无障碍减动效偏好）
+(function () {
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var rafId = 0;
+  var lastEv = null;
+  document.addEventListener('pointermove', function (ev) {
+    lastEv = ev;
+    if (rafId) return;
+    rafId = requestAnimationFrame(function () {
+      rafId = 0;
+      if (!lastEv || !lastEv.target || !lastEv.target.closest) return;
+      var el = lastEv.target.closest('.metric, .card, .modal');
+      if (!el) return;
+      var rect = el.getBoundingClientRect();
+      el.style.setProperty('--lx', Math.round(lastEv.clientX - rect.left) + 'px');
+      el.style.setProperty('--ly', Math.round(lastEv.clientY - rect.top) + 'px');
+    });
+  }, { passive: true });
 })();
 </script>
 </body>

@@ -4104,23 +4104,50 @@ async function main() {
 <title>AGY哈基米控制台 · 访问验证</title>
 <style>
   :root { color-scheme: light dark; }
-  body { margin:0; min-height:100vh; display:grid; place-items:center; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:#0f172a; color:#e2e8f0; }
-  .card { width:min(420px,calc(100vw - 32px)); background:#1e293b; border:1px solid #334155; border-radius:14px; padding:24px; box-shadow:0 20px 50px rgba(0,0,0,.35); }
-  h1 { margin:0 0 8px; font-size:18px; font-weight:600; }
-  p { margin:0 0 16px; font-size:13px; color:#94a3b8; line-height:1.5; }
-  .field { display:flex; gap:8px; margin-bottom:12px; }
-  input { flex:1; min-width:0; padding:10px 12px; border-radius:8px; border:1px solid #475569; background:#0f172a; color:#f8fafc; font-size:14px; outline:none; }
-  input:focus { border-color:#38bdf8; }
-  button { padding:10px 14px; border-radius:8px; border:0; background:#0284c7; color:#fff; font-size:14px; font-weight:500; cursor:pointer; }
-  button.sec { background:#334155; color:#e2e8f0; }
+  body {
+    margin:0; min-height:100vh; display:grid; place-items:center;
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang SC","Segoe UI",sans-serif;
+    background:
+      radial-gradient(60vmax 55vmax at 15% 15%, rgba(0,122,255,.28), transparent 68%),
+      radial-gradient(55vmax 50vmax at 85% 20%, rgba(255,55,95,.24), transparent 68%),
+      radial-gradient(58vmax 55vmax at 75% 85%, rgba(90,200,250,.24), transparent 70%),
+      #090d16;
+    color:#f5f5f7;
+  }
+  .card {
+    width:min(430px,calc(100vw - 32px));
+    background:linear-gradient(160deg,rgba(255,255,255,.14) 0%,rgba(255,255,255,.04) 45%,rgba(255,255,255,.08) 100%),rgba(24,30,48,.52);
+    backdrop-filter:blur(42px) saturate(195%); -webkit-backdrop-filter:blur(42px) saturate(195%);
+    border:1px solid rgba(255,255,255,.18); border-radius:28px; padding:28px;
+    box-shadow:inset 0 1.5px 1px rgba(255,255,255,.32),inset 0 -1px 1px rgba(255,255,255,.08),0 24px 60px rgba(0,0,0,.55);
+  }
+  .head { display:flex; align-items:center; gap:12px; margin-bottom:12px; }
+  .head img { width:44px; height:44px; border-radius:14px; object-fit:cover; border:1.5px solid rgba(255,255,255,.5); }
+  h1 { margin:0; font-size:18px; font-weight:700; letter-spacing:-.3px; }
+  .sub { font-size:11.5px; color:#9aa6be; margin-top:2px; }
+  p { margin:0 0 16px; font-size:13px; color:#c6d0e3; line-height:1.6; }
+  .field { display:flex; gap:8px; margin-bottom:14px; }
+  input {
+    flex:1; min-width:0; padding:10px 14px; border-radius:14px;
+    border:1px solid rgba(255,255,255,.16); background:rgba(8,12,22,.52);
+    box-shadow:inset 0 1.5px 4px rgba(0,0,0,.45); color:#fff; font-size:14px; outline:none;
+  }
+  input:focus { border-color:#409cff; box-shadow:0 0 0 3px rgba(10,132,255,.28); }
+  button {
+    padding:10px 18px; border-radius:999px; border:1px solid rgba(255,255,255,.38);
+    background:linear-gradient(180deg,rgba(64,160,255,.95),rgba(0,113,227,.96));
+    box-shadow:inset 0 1.5px 1px rgba(255,255,255,.68),0 8px 20px -4px rgba(0,122,255,.45);
+    color:#fff; font-size:13.5px; font-weight:600; cursor:pointer;
+  }
+  button.sec { background:rgba(255,255,255,.10); border-color:rgba(255,255,255,.18); box-shadow:inset 0 1px .5px rgba(255,255,255,.25); color:#e2e8f0; }
   .actions { display:flex; gap:8px; align-items:center; justify-content:space-between; }
-  .err { min-height:18px; margin-top:10px; font-size:12px; color:#f87171; }
-  code { background:#0f172a; padding:2px 6px; border-radius:4px; font-size:12px; }
+  .err { min-height:18px; margin-top:10px; font-size:12px; color:#ff8f84; }
+  code { background:rgba(0,0,0,.35); padding:2px 7px; border-radius:7px; font-size:12px; }
 </style>
 </head>
 <body>
 <form class="card" id="loginForm">
-  <h1>AGY哈基米控制台 · 访问验证</h1>
+  <div class="head"><img src="/author-avatar.jpg" alt="陆嘉静"><div><h1>AGY哈基米控制台</h1><div class="sub">By Bilibili 陆嘉静 · Liquid Glass</div></div></div>
   <p>请输入访问令牌进入控制台（保存在 <code>state/console-token</code> 或 <code>config.json</code>）。</p>
   <div class="field">
     <input id="tok" type="password" placeholder="粘贴控制台访问令牌…" autocomplete="off" autofocus required>
