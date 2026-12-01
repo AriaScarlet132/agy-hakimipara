@@ -793,7 +793,7 @@ function loadConfig() {
       surrenderProbability: 0,        // 已弃用：桥接不再直接生成退让短句（避免割裂），保留字段兼容旧配置
       // 摘要与展示
       maxReplyChars: 500,             // 单条 QQ 消息安全长度上限（防 AI 出 bug；分句交给 AI 用空格控制）
-      mustReplyKeywords: ['deepseek', '小鲸鱼', '大肥鱼', '鲸鱼', 'd指导', '在吗'],
+      mustReplyKeywords: ['哈基米', '小猫', '猫猫', '咪', 'gemini', '在吗'],
       // 真人式多消息分条发送：按空格分句，AI 用空格表示“这里要分成下一条”
       burstEnabled: true,             // 总开关：是否允许按空格拆成多条 QQ 消息
       burstIntervalMinMs: 1000,       // 条间随机间隔下限（毫秒）
@@ -849,7 +849,7 @@ function loadConfig() {
         recommendedSleepMinMs: 300000,
         recommendedSleepMaxMs: 7200000,
         recommendedProbability: 0.05,
-        recommendedKeywords: ['小鲸鱼', 'DeepSeek', 'deepseek', 'DS', 'D老师', 'd老师', 'D指导', 'd指导', 'D师傅', 'd师傅', '深度求索', '大肥鱼', '鲸鱼', 'DeepSeek V3', 'DeepSeek R1', 'R1'],
+        recommendedKeywords: ['哈基米', '小猫', '猫猫', '咪', 'Gemini', 'gemini'],
         recommendedAtMention: true,
         recommendedNameMention: true,
         recommendedQuestion: true,
@@ -4062,6 +4062,17 @@ async function main() {
         sendJson({ ok: false, error: `Host 头不被允许（${hostHeader || '缺失'}）：控制台只接受本机回环访问` }, 403);
         return;
       }
+      if (req.method === 'GET' && url.pathname === '/author-avatar.jpg') {
+        try {
+          const buf = fs.readFileSync(path.join(CODE_ROOT, 'assets', 'author-avatar.jpg'));
+          res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400' });
+          res.end(buf);
+        } catch {
+          res.writeHead(404);
+          res.end();
+        }
+        return;
+      }
       const sidecarExpectedToken = String(process.env.QQ_CAT_SIDECAR_TOKEN || '').trim();
       const suppliedSidecarToken = String(
         req.headers['x-sidecar-token']
@@ -4090,7 +4101,7 @@ async function main() {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>QQ Bridge 控制台登录</title>
+<title>AGY哈基米控制台 · 访问验证</title>
 <style>
   :root { color-scheme: light dark; }
   body { margin:0; min-height:100vh; display:grid; place-items:center; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:#0f172a; color:#e2e8f0; }
@@ -4109,7 +4120,7 @@ async function main() {
 </head>
 <body>
 <form class="card" id="loginForm">
-  <h1>QQ Bridge 控制台登录</h1>
+  <h1>AGY哈基米控制台 · 访问验证</h1>
   <p>请输入访问令牌进入控制台（保存在 <code>state/console-token</code> 或 <code>config.json</code>）。</p>
   <div class="field">
     <input id="tok" type="password" placeholder="粘贴控制台访问令牌…" autocomplete="off" autofocus required>
@@ -5208,8 +5219,8 @@ async function main() {
           return;
         }
 
-        // ── 模型与思考强度（支持 AGY CLI 与 DSH 双后端） ──────────────────────
-        if (req.method === 'GET' && url.pathname === '/api/dsh/model') {
+        // ── 模型与思考强度管理 ────────────────────────────────────────────────
+        if (req.method === 'GET' && (url.pathname === '/api/engine/model' || url.pathname === '/api/dsh/model')) {
           const forceRefresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
           if (isAgyBackend) {
             const provider = 'antigravity';
@@ -5308,7 +5319,7 @@ async function main() {
           });
           return;
         }
-        if (req.method === 'POST' && url.pathname === '/api/dsh/model') {
+        if (req.method === 'POST' && (url.pathname === '/api/engine/model' || url.pathname === '/api/dsh/model')) {
           const body = await readBody();
           const hasModel = body.model !== undefined;
           const rawEffort = body.reasoningEffort !== undefined ? body.reasoningEffort : body.effort;
@@ -5358,7 +5369,7 @@ async function main() {
           sendJson({ ok: true, backend: cfg.backend, provider: nextProvider, model: nextModel, reasoningEffort: nextEffort });
           return;
         }
-        if (req.method === 'POST' && url.pathname === '/api/dsh/effort') {
+        if (req.method === 'POST' && (url.pathname === '/api/engine/effort' || url.pathname === '/api/dsh/effort')) {
           const body = await readBody();
           let effort;
           try { effort = normalizeReasoningEffort(body.reasoningEffort); }
@@ -5494,7 +5505,7 @@ async function main() {
             return;
           }
           if (!dshReady) {
-            sendJson({ ok: false, error: `${isAgyBackend ? 'AGY CLI' : 'DSH'} 当前不可用，请稍后再试` }, 503, { safeError: true });
+            sendJson({ ok: false, error: '推理引擎当前不可用，请稍后再试' }, 503, { safeError: true });
             return;
           }
           const isV2 = currentMode === 'reserved2';
@@ -5757,7 +5768,7 @@ async function main() {
             return;
           }
           if (!dshReady) {
-            sendJson({ ok: false, error: 'DSH 当前不可用，请稍后再试' }, 503, { safeError: true });
+            sendJson({ ok: false, error: '推理引擎当前不可用，请稍后再试' }, 503, { safeError: true });
             return;
           }
           const isV2 = currentMode === 'reserved2';
@@ -10867,7 +10878,7 @@ async function main() {
   // 是否"直接针对 AI"的提问/挑战：提到 AI 相关词且带疑问/比较，或对"你"开火，或追问催促
   function isDirectedAtAi(textContent) {
     const lower = String(textContent ?? '').toLowerCase();
-    const aiMention = /deepseek|claude|chatgpt|gpt|大肥鱼|小鲸鱼|鲸鱼|d指导|d老师|d师傅|深度求索|\bds\b|ai|人工智障|机器人|模型/.test(lower);
+    const aiMention = /gemini|claude|chatgpt|gpt|哈基米|小猫|猫猫|\bai\b|人工智障|机器人|模型/.test(lower);
     const challenge = /强|弱|行不行|能不能|会不会|是不是|一半|水平|垃圾|废物|白嫖|菜|不如|厉害|赢|输|比.*强|比.*弱/.test(lower);
     const question = /[?？吗呢吧]|怎么|为什么|哪|谁/.test(lower);
     if (aiMention && (question || challenge)) return true;
@@ -13041,7 +13052,7 @@ async function main() {
         } else {
           const roleFile = path.join(ROOT, 'roles', name + '.md');
           if (!fs.existsSync(roleFile)) {
-            await sendToQQ(key, `角色「${name}」不存在。角色文件放 qq-bridge/roles/ 目录。`);
+            await sendToQQ(key, `角色「${name}」不存在。请将角色文件放入数据目录 roles/ 下。`);
           } else {
             writeRoleState(name, roleState.mode);
             await sendToQQ(key, `已切换角色：${name}。`);

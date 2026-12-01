@@ -172,6 +172,18 @@ function startImmortalSidecarProxy() {
       return;
     }
 
+    if (req.method === 'GET' && pathname === '/author-avatar.jpg') {
+      try {
+        const buf = fs.readFileSync(path.join(CODE_ROOT, 'assets', 'author-avatar.jpg'));
+        res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400' });
+        res.end(buf);
+      } catch {
+        res.writeHead(404);
+        res.end();
+      }
+      return;
+    }
+
     // 校验宿主 Sidecar Token（GET 静态首页允许加载并由服务端注入令牌，API 调用核验 X-Sidecar-Token / query token / X-Console-Token）
     const bridgePort = await ensureBackendAlive();
     const consoleToken = readConsoleToken();

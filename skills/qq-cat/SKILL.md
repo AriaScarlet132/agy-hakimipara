@@ -1,9 +1,9 @@
 ---
 name: qq-cat
-description: 打开和管理 Antigravity QQ 猫猫插件（支持 NapCat / Lagrange / LLOneBot 等 OneBot v11 协议机器人的客户端内置养猫控制台、群聊白名单、角色卡与实时围观面板）。当用户提到在反重力养猫、打开 QQ 猫猫面板、配置 OneBot 机器人、检查 QQ 桥接状态时激活此技能。
+description: 打开和管理 AGY哈基米控制台 插件（作者：Bilibili 陆嘉静；支持 NapCat / SnowLuma / OpenQQ / Lagrange / LLOneBot 等 OneBot v11 协议机器人的客户端内置管理台、群聊白名单、角色卡与实时围观面板）。当用户提到打开 AGY哈基米控制台、在反重力养猫、打开 QQ 猫猫面板、配置 OneBot 机器人、检查 QQ 桥接状态时激活此技能。
 ---
 
-# Antigravity QQ 猫猫插件指南
+# AGY哈基米控制台 指南（作者：Bilibili 陆嘉静）
 
 本插件通过内置常驻 Sidecar (`antigravity-qq-cat/cat_studio`) 在后台运行 OneBot v11 ↔ Antigravity CLI 桥接服务，并在客户端右侧辅助面板（Aux Pane）直接渲染完整的可视化管理界面。
 

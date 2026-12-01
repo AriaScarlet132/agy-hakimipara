@@ -1,7 +1,12 @@
-# 🐱 Antigravity QQ 猫猫 (antigravity-qq-cat)
+# 🐾 AGY哈基米控制台 (antigravity-qq-cat)
 
-> **在 Google Antigravity 客户端里养一只真正像群友的 Gemini QQ 猫猫**  
-> 原生插件侧边栏控制台 · 零第三方私有组件 · 支持 **NapCatQQ / OpenQQ / SnowLuma / LLOneBot / Lagrange.OneBot** 等任意标准 **OneBot v11** 机器人
+<p align="left">
+  <img src="assets/author-avatar.jpg" width="76" height="76" alt="Bilibili 陆嘉静" style="border-radius:16px;vertical-align:middle;margin-right:12px" />
+  <b>作者：Bilibili 陆嘉静</b>
+</p>
+
+> **在 Google Antigravity 客户端里养一只真正像群友的 Gemini 哈基米伙伴**  
+> 原生全屏/侧边栏毛玻璃控制台 · 一键在线热更新 · 支持 **NapCatQQ / OpenQQ / SnowLuma / LLOneBot / Lagrange.OneBot** 等任意标准 **OneBot v11** 机器人
 
 ---
 

@@ -243,7 +243,13 @@ export function buildMcpConsoleHtml() {
 })();
 </script>`;
 
-  return rawHtml.replace('<head>', () => `<head>\n${adapterScript}`);
+  let outHtml = rawHtml.replace('<head>', () => `<head>\n${adapterScript}`);
+  try {
+    const avatarBuf = fs.readFileSync(path.join(CODE_ROOT, 'assets', 'author-avatar.jpg'));
+    const dataUri = `data:image/jpeg;base64,${avatarBuf.toString('base64')}`;
+    outHtml = outHtml.replaceAll('"/author-avatar.jpg"', `"${dataUri}"`);
+  } catch {}
+  return outHtml;
 }
 
 async function forwardToLocalBridge({ reqPath, method = 'GET', rawBody }) {
@@ -313,8 +319,8 @@ export function createConsoleMcpServer() {
     'qq-cat-console-ui',
     CONSOLE_APP_URI,
     {
-      title: 'QQ 猫猫控制台',
-      description: 'Antigravity QQ 猫猫可视化管理面板（支持 OneBot 机器人接入、白名单、角色卡与实时思考围观）。',
+      title: 'AGY哈基米控制台',
+      description: 'AGY哈基米控制台（作者：Bilibili 陆嘉静）—— 可视化管理面板，支持 OneBot 机器人接入、白名单、角色卡与实时思考围观。',
       mimeType: 'text/html;profile=mcp-app',
       _meta: {
         ui: {
@@ -341,8 +347,8 @@ export function createConsoleMcpServer() {
   server.registerTool(
     'open_qq_cat_console',
     {
-      title: 'QQ 猫猫控制台',
-      description: '在客户端打开 QQ 猫猫可视化管理控制台（配置 OneBot 机器人、勾选白名单、编辑角色卡与实时围观思考流）。',
+      title: 'AGY哈基米控制台',
+      description: '在客户端打开 AGY哈基米控制台（配置 OneBot 机器人、勾选白名单、编辑角色卡与实时围观思考流）。',
       inputSchema: z.object({
         page: z.string().optional().describe('可选初始页面，如 overview / onboarding / live / roles'),
       }),
@@ -353,8 +359,8 @@ export function createConsoleMcpServer() {
         },
         'com.google.antigravity/ui': {
           entrypoints: [
-            { type: 'global', title: 'QQ 猫猫控制台' },
-            { type: 'aux_pane', title: 'QQ 猫猫控制台' },
+            { type: 'global', title: 'AGY哈基米控制台' },
+            { type: 'aux_pane', title: 'AGY哈基米控制台' },
           ],
         },
       },
@@ -374,7 +380,7 @@ export function createConsoleMcpServer() {
         content: [
           {
             type: 'text',
-            text: `已打开 QQ 猫猫控制台（OneBot: ${summary.onebotConnected ? '已连接' : '待连接'}，引擎: ${summary.engine}，模式: ${summary.mode}）。你也可以随时从客户端左侧主栏直接点击「QQ 猫猫控制台」全屏打开。`,
+            text: `已打开 AGY哈基米控制台（OneBot: ${summary.onebotConnected ? '已连接' : '待连接'}，引擎: ${summary.engine}，模式: ${summary.mode}）。你也可以随时从客户端左侧主栏直接点击「AGY哈基米控制台」全屏打开。`,
           },
         ],
         structuredContent: summary,
