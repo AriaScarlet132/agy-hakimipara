@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -165,8 +166,18 @@ export function buildMcpConsoleHtml() {
     }
   }
 
-  app.ontoolinput = function () {};
-  app.ontoolresult = function () {};
+  app.ontoolinput = function (params) {
+    var page = params && params.arguments && params.arguments.page;
+    if (page && typeof window.setConsolePage === 'function') {
+      window.setConsolePage(page, { updateHash: false });
+    }
+  };
+  app.ontoolresult = function (res) {
+    var sc = res && res.structuredContent;
+    if (sc && sc.page && typeof window.setConsolePage === 'function') {
+      window.setConsolePage(sc.page, { updateHash: false });
+    }
+  };
   app.onhostcontextchanged = function (ctx) { syncTheme(ctx); };
 
   var readyPromise = app.connect().then(function () {
@@ -356,6 +367,16 @@ async function openExternalBrowserConsole({ clientHandlesOpen = false } = {}) {
   return { ok: true, port, url, openedByServer: false };
 }
 
+export function getConsoleUiHash() {
+  try {
+    const htmlPath = path.join(CODE_ROOT, 'public', 'console.html');
+    const buf = fs.readFileSync(htmlPath);
+    return crypto.createHash('sha256').update(buf).digest('hex').slice(0, 8);
+  } catch {
+    return 'v1';
+  }
+}
+
 export function createConsoleMcpServer() {
   let avatarIcons = undefined;
   try {
@@ -365,40 +386,49 @@ export function createConsoleMcpServer() {
     ];
   } catch {}
 
+  const uiHash = getConsoleUiHash();
+  const versionedAppUri = `ui://hakimipara/console-${uiHash}.html`;
+  const uiResourceMeta = {
+    ui: {
+      prefersBorder: false,
+    },
+    'com.google.antigravity/ui': {
+      appOrigin: 'agy-mcp-app',
+    },
+  };
+
   const server = new McpServer({
     name: 'agy-hakimipara-console',
     version: '1.0.0',
     ...(avatarIcons ? { icons: avatarIcons } : {}),
   });
 
-  server.registerResource(
-    'qq-cat-console-ui',
-    CONSOLE_APP_URI,
-    {
-      title: 'AGY哈基米控制台',
-      description: 'AGY哈基米控制台（作者：Bilibili 陆嘉静）—— 可视化管理面板，支持 OneBot 机器人接入、白名单、角色卡与实时思考围观。',
-      mimeType: 'text/html;profile=mcp-app',
-      _meta: {
-        ui: {
-          prefersBorder: false,
-        },
+  // 同时注册兼容固定 URI 与带内容指纹的版本化 URI，破除客户端常驻视图对旧版 HTML 的缓存
+  for (const [resName, resUri] of [
+    ['qq-cat-console-ui', CONSOLE_APP_URI],
+    [`hakimipara-console-ui-${uiHash}`, versionedAppUri],
+  ]) {
+    server.registerResource(
+      resName,
+      resUri,
+      {
+        title: 'AGY哈基米控制台',
+        description: 'AGY哈基米控制台（作者：Bilibili 陆嘉静）—— 可视化管理面板，支持 OneBot 机器人接入、白名单、角色卡与实时思考围观。',
+        mimeType: 'text/html;profile=mcp-app',
+        _meta: uiResourceMeta,
       },
-    },
-    async () => ({
-      contents: [
-        {
-          uri: CONSOLE_APP_URI,
-          mimeType: 'text/html;profile=mcp-app',
-          text: buildMcpConsoleHtml(),
-          _meta: {
-            ui: {
-              prefersBorder: false,
-            },
+      async () => ({
+        contents: [
+          {
+            uri: resUri,
+            mimeType: 'text/html;profile=mcp-app',
+            text: buildMcpConsoleHtml(),
+            _meta: uiResourceMeta,
           },
-        },
-      ],
-    }),
-  );
+        ],
+      }),
+    );
+  }
 
   server.registerTool(
     'open_qq_cat_console',
@@ -410,7 +440,7 @@ export function createConsoleMcpServer() {
       }),
       _meta: {
         ui: {
-          resourceUri: CONSOLE_APP_URI,
+          resourceUri: versionedAppUri,
           visibility: ['model', 'app'],
         },
         'com.google.antigravity/ui': {

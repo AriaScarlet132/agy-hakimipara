@@ -7416,8 +7416,8 @@ function triggerPageCardCascade(page) {
 }
 window.triggerPageCardCascade = triggerPageCardCascade;
 
-// ── 二级菜单核心控制器：双向可打断 <details> 抽屉平滑开合 + 二级子面板联动缓出 ──
-const __detailsAnims = new WeakMap();
+// ── 二级菜单核心控制器：纯 CSS transition 双向可打断 <details> 抽屉平滑开合 + 二级子面板联动缓出 ──
+const __detailsState = new WeakMap();
 const __subPanelTimers = new WeakMap();
 
 function animateSubPanel(el) {
@@ -7447,59 +7447,64 @@ document.addEventListener('click', (ev) => {
   const det = summary.parentElement;
   if (!det || det.tagName !== 'DETAILS') return;
   const content = det.querySelector(':scope > .settings-content, :scope > .live-block-thinking-body, :scope > .live-tool-detail');
-  if (!content || typeof content.animate !== 'function') return;
+  if (!content) return;
 
   ev.preventDefault();
-  const prevAnim = __detailsAnims.get(det);
-  if (prevAnim) {
-    try { prevAnim.cancel(); } catch {}
-    __detailsAnims.delete(det);
-  }
+  const prev = __detailsState.get(det);
+  if (prev && prev.timer) clearTimeout(prev.timer);
 
   const isClosing = det.open && !det.classList.contains('is-closing');
+  const clearInline = () => {
+    content.style.transition = '';
+    content.style.height = '';
+    content.style.opacity = '';
+    content.style.transform = '';
+    content.style.overflow = '';
+  };
+
   if (isClosing) {
     const startH = content.offsetHeight;
     det.classList.add('is-closing');
     content.style.overflow = 'hidden';
-    const anim = content.animate(
-      [
-        { height: `${startH}px`, opacity: 1, transform: 'translate3d(0, 0, 0)' },
-        { height: '0px', opacity: 0, transform: 'translate3d(0, -6px, 0)' },
-      ],
-      { duration: 250, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
-    );
-    __detailsAnims.set(det, anim);
-    anim.onfinish = () => {
+    content.style.transition = 'none';
+    content.style.height = `${startH}px`;
+    content.style.opacity = '1';
+    content.style.transform = 'translate3d(0, 0, 0)';
+    void content.offsetHeight;
+    content.style.transition = 'height 0.26s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.20s ease, transform 0.26s cubic-bezier(0.16, 1, 0.3, 1)';
+    content.style.height = '0px';
+    content.style.opacity = '0';
+    content.style.transform = 'translate3d(0, -6px, 0)';
+
+    const timer = setTimeout(() => {
       det.open = false;
       det.classList.remove('is-closing');
-      content.style.overflow = '';
-      __detailsAnims.delete(det);
-    };
-    anim.oncancel = () => {
-      det.classList.remove('is-closing');
-      content.style.overflow = '';
-    };
+      clearInline();
+      __detailsState.delete(det);
+    }, 275);
+    __detailsState.set(det, { timer });
   } else {
+    const curH = det.open ? content.offsetHeight : 0;
     det.classList.remove('is-closing');
-    const startH = det.open ? content.offsetHeight : 0;
     det.open = true;
+    content.style.transition = 'none';
+    content.style.height = 'auto';
     const endH = content.scrollHeight;
     content.style.overflow = 'hidden';
-    const anim = content.animate(
-      [
-        { height: `${startH}px`, opacity: startH > 0 ? 0.65 : 0, transform: 'translate3d(0, -6px, 0)' },
-        { height: `${endH}px`, opacity: 1, transform: 'translate3d(0, 0, 0)' },
-      ],
-      { duration: 330, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
-    );
-    __detailsAnims.set(det, anim);
-    anim.onfinish = () => {
-      content.style.overflow = '';
-      __detailsAnims.delete(det);
-    };
-    anim.oncancel = () => {
-      content.style.overflow = '';
-    };
+    content.style.height = `${curH}px`;
+    content.style.opacity = curH > 0 ? '0.7' : '0';
+    content.style.transform = 'translate3d(0, -6px, 0)';
+    void content.offsetHeight;
+    content.style.transition = 'height 0.34s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.26s ease, transform 0.34s cubic-bezier(0.16, 1, 0.3, 1)';
+    content.style.height = `${endH}px`;
+    content.style.opacity = '1';
+    content.style.transform = 'translate3d(0, 0, 0)';
+
+    const timer = setTimeout(() => {
+      clearInline();
+      __detailsState.delete(det);
+    }, 355);
+    __detailsState.set(det, { timer });
 
     const innerCards = det.querySelectorAll('.v2-tool-item');
     if (innerCards.length > 0) {
@@ -7510,6 +7515,7 @@ document.addEventListener('click', (ev) => {
     }
   }
 });
+window.setConsolePage = setConsolePage;
 
 function setConsolePage(page, { updateHash = true, focus = false, target = '' } = {}) {
   if (!Object.hasOwn(consolePages, page)) page = 'overview';
