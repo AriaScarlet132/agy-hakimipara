@@ -312,10 +312,8 @@ function openExternalBrowserConsole() {
 export function createConsoleMcpServer() {
   let avatarIcons = undefined;
   try {
-    const svgBuf = fs.readFileSync(path.join(CODE_ROOT, 'assets', 'logo.svg'));
     const jpgBuf = fs.readFileSync(path.join(CODE_ROOT, 'assets', 'author-avatar.jpg'));
     avatarIcons = [
-      { src: `data:image/svg+xml;base64,${svgBuf.toString('base64')}`, mimeType: 'image/svg+xml', sizes: ['any'] },
       { src: `data:image/jpeg;base64,${jpgBuf.toString('base64')}`, mimeType: 'image/jpeg', sizes: ['128x128'] },
     ];
   } catch {}

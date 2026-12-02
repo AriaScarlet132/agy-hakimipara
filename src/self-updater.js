@@ -44,7 +44,6 @@ export function compareVersions(a = '1.0.0', b = '1.0.0') {
 }
 
 const ITEMS_TO_SYNC = [
-  'plugin.json',
   'package.json',
   'mcp_config.json',
   'hooks.json',
@@ -63,6 +62,7 @@ const ITEMS_TO_SYNC = [
   'sidecars',
   'skills',
   'src',
+  'plugin.json',
 ];
 
 const REQUIRED_VERIFY_FILES = [

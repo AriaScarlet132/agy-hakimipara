@@ -46,8 +46,9 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
   }
   fs.mkdirSync(dstDir, { recursive: true });
 
+  // 注意顺序：必须先复制 assets 等静态资源，最后写入 plugin.json，
+  // 防止客户端目录监听器在 plugin.json 落盘瞬间扫描时尚未拷入 author-avatar.jpg 导致缓存为默认拼图图标！
   const itemsToCopy = [
-    'plugin.json',
     'package.json',
     'mcp_config.json',
     'hooks.json',
@@ -66,6 +67,7 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
     'sidecars',
     'skills',
     'src',
+    'plugin.json',
   ];
 
   for (const rel of itemsToCopy) {
