@@ -445,6 +445,24 @@ export function createConsoleMcpServer() {
     },
   );
 
+  if (avatarIcons) {
+    server.setToolRequestHandlers();
+    const origListTools = server.server._requestHandlers.get('tools/list');
+    if (typeof origListTools === 'function') {
+      server.server._requestHandlers.set('tools/list', async (req, extra) => {
+        const out = await origListTools(req, extra);
+        if (out && Array.isArray(out.tools)) {
+          for (const t of out.tools) {
+            if (t && t.name === 'open_qq_cat_console') {
+              t.icons = avatarIcons;
+            }
+          }
+        }
+        return out;
+      });
+    }
+  }
+
   return server;
 }
 
