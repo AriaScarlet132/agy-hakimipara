@@ -3639,6 +3639,128 @@ button:active:not(:disabled) {
     border-color: rgba(147, 197, 253, 0.36);
   }
 
+  /* ── 二级菜单全链路动效系统（折叠抽屉平滑开合 + 滑动标签底条 + 子面板缓出联动 + 悬浮下拉水滴展开）── */
+  .settings-group {
+    transition:
+      border-color 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+      background 0.24s ease;
+  }
+  .settings-group[open]:not(.is-closing) {
+    border-color: rgba(99, 130, 255, 0.34);
+    box-shadow:
+      inset 0 1px 0.8px rgba(255, 255, 255, 0.20),
+      0 12px 28px -10px rgba(15, 23, 42, 0.28);
+  }
+  :root:not([data-theme="dark"]) .settings-group[open]:not(.is-closing) {
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.92),
+      0 12px 28px -10px rgba(59, 102, 245, 0.14);
+  }
+  .settings-group > summary {
+    user-select: none;
+    list-style: none;
+    transition:
+      background 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+      color 0.20s ease,
+      padding-left 0.26s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  }
+  .settings-group > summary::-webkit-details-marker {
+    display: none;
+  }
+  html:not(.spring-reduced-motion) .settings-group > summary:hover {
+    background: var(--surface-hover);
+    color: var(--text-strong);
+    padding-left: 22px;
+  }
+  html:not(.spring-reduced-motion) .settings-group > summary:active {
+    transform: scale(0.992);
+  }
+  .settings-group > summary::after {
+    transition:
+      transform 0.38s cubic-bezier(0.32, 1.58, 0.42, 1),
+      border-color 0.22s ease !important;
+  }
+  .settings-group[open]:not(.is-closing) > summary {
+    color: var(--text-strong);
+    font-weight: 600;
+  }
+  .settings-group[open]:not(.is-closing) > summary::after {
+    transform: rotate(-135deg);
+    border-color: var(--accent);
+  }
+  .settings-group.is-closing > summary::after {
+    transform: rotate(45deg) !important;
+  }
+  .settings-group.is-closing > summary {
+    border-bottom-color: transparent;
+  }
+
+  /* 黑话词库二级选项卡：液态蓝紫极光滑动底栏指示器 */
+  .slang-tabs {
+    position: relative;
+  }
+  .slang-tabs.has-slider .slang-tab.active {
+    border-bottom-color: transparent;
+  }
+  .slang-tabs.has-slider::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: -1px;
+    height: 2.5px;
+    border-radius: 999px;
+    width: var(--slang-w, 64px);
+    transform: translate3d(var(--slang-x, 0px), 0, 0);
+    background: linear-gradient(90deg, var(--accent) 0%, #a78bfa 100%);
+    box-shadow: 0 2px 8px rgba(96, 165, 250, 0.45);
+    pointer-events: none;
+    transition:
+      transform 0.38s cubic-bezier(0.22, 1.26, 0.36, 1),
+      width 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  /* 运行模式单选圆点弹性缩放过渡 */
+  .mode-indicator {
+    transition:
+      border-width 0.28s cubic-bezier(0.32, 1.6, 0.42, 1),
+      border-color 0.22s ease,
+      transform 0.28s cubic-bezier(0.32, 1.6, 0.42, 1);
+  }
+  .mode-row > button.active .mode-indicator {
+    transform: scale(1.12);
+  }
+
+  /* 二级子面板切换缓出浮现与悬浮菜单水滴弹出 */
+  @keyframes subPanelReveal {
+    0% {
+      opacity: 0;
+      transform: translate3d(0, 12px, 0) scale(0.986);
+    }
+    100% {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+  html:not(.spring-reduced-motion) .is-subpanel-pop {
+    animation: subPanelReveal 0.34s cubic-bezier(0.16, 1, 0.3, 1) both !important;
+  }
+  @keyframes subDropdownPop {
+    0% {
+      opacity: 0;
+      transform: translate3d(0, -8px, 0) scale(0.94);
+    }
+    100% {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+  html:not(.spring-reduced-motion) .lg-tuner-pop:not([hidden]),
+  html:not(.spring-reduced-motion) .search-results:not([hidden]) {
+    transform-origin: top right;
+    animation: subDropdownPop 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
 </style>
 </head>
 <body>
@@ -4464,8 +4586,9 @@ button:active:not(:disabled) {
       <div class="row" style="margin-top:8px">
         <button id="slangAdd" class="small">添加入库（确认）</button>
       </div>
-      <details style="margin-top:10px">
-        <summary class="meta">黑话系统参数（可调）</summary>
+      <details class="settings-group" style="margin-top:14px">
+        <summary>黑话系统参数（可调）</summary>
+        <div class="settings-content">
         <div class="row">
           <label style="flex:1">启用黑话学习</label><input type="checkbox" id="slangEnabled" style="width:auto">
         </div>
@@ -4493,6 +4616,7 @@ button:active:not(:disabled) {
         <div class="row" style="margin-top:8px">
           <button id="slangConfigSave" class="small">保存黑话参数</button>
           <span class="meta" id="slangConfigMsg"></span>
+        </div>
         </div>
       </details>
     </section>
@@ -5790,7 +5914,12 @@ document.getElementById('simPromptCancel').addEventListener('click', () => {
   setSimEditing(false);
   setSimMsg('已放弃修改');
 });
-document.getElementById('simPromptPreset').addEventListener('change', () => { refreshSimPrompt(); });
+document.getElementById('simPromptPreset').addEventListener('change', async () => {
+  await refreshSimPrompt();
+  if (typeof window.animateSubPanel === 'function') {
+    window.animateSubPanel(document.getElementById('simPromptText'));
+  }
+});
 document.getElementById('simPromptSave').addEventListener('click', async () => {
   const content = document.getElementById('simPromptText').value;
   if (!(await uiConfirm('确定保存猫猫沙箱提示词（cat-workspace/AGENTS.md）？保存前会自动备份原文件，下一轮对话即生效。'))) return;
@@ -6798,14 +6927,23 @@ function setSlangMsg(text, ok = true) {
   msg.textContent = text;
   msg.className = ok ? 'meta ok' : 'meta err';
 }
+function syncSlangTabIndicator() {
+  const bar = document.querySelector('.slang-tabs');
+  const activeBtn = bar && bar.querySelector('.slang-tab.active');
+  if (!bar || !activeBtn || activeBtn.offsetParent === null) return;
+  bar.classList.add('has-slider');
+  bar.style.setProperty('--slang-x', `${activeBtn.offsetLeft}px`);
+  bar.style.setProperty('--slang-w', `${activeBtn.offsetWidth}px`);
+}
 function setSlangTab(tab) {
   slangActiveTab = tab;
   document.querySelectorAll('.slang-tab').forEach((btn) => btn.classList.toggle('active', btn.dataset.slangTab === tab));
   document.querySelectorAll('.slang-panel').forEach((panel) => panel.classList.toggle('active', panel.id === 'slangPanel' + tab[0].toUpperCase() + tab.slice(1)));
+  syncSlangTabIndicator();
   renderSlangPanel();
   const activePanel = document.querySelector('.slang-panel.active');
   if (activePanel && typeof window.staggerRevealCards === 'function') {
-    window.staggerRevealCards(activePanel.querySelectorAll(':scope > .row, :scope > .slang-scroll'), { baseDelay: 0, stepMs: 45, sortVisual: false });
+    window.staggerRevealCards(activePanel.querySelectorAll(':scope > .row, :scope > .slang-scroll'), { baseDelay: 0, stepMs: 42, sortVisual: false });
   }
 }
 function updateSlangSelectAll(status) {
@@ -7278,18 +7416,99 @@ function triggerPageCardCascade(page) {
 }
 window.triggerPageCardCascade = triggerPageCardCascade;
 
-// 展开任意 <details class="settings-group"> 折叠栏时，内部工具卡片或配置行交错弹出
-document.querySelectorAll('details.settings-group').forEach((det) => {
-  det.addEventListener('toggle', () => {
-    if (!det.open) return;
+// ── 二级菜单核心控制器：双向可打断 <details> 抽屉平滑开合 + 二级子面板联动缓出 ──
+const __detailsAnims = new WeakMap();
+const __subPanelTimers = new WeakMap();
+
+function animateSubPanel(el) {
+  if (!el || el.hidden || (__reducedMotionQuery && __reducedMotionQuery.matches)) return;
+  const prev = __subPanelTimers.get(el);
+  if (prev) clearTimeout(prev);
+  el.classList.remove('is-subpanel-pop');
+  void el.offsetWidth;
+  el.classList.add('is-subpanel-pop');
+  const done = () => {
+    const t = __subPanelTimers.get(el);
+    if (t) {
+      clearTimeout(t);
+      __subPanelTimers.delete(el);
+    }
+    el.classList.remove('is-subpanel-pop');
+  };
+  el.addEventListener('animationend', done, { once: true });
+  __subPanelTimers.set(el, setTimeout(done, 400));
+}
+window.animateSubPanel = animateSubPanel;
+
+document.addEventListener('click', (ev) => {
+  if (__reducedMotionQuery && __reducedMotionQuery.matches) return;
+  const summary = ev.target && ev.target.closest ? ev.target.closest('details > summary') : null;
+  if (!summary) return;
+  const det = summary.parentElement;
+  if (!det || det.tagName !== 'DETAILS') return;
+  const content = det.querySelector(':scope > .settings-content, :scope > .live-block-thinking-body, :scope > .live-tool-detail');
+  if (!content || typeof content.animate !== 'function') return;
+
+  ev.preventDefault();
+  const prevAnim = __detailsAnims.get(det);
+  if (prevAnim) {
+    try { prevAnim.cancel(); } catch {}
+    __detailsAnims.delete(det);
+  }
+
+  const isClosing = det.open && !det.classList.contains('is-closing');
+  if (isClosing) {
+    const startH = content.offsetHeight;
+    det.classList.add('is-closing');
+    content.style.overflow = 'hidden';
+    const anim = content.animate(
+      [
+        { height: `${startH}px`, opacity: 1, transform: 'translate3d(0, 0, 0)' },
+        { height: '0px', opacity: 0, transform: 'translate3d(0, -6px, 0)' },
+      ],
+      { duration: 250, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
+    );
+    __detailsAnims.set(det, anim);
+    anim.onfinish = () => {
+      det.open = false;
+      det.classList.remove('is-closing');
+      content.style.overflow = '';
+      __detailsAnims.delete(det);
+    };
+    anim.oncancel = () => {
+      det.classList.remove('is-closing');
+      content.style.overflow = '';
+    };
+  } else {
+    det.classList.remove('is-closing');
+    const startH = det.open ? content.offsetHeight : 0;
+    det.open = true;
+    const endH = content.scrollHeight;
+    content.style.overflow = 'hidden';
+    const anim = content.animate(
+      [
+        { height: `${startH}px`, opacity: startH > 0 ? 0.65 : 0, transform: 'translate3d(0, -6px, 0)' },
+        { height: `${endH}px`, opacity: 1, transform: 'translate3d(0, 0, 0)' },
+      ],
+      { duration: 330, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
+    );
+    __detailsAnims.set(det, anim);
+    anim.onfinish = () => {
+      content.style.overflow = '';
+      __detailsAnims.delete(det);
+    };
+    anim.oncancel = () => {
+      content.style.overflow = '';
+    };
+
     const innerCards = det.querySelectorAll('.v2-tool-item');
     if (innerCards.length > 0) {
-      staggerRevealCards(Array.from(innerCards).slice(0, 32), { baseDelay: 0, stepMs: 20, maxDelay: 380, sortVisual: true });
-    } else {
-      const rows = det.querySelectorAll('.settings-content > .row, .settings-content > pre, .settings-content > .tool-log-table');
-      staggerRevealCards(Array.from(rows).slice(0, 14), { baseDelay: 0, stepMs: 28, maxDelay: 320, sortVisual: false });
+      staggerRevealCards(Array.from(innerCards).slice(0, 32), { baseDelay: 15, stepMs: 18, maxDelay: 340, sortVisual: true });
+    } else if (det.classList.contains('settings-group')) {
+      const rows = det.querySelectorAll(':scope > .settings-content > .row, :scope > .settings-content > pre, :scope > .settings-content > .tool-log-table');
+      staggerRevealCards(Array.from(rows).slice(0, 14), { baseDelay: 15, stepMs: 24, maxDelay: 280, sortVisual: false });
     }
-  });
+  }
 });
 
 function setConsolePage(page, { updateHash = true, focus = false, target = '' } = {}) {
@@ -7310,6 +7529,7 @@ function setConsolePage(page, { updateHash = true, focus = false, target = '' } 
   closeConsoleSearch();
   // 触发当前页面所有顶层卡片与二级子卡片波浪式交错缓出弹出
   triggerPageCardCascade(page);
+  if (page === 'slang') requestAnimationFrame(syncSlangTabIndicator);
   // 语音库按需加载：进入二代仿真页时才探测（避免每次开控制台都压网关）。
   if (page === 'social-v2' && typeof loadVoiceLibrary === 'function') loadVoiceLibrary();
   if (page === 'onboarding' && typeof loadOnboardingConfig === 'function') loadOnboardingConfig();
@@ -7684,18 +7904,24 @@ async function refreshUsageChart() {
   }
 }
 
-document.getElementById('usageChartControls').addEventListener('click', (ev) => {
+document.getElementById('usageChartControls').addEventListener('click', async (ev) => {
   const hoursBtn = ev.target.closest('[data-usage-hours]');
   const metricBtn = ev.target.closest('[data-usage-metric]');
   if (hoursBtn) {
     usageChartHours = Number(hoursBtn.dataset.usageHours) || 24;
     document.querySelectorAll('#usageChartControls [data-usage-hours]').forEach((b) => b.classList.toggle('active', b === hoursBtn));
-    refreshUsageChart();
+    await refreshUsageChart();
+    if (typeof window.animateSubPanel === 'function') {
+      window.animateSubPanel(document.getElementById('usageChart'));
+    }
   } else if (metricBtn) {
     usageChartMetric = metricBtn.dataset.usageMetric === 'tokens' ? 'tokens' : 'cost';
     document.querySelectorAll('#usageChartControls [data-usage-metric]').forEach((b) => b.classList.toggle('active', b === metricBtn));
     // 只换纵轴：不重新请求，直接重画现有数据。
     if (usageChartData) renderUsageChart(usageChartData);
+    if (typeof window.animateSubPanel === 'function') {
+      window.animateSubPanel(document.getElementById('usageChart'));
+    }
   }
 });
 
@@ -8171,6 +8397,12 @@ function renderLiveSessionChips() {
     const sel = document.getElementById('liveSessionFilter');
     if (sel) sel.value = '';
     applyLiveFilter();
+    if (typeof window.staggerRevealCards === 'function') {
+      window.staggerRevealCards(
+        Array.from(document.querySelectorAll('#liveTimeline .live-turn:not([hidden])')).slice(-10),
+        { baseDelay: 0, stepMs: 28, maxDelay: 240, sortVisual: false }
+      );
+    }
   });
   bar.appendChild(allBtn);
   for (const s of sessions) {
@@ -8202,6 +8434,12 @@ function renderLiveSessionChips() {
         if (injectKey) injectKey.value = liveFilterKey;
       }
       applyLiveFilter();
+      if (typeof window.staggerRevealCards === 'function') {
+        window.staggerRevealCards(
+          Array.from(document.querySelectorAll('#liveTimeline .live-turn:not([hidden])')).slice(-10),
+          { baseDelay: 0, stepMs: 28, maxDelay: 240, sortVisual: false }
+        );
+      }
     });
     bar.appendChild(btn);
   }
@@ -8815,17 +9053,23 @@ let obCurrentMode = 'ws-reverse';
 let obBridgePort = 3120;
 let obAutoRedirectDone = false;
 
-function syncObModeVisibility(mode) {
+function syncObModeVisibility(mode, { animate = false } = {}) {
   obCurrentMode = mode || 'ws-reverse';
   document.querySelectorAll('#obModeTabs [data-ob-mode]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.obMode === obCurrentMode);
   });
-  document.getElementById('obReverseBox').hidden = obCurrentMode !== 'ws-reverse';
-  document.getElementById('obForwardBox').hidden = obCurrentMode === 'ws-reverse';
-  document.getElementById('obHttpBox').hidden = obCurrentMode !== 'hybrid';
+  const revBox = document.getElementById('obReverseBox');
+  const fwdBox = document.getElementById('obForwardBox');
+  const httpBox = document.getElementById('obHttpBox');
+  revBox.hidden = obCurrentMode !== 'ws-reverse';
+  fwdBox.hidden = obCurrentMode === 'ws-reverse';
+  httpBox.hidden = obCurrentMode !== 'hybrid';
   const copyOqqBtn = document.getElementById('obCopyOpenqqJsonBtn');
   if (copyOqqBtn) copyOqqBtn.hidden = !(obCurrentMode === 'ws-reverse' && String(obCurrentPresetId).startsWith('openqq'));
   updateObReverseUrlPreview();
+  if (animate && typeof window.staggerRevealCards === 'function') {
+    window.staggerRevealCards([revBox, fwdBox, httpBox].filter((b) => b && !b.hidden), { baseDelay: 0, stepMs: 45, sortVisual: false });
+  }
 }
 
 function updateObReverseUrlPreview() {
@@ -8834,7 +9078,7 @@ function updateObReverseUrlPreview() {
   document.getElementById('obReverseUrlText').textContent = `ws://127.0.0.1:${obBridgePort}${normPath}`;
 }
 
-function renderObGuide(preset) {
+function renderObGuide(preset, { animate = false } = {}) {
   if (!preset) return;
   document.getElementById('obGuideTitle').textContent = `📖 ${preset.title} · 配置步骤`;
   const ol = document.getElementById('obGuideSteps');
@@ -8844,6 +9088,10 @@ function renderObGuide(preset) {
     const li = document.createElement('li');
     li.textContent = String(step).replaceAll('ws://127.0.0.1:3100/onebot/v11/ws', revUrl).replaceAll('ws://127.0.0.1:3120/onebot/v11/ws', revUrl).replaceAll('Port 设为 3100', `Port 设为 ${obBridgePort}`);
     ol.appendChild(li);
+  }
+  if (animate && typeof window.staggerRevealCards === 'function') {
+    if (typeof window.animateSubPanel === 'function') window.animateSubPanel(document.getElementById('obGuideBox'));
+    window.staggerRevealCards(ol.querySelectorAll('li'), { baseDelay: 25, stepMs: 36, sortVisual: false });
   }
 }
 
@@ -8861,9 +9109,9 @@ function renderObPresets() {
       document.getElementById('obWsUrl').value = p.wsUrl || 'ws://127.0.0.1:3001';
       document.getElementById('obHttpUrl').value = p.httpUrl || '';
       document.getElementById('obReversePath').value = p.reversePath || '/onebot/v11/ws';
-      syncObModeVisibility(p.mode);
+      syncObModeVisibility(p.mode, { animate: true });
       renderObPresets();
-      renderObGuide(p);
+      renderObGuide(p, { animate: true });
     });
     grid.appendChild(btn);
   }
@@ -8934,7 +9182,7 @@ async function loadOnboardingConfig() {
 }
 
 document.querySelectorAll('#obModeTabs [data-ob-mode]').forEach((btn) => {
-  btn.addEventListener('click', () => syncObModeVisibility(btn.dataset.obMode));
+  btn.addEventListener('click', () => syncObModeVisibility(btn.dataset.obMode, { animate: true }));
 });
 document.getElementById('obReversePath').addEventListener('input', () => {
   updateObReverseUrlPreview();
@@ -9117,7 +9365,11 @@ function renderAgyEngineBadge(agyInfo) {
 
 document.getElementById('obAgyBackendMode').addEventListener('change', function () {
   const cliRow = document.getElementById('obCliPathRow');
-  if (cliRow) cliRow.hidden = this.value !== 'agy-cli';
+  if (cliRow) {
+    const show = this.value === 'agy-cli';
+    cliRow.hidden = !show;
+    if (show && typeof window.animateSubPanel === 'function') window.animateSubPanel(cliRow);
+  }
 });
 
 document.getElementById('obSaveAgyBinBtn').addEventListener('click', async function () {
