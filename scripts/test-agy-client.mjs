@@ -18,6 +18,7 @@ import {
   discoverClientLanguageServer,
   executeClientLsTurn,
   extractConversationId,
+  formatCascadeErrorMessage,
   parseAvailableModelsFromError,
   registerCatClientConversation,
   resolveCompatibleClientLsModel,
@@ -976,6 +977,14 @@ process.stdin.on('end', () => {
       parseAvailableModelsFromError('invalid_argument: unknown model "foo"; available models: gemini-3-flash, gemini-3.1-pro-high, gemini-pro-orchestrator-argon (error ID: 123)'),
       ['gemini-3-flash', 'gemini-3.1-pro-high']
     );
+    assert.equal(
+      formatCascadeErrorMessage({
+        userErrorMessage: 'Agent execution terminated due to error.',
+        shortError: 'failed to construct executor: plan model not specified',
+        errorCode: 2,
+      }),
+      'Agent execution terminated due to error. (failed to construct executor: plan model not specified) [code=2]'
+    );
 
     // 2. End-to-end resilience: fake port 59999 returns HTTP 200 HTML; real port 58888 returns HTTP 200 {} on CreateConversation -> falls back to StartCascade + GetCascadeTrajectory!
     const fakeHome2 = path.join(tmpDir, 'fake-home-resilience');
@@ -1019,6 +1028,15 @@ process.stdin.on('end', () => {
       if (method === 'LanguageServerService/GetWorkspaceInfos') {
         return jsonRes({ homeDirPath: fakeHome2 });
       }
+      if (method === 'LanguageServerService/GetCascadeModelConfigData') {
+        return jsonRes({
+          defaultOverrideModelConfig: { modelOrAlias: { model: 'MODEL_PLACEHOLDER_PUBLIC_DEFAULT' } },
+          clientModelConfigs: [
+            { label: 'Gemini 3.1 Pro (Medium)', modelId: 'gemini-3.1-pro-medium', modelOrAlias: { model: 'MODEL_PLACEHOLDER_PUBLIC_PRO' } },
+            { label: 'Gemini 3 Flash', modelId: 'gemini-3-flash', modelOrAlias: { model: 'MODEL_PLACEHOLDER_PUBLIC_FLASH' } },
+          ],
+        });
+      }
       if (method === 'ConversationService/CreateConversation') {
         // Exact reproduction of user bug report: HTTP 200 OK with empty object (no conversation.id)!
         return jsonRes({});
@@ -1027,6 +1045,9 @@ process.stdin.on('end', () => {
         return jsonRes({ cascadeId: 'fallback-cascade-777' });
       }
       if (method === 'LanguageServerService/SendUserCascadeMessage') {
+        if (!body?.cascadeConfig?.plannerConfig?.requestedModel?.model) {
+          throw new Error('SendUserCascadeMessage MUST pass cascadeConfig.plannerConfig.requestedModel on StartCascade!');
+        }
         trajPollCount = 0;
         return jsonRes({});
       }
@@ -1084,15 +1105,17 @@ process.stdin.on('end', () => {
     assert.equal(ep?.address, '127.0.0.1:58888', 'Must reject HTTP-200 HTML fake port 59999 and select real LS 58888');
 
     const seenCalls = [];
+    const diagLogs = [];
     const turnOut = await executeClientLsTurn({
       workspaceDir: tmpDir,
       stateDir: path.join(tmpDir, 'resilience-state'),
       sessionKey: 'private:12345',
-      model: 'gemini-3.8-flash-medium',
+      model: 'gemini-4-hydrogen-medium',
       promptText: '111',
       fetchImpl: mockResilientFetch,
       homeDir: fakeHome2,
       pollIntervalMs: 20,
+      log: (m) => diagLogs.push(m),
       onToolCall: (_step, name, info) => seenCalls.push({ name, info }),
     });
 
@@ -1102,6 +1125,9 @@ process.stdin.on('end', () => {
     assert.equal(seenCalls[0].info.parameters.ToolName, 'qq_send_message');
     assert.equal(turnOut.usage.input_tokens, 1050);
     assert.equal(turnOut.usage.output_tokens, 40);
+    assert.ok(diagLogs.some((l) => l.includes('StartCascade')), 'Must log Stage 1 -> Stage 2 fallback diagnostics to bridge.log');
+    const sendCall = calledMethods.find((c) => c.method === 'LanguageServerService/SendUserCascadeMessage');
+    assert.deepEqual(sendCall?.body?.cascadeConfig?.plannerConfig?.requestedModel, { model: 'MODEL_PLACEHOLDER_PUBLIC_PRO' });
   });
 
   console.log(`\nAll ${passed} agy-client tests passed!`);

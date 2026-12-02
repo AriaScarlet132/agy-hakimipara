@@ -1654,6 +1654,7 @@ export class AgyApiClient {
         turnState,
         fetchImpl: this._fetch,
         homeDir: this._homeDir,
+        log: this.log,
         onConversationId: maybeUpdateConvId,
         onInit: ({ conversationId, model: initModel }) => {
           this._emitLive({

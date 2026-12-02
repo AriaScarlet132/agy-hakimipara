@@ -24,6 +24,7 @@ let cachedAt = 0;
 const ENDPOINT_TTL_MS = 15_000;
 
 let cachedProbedModels = null;
+let cachedDefaultModelOrAlias = null;
 let cachedProbedAddress = '';
 let cachedProbedAt = 0;
 const PROBED_MODELS_TTL_MS = 5 * 60_000;
@@ -212,16 +213,27 @@ export function resolveCompatibleClientLsModel(requestedModel, availableIds = []
   return wantHighTier ? 'pro' : 'flash';
 }
 
-/**
- * 纯只读探测运行中客户端真实支持的模型列表（通过 GetCascadeModelConfigData，零创建会话副作用）。
- */
-export async function probeClientLsAvailableModels({ force = false, fetchImpl = fetch, homeDir = os.homedir() } = {}) {
-  const endpoint = await discoverClientLanguageServer({ force, fetchImpl, homeDir });
-  if (!endpoint) return [];
+function slugifyModelLabel(label) {
+  return String(label || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\(\[（【]\s*(low|medium|high|xhigh|max)\s*[\)\]）】]/gi, '-$1')
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
 
+/**
+ * 纯只读获取并缓存运行中客户端的模型配置表（含底层 SendUserCascadeMessage 必需的 modelOrAlias）。
+ */
+async function fetchClientCascadeModelCatalog(endpoint, { force = false, fetchImpl = fetch } = {}) {
+  if (!endpoint) return { models: [], defaultModelOrAlias: null };
   const now = Date.now();
   if (!force && cachedProbedModels && cachedProbedAddress === endpoint.address && (now - cachedProbedAt) < PROBED_MODELS_TTL_MS) {
-    return cachedProbedModels.map((m) => ({ ...m }));
+    return {
+      models: cachedProbedModels.map((m) => ({ ...m })),
+      defaultModelOrAlias: cachedDefaultModelOrAlias,
+    };
   }
 
   try {
@@ -233,26 +245,93 @@ export async function probeClientLsAvailableModels({ force = false, fetchImpl = 
       fetchImpl
     );
     const list = Array.isArray(cfg?.clientModelConfigs) ? cfg.clientModelConfigs : [];
+    const defaultMoa = (cfg?.defaultOverrideModelConfig?.modelOrAlias && typeof cfg.defaultOverrideModelConfig.modelOrAlias === 'object')
+      ? cfg.defaultOverrideModelConfig.modelOrAlias
+      : null;
     const seen = new Set();
     const models = [];
     for (const item of list) {
-      const id = String(item?.modelId || '').trim();
-      if (!id || !/^[A-Za-z0-9._:/-]+$/.test(id)) continue;
-      if (id.toLowerCase() === 'gemini-pro-orchestrator-argon') continue;
-      if (/-tiered-(?:low|medium|high|xhigh|max)$/i.test(id)) continue;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      const name = String(item?.label || '').trim() || formatClientModelDisplayName(id);
-      models.push({ id, name });
+      const label = String(item?.label || '').trim();
+      const rawId = String(item?.modelId || '').trim() || slugifyModelLabel(label);
+      if (!rawId || !/^[A-Za-z0-9._:/-]+$/.test(rawId)) continue;
+      if (rawId.toLowerCase() === 'gemini-pro-orchestrator-argon') continue;
+      if (/-tiered-(?:low|medium|high|xhigh|max)$/i.test(rawId)) continue;
+      if (seen.has(rawId)) continue;
+      seen.add(rawId);
+      const name = label || formatClientModelDisplayName(rawId);
+      const modelOrAlias = (item?.modelOrAlias && typeof item.modelOrAlias === 'object') ? item.modelOrAlias : null;
+      models.push({ id: rawId, name, modelOrAlias });
     }
-    if (models.length > 0) {
+    if (models.length > 0 || defaultMoa) {
       cachedProbedModels = models;
+      cachedDefaultModelOrAlias = defaultMoa || models.find((m) => m.modelOrAlias)?.modelOrAlias || null;
       cachedProbedAddress = endpoint.address;
       cachedProbedAt = Date.now();
-      return models.map((m) => ({ ...m }));
+      return {
+        models: models.map((m) => ({ ...m })),
+        defaultModelOrAlias: cachedDefaultModelOrAlias,
+      };
     }
   } catch {}
-  return [];
+  return { models: [], defaultModelOrAlias: null };
+}
+
+/**
+ * 为底层 SendUserCascadeMessage 解析客户端合法的 CascadeConfig（包含 plannerConfig.requestedModel）。
+ * 解决 StartCascade 创建的新会话因未指定 plan_model 立即报 `Agent execution terminated due to error` 的问题。
+ */
+export async function buildCascadeConfigForModel(endpoint, requestedModel, { fetchImpl = fetch } = {}) {
+  const { models, defaultModelOrAlias } = await fetchClientCascadeModelCatalog(endpoint, { force: false, fetchImpl });
+  const req = String(requestedModel || '').trim().toLowerCase();
+  let chosen = null;
+
+  if (models.length > 0) {
+    // 1. 精确 ID 或归一化 slug 匹配
+    chosen = models.find((m) => m.id.toLowerCase() === req || slugifyModelLabel(m.name) === req) || null;
+
+    // 2. 兼容旧默认 gemini-3.8-flash-medium / 通用 flash / pro 别名及跨账号家族匹配
+    if (!chosen && (req === 'flash' || req.includes('flash'))) {
+      chosen = models.find((m) => /flash/i.test(m.id) && !/lite/i.test(m.id) && m.modelOrAlias)
+        || models.find((m) => /flash/i.test(m.id) && m.modelOrAlias)
+        || null;
+    }
+    if (!chosen && req.includes('opus')) {
+      chosen = models.find((m) => /opus/i.test(m.id) && m.modelOrAlias) || null;
+    }
+    if (!chosen && req.includes('sonnet')) {
+      chosen = models.find((m) => /sonnet/i.test(m.id) && m.modelOrAlias) || null;
+    }
+    if (!chosen && /(?:pro|neon|carbon|hydrogen|orchestrator)/i.test(req)) {
+      const effMatch = req.match(/-(low|medium|high|xhigh|max)$/);
+      const wantEff = effMatch ? effMatch[1] : 'medium';
+      chosen = models.find((m) => m.id.toLowerCase().endsWith(`-${wantEff}`) && /gemini/i.test(m.id) && m.modelOrAlias)
+        || models.find((m) => /(?:pro|neon|carbon)/i.test(m.id) && m.modelOrAlias)
+        || null;
+    }
+  }
+
+  const moa = chosen?.modelOrAlias || defaultModelOrAlias || models.find((m) => m.modelOrAlias)?.modelOrAlias || null;
+  if (!moa) return null;
+
+  return {
+    resolvedModelId: chosen?.id || requestedModel || 'default',
+    cascadeConfig: {
+      plannerConfig: {
+        conversational: { agenticMode: true },
+        requestedModel: moa,
+      },
+    },
+  };
+}
+
+/**
+ * 纯只读探测运行中客户端真实支持的模型列表（通过 GetCascadeModelConfigData，零创建会话副作用）。
+ */
+export async function probeClientLsAvailableModels({ force = false, fetchImpl = fetch, homeDir = os.homedir() } = {}) {
+  const endpoint = await discoverClientLanguageServer({ force, fetchImpl, homeDir });
+  if (!endpoint) return [];
+  const { models } = await fetchClientCascadeModelCatalog(endpoint, { force, fetchImpl });
+  return models.map(({ id, name }) => ({ id, name }));
 }
 
 /**
@@ -475,9 +554,7 @@ function convertTrajectoryStepsToEntries(steps) {
       });
     } else if (rawType === 'CORTEX_STEP_TYPE_ERROR_MESSAGE') {
       const errObj = step.errorMessage?.error || step.errorMessage || step.error || {};
-      const msg = typeof errObj === 'string'
-        ? errObj
-        : String(errObj.userErrorMessage || errObj.message || errObj.shortError || '');
+      const msg = formatCascadeErrorMessage(errObj);
       entries.push({
         type: 'ERROR_MESSAGE',
         step_index: idx,
@@ -500,6 +577,27 @@ function convertTrajectoryStepsToEntries(steps) {
     }
   }
   return entries;
+}
+
+export function formatCascadeErrorMessage(errInput) {
+  if (!errInput) return '';
+  if (typeof errInput === 'string') return errInput.trim();
+  const errObj = errInput?.error && typeof errInput.error === 'object' ? errInput.error : errInput;
+  const userMsg = String(errObj?.userErrorMessage || '').trim();
+  const detailMsg = String(
+    errObj?.shortError
+    || errObj?.modelErrorMessage
+    || errObj?.message
+    || (typeof errObj?.fullError === 'string' ? errObj.fullError.split('\n')[0] : '')
+    || ''
+  ).trim();
+  const codeSuffix = errObj?.errorCode !== undefined && errObj?.errorCode !== null && errObj?.errorCode !== 0
+    ? ` [code=${errObj.errorCode}]`
+    : '';
+  if (detailMsg && userMsg && detailMsg !== userMsg && !userMsg.includes(detailMsg)) {
+    return `${userMsg} (${detailMsg})${codeSuffix}`;
+  }
+  return `${detailMsg || userMsg}${codeSuffix}`.trim();
 }
 
 function mapCascadeRunStatus(cascadeStatus) {
@@ -549,6 +647,7 @@ async function createClientConversationWithFallback({
   stateDir,
   fetchImpl,
   homeDir,
+  log = () => {},
 }) {
   let activeEndpoint = endpoint;
   const knownModels = (cachedProbedModels && cachedProbedAddress === activeEndpoint.address)
@@ -614,7 +713,12 @@ async function createClientConversationWithFallback({
     }
   }
 
-  // Stage 2: 全版本底层回退 StartCascade + SendUserCascadeMessage
+  // Stage 2: 全版本底层回退 StartCascade + SendUserCascadeMessage（必须携带 plannerConfig.requestedModel，否则会报 plan model not specified）
+  if (diagNotes.length > 0) {
+    log(`[client-ls] CreateConversation 未就绪 (${diagNotes.join('；')})，切换 StartCascade 底层通道…`);
+  }
+  const resolvedCascadeCfg = await buildCascadeConfigForModel(activeEndpoint, requestedModel, { fetchImpl });
+
   for (const srcEnum of ['CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT', 'CORTEX_TRAJECTORY_SOURCE_IDE']) {
     try {
       const started = await callClientLsRpc(
@@ -638,11 +742,14 @@ async function createClientConversationWithFallback({
         {
           cascadeId: casId,
           items: [{ text: firstTurnText }],
+          ...(resolvedCascadeCfg?.cascadeConfig ? { cascadeConfig: resolvedCascadeCfg.cascadeConfig } : {}),
         },
         20_000,
         fetchImpl
       );
-      return { convId: casId, endpoint: activeEndpoint, effectiveModel: targetModel || requestedModel || 'flash', usedStartCascade: true };
+      const effModel = resolvedCascadeCfg?.resolvedModelId || targetModel || requestedModel || 'flash';
+      log(`[client-ls] StartCascade 会话已建立: id=${casId}, model=${effModel}`);
+      return { convId: casId, endpoint: activeEndpoint, effectiveModel: effModel, usedStartCascade: true };
     } catch (casErr) {
       diagNotes.push(`StartCascade(${srcEnum}) 失败: ${String(casErr?.message || casErr).slice(0, 140)}`);
     }
@@ -676,6 +783,7 @@ export async function executeClientLsTurn({
   fetchImpl = fetch,
   homeDir = os.homedir(),
   pollIntervalMs = 220,
+  log = () => {},
 }) {
   let endpoint = await discoverClientLanguageServer({ force: false, fetchImpl, homeDir });
   if (!endpoint) {
@@ -690,7 +798,7 @@ export async function executeClientLsTurn({
   let baselineTrajSteps = 0;
   let effectiveModel = model || 'flash';
 
-  // 若已有 conversationId，先读取当前 transcript 行数作为本轮增量起点，并发送续聊消息
+  // 若已有 conversationId，先读取当前 transcript 行数作为本轮增量起点，并发送续聊消息（附带 cascadeConfig 确保未设模型的旧会话自愈与热切换模型即时生效）
   if (convId) {
     registerCatClientConversation(stateDir, convId);
     baselineCount = readTranscriptEntries(convId, homeDir).length;
@@ -706,6 +814,10 @@ export async function executeClientLsTurn({
         baselineTrajSteps = convertTrajectoryStepsToEntries(preTraj?.trajectory?.steps).length;
       } catch {}
     }
+    const followUpCascadeCfg = await buildCascadeConfigForModel(endpoint, model, { fetchImpl });
+    if (followUpCascadeCfg?.resolvedModelId) {
+      effectiveModel = followUpCascadeCfg.resolvedModelId;
+    }
     try {
       await callClientLsRpc(
         endpoint,
@@ -713,6 +825,7 @@ export async function executeClientLsTurn({
         {
           cascadeId: convId,
           items: [{ text: buildFollowUpEnvelope(promptText) }],
+          ...(followUpCascadeCfg?.cascadeConfig ? { cascadeConfig: followUpCascadeCfg.cascadeConfig } : {}),
         },
         20_000,
         fetchImpl
@@ -741,6 +854,7 @@ export async function executeClientLsTurn({
       stateDir,
       fetchImpl,
       homeDir,
+      log,
     });
     convId = bootstrap.convId;
     endpoint = bootstrap.endpoint;
@@ -861,7 +975,7 @@ export async function executeClientLsTurn({
           }, isError);
         }
       } else if (type === 'ERROR_MESSAGE') {
-        const errMsg = String(entry?.error || entry?.content || '').trim();
+        const errMsg = formatCascadeErrorMessage(entry?.error || entry?.content || entry);
         if (errMsg) {
           lastSystemError = errMsg;
         }
