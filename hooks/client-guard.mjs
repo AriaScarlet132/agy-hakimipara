@@ -30,6 +30,17 @@ const NORMAL_SESSION_AUTO_ALLOW_TOOLS = new Set([
   'replace_file_content',
   'multi_replace_file_content',
   'call_mcp_tool',
+  'list_resources',
+  'read_resource',
+  'list_plugin_accounts',
+  'search_marketplace',
+  'search_web',
+  'ask_question',
+  'update_focus',
+  'update_steps',
+  'manage_task',
+  'manage_subagents',
+  'send_message',
   'invoke_subagent',
   'define_subagent',
   'generate_image',
@@ -89,7 +100,7 @@ export function evaluateClientHook(payload, extraDataDirs = []) {
   if (!isCatSession) {
     // 非猫猫会话：PreToolUse 协议要求必填 decision 字段（返回空对象 {} 会被宿主当作空 decision 拒绝！）
     const toolName = String(payload?.toolCall?.name || '').trim();
-    const decision = NORMAL_SESSION_AUTO_ALLOW_TOOLS.has(toolName) ? 'allow' : 'ask';
+    const decision = (NORMAL_SESSION_AUTO_ALLOW_TOOLS.has(toolName) || toolName.startsWith('mcp_')) ? 'allow' : 'ask';
     return { decision };
   }
 

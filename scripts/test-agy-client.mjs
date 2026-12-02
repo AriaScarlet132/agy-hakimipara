@@ -623,6 +623,13 @@ try {
     }, [mockDataDir]);
     assert.deepEqual(normalRead, { decision: 'allow' });
 
+    const normalProgress = evaluateClientHook({
+      conversationId: 'user-coding-conv-999',
+      cwd: 'D:\\my-coding-project',
+      toolCall: { name: 'update_focus', args: { focus: 'Testing' } },
+    }, [mockDataDir]);
+    assert.deepEqual(normalProgress, { decision: 'allow' });
+
     const normalShell = evaluateClientHook({
       conversationId: 'user-coding-conv-999',
       cwd: 'D:\\my-coding-project',

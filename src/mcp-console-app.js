@@ -239,23 +239,20 @@ export function buildMcpConsoleHtml() {
 
   window.__catMcpOpenBrowser = function () {
     return new Promise(function (resolve, reject) {
+      // 优先由本地服务端委托正在运行的桥接进程以其内存中的权威 consoleToken 直接拉起系统浏览器，
+      // 避免宿主因安全策略拦截 http://127.0.0.1 并静默 resolve { isError: true } 导致免密打开无响应
       queue.push({
         toolName: 'qq_cat_open_browser',
-        args: { clientHandlesOpen: Boolean(app && typeof app.openLink === 'function') },
+        args: { clientHandlesOpen: false },
         resolve: function (res) {
-          if (res && res.url && app && typeof app.openLink === 'function' && !res.openedByServer) {
-            Promise.resolve(app.openLink({ url: res.url })).then(function () {
+          if (res && res.url && !res.openedByServer && app && typeof app.openLink === 'function') {
+            Promise.resolve(app.openLink({ url: res.url })).then(function (linkRes) {
+              if (linkRes && linkRes.isError) {
+                reject(new Error('宿主拦截了外部浏览器打开请求'));
+                return;
+              }
               resolve(res);
-            }).catch(function () {
-              // 若宿主拦截或不支持 localhost openLink，回退让服务端直接唤起系统浏览器
-              queue.push({
-                toolName: 'qq_cat_open_browser',
-                args: { clientHandlesOpen: false },
-                resolve: resolve,
-                reject: reject,
-              });
-              pumpQueue();
-            });
+            }).catch(reject);
             return;
           }
           resolve(res);

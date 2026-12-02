@@ -5847,7 +5847,9 @@ function syncResolvedModelInputs() {
     const varKeys = Object.keys(fam.variants);
     if (varKeys.length > 0) {
       if (!fam.variants[finalEffort]) {
-        const order = ['medium', 'high', 'low', 'xhigh', 'max'];
+        const order = (finalEffort === 'max' || finalEffort === 'xhigh')
+          ? ['xhigh', 'high', 'medium', 'low', 'max']
+          : (finalEffort === 'low' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['medium', 'high', 'low', 'xhigh', 'max']);
         finalEffort = order.find((k) => Boolean(fam.variants[k])) || varKeys[0];
         msSelectedEffort = finalEffort;
       }
@@ -6138,10 +6140,8 @@ function syncLiquidEffortThumb({ immediate = false } = {}) {
   const thumb = track && track.querySelector(':scope > .ms-lg-thumb');
   const activePill = track && track.querySelector('button.ms-effort-pill.is-selected');
   if (!track || !thumb || !activePill) return;
-  if (track.offsetParent === null || activePill.offsetWidth === 0) {
-    requestAnimationFrame(() => syncLiquidEffortThumb({ immediate: true }));
-    return;
-  }
+  // 页面处于其他导航视图（hidden）时直接退出，由 ResizeObserver 与 setConsolePage('overview') 在重新可见时单次校准，严禁挂载递归 rAF
+  if (track.offsetParent === null || activePill.offsetWidth === 0) return;
 
   const nx = activePill.offsetLeft;
   const ny = activePill.offsetTop;
@@ -6188,39 +6188,56 @@ function syncLiquidEffortThumb({ immediate = false } = {}) {
 
     const updateDragAt = (clientX, clientY) => {
       const tr = track.getBoundingClientRect();
-      const relX = clientX - tr.left;
-      const relY = clientY - tr.top;
+      const scaleX = track.offsetWidth > 0 ? tr.width / track.offsetWidth : 1;
+      const scaleY = track.offsetHeight > 0 ? tr.height / track.offsetHeight : 1;
+      const relX = (clientX - tr.left) / (scaleX || 1);
+      const relY = (clientY - tr.top) / (scaleY || 1);
 
-      // 找到离指针最近的可用档位用于实时吸附高亮，同时让水滴滑块连续跟手平移（越过禁用区带 0.2 倍橡皮筋阻尼）
-      let nearest = enabledPills[0];
-      let minDist = Infinity;
-      let minLeft = Infinity;
-      let maxRight = -Infinity;
+      // 1. 先按指针 Y 坐标锁定最近的可用行（兼容窄屏 <= 680px 侧边栏 2x2 双行网格，防止滑入右侧禁用格时跨行跳回上一行）
+      let bestRowTop = enabledPills[0].offsetTop;
+      let minRowDistY = Infinity;
       for (const p of enabledPills) {
-        const cx = p.offsetLeft + p.offsetWidth * 0.5;
         const cy = p.offsetTop + p.offsetHeight * 0.5;
-        const d = Math.hypot(relX - cx, relY - cy);
-        if (d < minDist) {
-          minDist = d;
+        const dy = Math.abs(relY - cy);
+        if (dy < minRowDistY) {
+          minRowDistY = dy;
+          bestRowTop = p.offsetTop;
+        }
+      }
+      const rowPills = enabledPills.filter((p) => Math.abs(p.offsetTop - bestRowTop) <= 10);
+      const candidates = rowPills.length > 0 ? rowPills : enabledPills;
+
+      // 2. 在当前行可用档位内匹配水平最近项，并按当前行的可用区间施加 0.2x 橡皮筋越界阻尼
+      let nearest = candidates[0];
+      let minDistX = Infinity;
+      let rowMinLeft = Infinity;
+      let rowMaxRight = -Infinity;
+      for (const p of candidates) {
+        const cx = p.offsetLeft + p.offsetWidth * 0.5;
+        const dx = Math.abs(relX - cx);
+        if (dx < minDistX) {
+          minDistX = dx;
           nearest = p;
         }
-        if (p.offsetLeft < minLeft) minLeft = p.offsetLeft;
-        if (p.offsetLeft + p.offsetWidth > maxRight) maxRight = p.offsetLeft + p.offsetWidth;
+        if (p.offsetLeft < rowMinLeft) rowMinLeft = p.offsetLeft;
+        if (p.offsetLeft + p.offsetWidth > rowMaxRight) rowMaxRight = p.offsetLeft + p.offsetWidth;
       }
 
       const targetW = nearest.offsetWidth;
       const targetH = nearest.offsetHeight;
       const rawLeft = relX - targetW * 0.5;
-      const maxAllowedLeft = Math.max(minLeft, maxRight - targetW);
+      const maxAllowedLeft = Math.max(rowMinLeft, rowMaxRight - targetW);
       let clampedLeft = rawLeft;
-      if (rawLeft < minLeft) {
-        clampedLeft = minLeft - (minLeft - rawLeft) * 0.2;
+      if (rawLeft < rowMinLeft) {
+        clampedLeft = rowMinLeft - (rowMinLeft - rawLeft) * 0.2;
       } else if (rawLeft > maxAllowedLeft) {
         clampedLeft = maxAllowedLeft + (rawLeft - maxAllowedLeft) * 0.2;
       }
+      const nearestCenterY = nearest.offsetTop + targetH * 0.5;
+      const dampedTop = nearest.offsetTop + Math.max(-5, Math.min(5, (relY - nearestCenterY) * 0.14));
 
       __lgSlider.tx = clampedLeft;
-      __lgSlider.ty = nearest.offsetTop;
+      __lgSlider.ty = dampedTop;
       __lgSlider.tw = targetW;
       __lgSlider.th = targetH;
       wakeLiquidEffortThumb();
@@ -8124,6 +8141,7 @@ function setConsolePage(page, { updateHash = true, focus = false, target = '' } 
   closeConsoleSearch();
   // 触发当前页面所有顶层卡片与二级子卡片波浪式交错缓出弹出
   triggerPageCardCascade(page);
+  if (page === 'overview') requestAnimationFrame(() => syncLiquidEffortThumb({ immediate: true }));
   if (page === 'slang') requestAnimationFrame(syncSlangTabIndicator);
   // 语音库按需加载：进入二代仿真页时才探测（避免每次开控制台都压网关）。
   if (page === 'social-v2' && typeof loadVoiceLibrary === 'function') loadVoiceLibrary();
@@ -11047,10 +11065,13 @@ document.addEventListener('visibilitychange', () => {
   var uLnDark    = gl.getUniformLocation(progLens, 'uDark');
 
   var startT = performance.now();
+  var lastGlDraw = 0;
 
   function renderFrame(now) {
     requestAnimationFrame(renderFrame);
     if (document.hidden) return;
+    if (now - lastGlDraw < 15.2) return;
+    lastGlDraw = now;
     syncCanvasSize();
 
     var isDark = document.documentElement.dataset.theme === 'dark' ? 1.0 : 0.0;
