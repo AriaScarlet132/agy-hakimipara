@@ -3761,6 +3761,108 @@ button:active:not(:disabled) {
     animation: subDropdownPop 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
+  /* ── 模型与思考程度点选动效（原地平滑过渡 + 选中回弹跃动 + 斜向极光流光掠过 + 对勾弹簧绽放）── */
+  button.ms-model-card,
+  button.ms-effort-pill {
+    position: relative;
+    overflow: hidden;
+  }
+  .ms-check-dot {
+    display: inline-grid;
+    place-items: center;
+    width: 17px;
+    height: 17px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 800;
+    line-height: 1;
+    box-shadow: 0 2px 8px rgba(59, 130, 246, 0.45);
+    opacity: 0;
+    transform: scale(0.35) rotate(-25deg);
+    transition:
+      opacity 0.22s ease,
+      transform 0.38s cubic-bezier(0.32, 1.68, 0.4, 1);
+    pointer-events: none;
+    flex-shrink: 0;
+  }
+  button.ms-model-card.is-selected .ms-check-dot,
+  button.ms-effort-pill.is-selected .ms-check-dot {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+  .ms-card-top-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ms-effort-head {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  /* 选中瞬间斜向冰晶流光掠过卡片表面 */
+  button.ms-model-card::after,
+  button.ms-effort-pill::after {
+    content: "";
+    position: absolute;
+    top: -20%;
+    left: -130%;
+    width: 75%;
+    height: 140%;
+    background: linear-gradient(
+      105deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.04) 30%,
+      rgba(255, 255, 255, 0.34) 50%,
+      rgba(147, 197, 253, 0.16) 65%,
+      transparent 100%
+    );
+    transform: skewX(-18deg);
+    pointer-events: none;
+    opacity: 0;
+  }
+  :root:not([data-theme="dark"]) button.ms-model-card::after,
+  :root:not([data-theme="dark"]) button.ms-effort-pill::after {
+    background: linear-gradient(
+      105deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.15) 30%,
+      rgba(255, 255, 255, 0.85) 50%,
+      rgba(99, 102, 241, 0.18) 65%,
+      transparent 100%
+    );
+  }
+  @keyframes msSheenSweep {
+    0% { left: -110%; opacity: 1; }
+    100% { left: 145%; opacity: 0; }
+  }
+  @keyframes msSelectBounce {
+    0% { transform: translate3d(0, 1px, 0) scale(0.962); }
+    48% { transform: translate3d(0, -3.5px, 0) scale(1.022); }
+    100% { transform: translate3d(0, 0, 0) scale(1); }
+  }
+  @keyframes msChipPulse {
+    0% { transform: scale(0.94); box-shadow: 0 0 0 0 rgba(96, 165, 250, 0.52); }
+    55% { transform: scale(1.05); box-shadow: 0 0 0 8px rgba(96, 165, 250, 0); }
+    100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(96, 165, 250, 0); }
+  }
+  html:not(.spring-reduced-motion) button.ms-model-card.is-just-selected,
+  html:not(.spring-reduced-motion) button.ms-effort-pill.is-just-selected {
+    animation: msSelectBounce 0.44s cubic-bezier(0.22, 1.32, 0.36, 1) both !important;
+  }
+  html:not(.spring-reduced-motion) button.ms-model-card.is-just-selected::after,
+  html:not(.spring-reduced-motion) button.ms-effort-pill.is-just-selected::after {
+    animation: msSheenSweep 0.58s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+  html:not(.spring-reduced-motion) .is-ms-chip-pulse {
+    animation: msChipPulse 0.52s cubic-bezier(0.22, 1.28, 0.36, 1) both;
+  }
+
 </style>
 </head>
 <body>
@@ -5595,39 +5697,79 @@ function syncResolvedModelInputs() {
   }
 }
 
-function renderModelStudioUI() {
+function pulseElementClass(el, cls = 'is-just-selected', dur = 600) {
+  if (!el || (__reducedMotionQuery && __reducedMotionQuery.matches)) return;
+  if (el.__msPulseTimer) clearTimeout(el.__msPulseTimer);
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+  el.__msPulseTimer = setTimeout(() => {
+    el.classList.remove(cls);
+    el.__msPulseTimer = null;
+  }, dur);
+}
+
+function renderModelStudioUI({ reason = 'init' } = {}) {
   const grid = document.getElementById('msModelGrid');
   const track = document.getElementById('msEffortTrack');
   const hint = document.getElementById('msEffortSupportHint');
+  const prevEl = document.getElementById('msResolvedIdPreview');
+  const beforePreview = prevEl ? prevEl.textContent : '';
   if (!grid || !track) return;
 
   syncResolvedModelInputs();
   const curFam = msFamilies.find((f) => f.baseId === msSelectedBaseId) || null;
 
-  // 1. Render Base Model Cards
-  grid.replaceChildren();
+  // 1. 原地复用或渲染基座模型卡片（点选模型时绝不销毁 DOM 节点，保留完整过渡与流光动效）
   const visibleFams = msFamilies.filter((f) => msVendorFilter === 'all' || f.vendor === msVendorFilter);
+  const existingCards = Array.from(grid.querySelectorAll('button.ms-model-card'));
+  const sameModelLayout =
+    visibleFams.length > 0 &&
+    existingCards.length === visibleFams.length &&
+    existingCards.every((el, idx) => el.dataset.baseId === visibleFams[idx].baseId);
+
   if (!visibleFams.length) {
     grid.innerHTML = '<div class="meta">该分类下暂无可选模型</div>';
+  } else if (sameModelLayout) {
+    existingCards.forEach((btn, idx) => {
+      const fam = visibleFams[idx];
+      const isSel = fam.baseId === msSelectedBaseId;
+      const wasSel = btn.classList.contains('is-selected');
+      btn.classList.toggle('is-selected', isSel);
+      btn.setAttribute('aria-checked', String(isSel));
+      if (isSel && (!wasSel || reason === 'select-model')) {
+        pulseElementClass(btn, 'is-just-selected', 620);
+      }
+    });
   } else {
+    grid.replaceChildren();
     for (const fam of visibleFams) {
       const varCount = Object.keys(fam.variants).length;
+      const isSel = fam.baseId === msSelectedBaseId;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'ms-model-card' + (fam.baseId === msSelectedBaseId ? ' is-selected' : '');
+      btn.dataset.baseId = fam.baseId;
+      btn.className = 'ms-model-card' + (isSel ? ' is-selected' : '');
       btn.setAttribute('role', 'radio');
-      btn.setAttribute('aria-checked', String(fam.baseId === msSelectedBaseId));
+      btn.setAttribute('aria-checked', String(isSel));
 
       const top = document.createElement('div');
       top.className = 'ms-card-top';
       const vTag = document.createElement('span');
       vTag.className = 'ms-vendor-tag ' + fam.vendor;
       vTag.textContent = fam.vendorLabel;
+      const rightWrap = document.createElement('span');
+      rightWrap.className = 'ms-card-top-right';
       const tHint = document.createElement('span');
       tHint.className = 'ms-tier-hint';
       const tierCount = varCount > 0 ? varCount : getStandaloneSupportedEfforts(fam).length;
       tHint.textContent = `${tierCount} 档思考可选`;
-      top.append(vTag, tHint);
+      const chk = document.createElement('span');
+      chk.className = 'ms-check-dot';
+      chk.setAttribute('aria-hidden', 'true');
+      chk.textContent = '✓';
+      rightWrap.append(tHint, chk);
+      top.append(vTag, rightWrap);
 
       const mName = document.createElement('div');
       mName.className = 'ms-model-name';
@@ -5639,49 +5781,101 @@ function renderModelStudioUI() {
 
       btn.append(top, mName, mDesc);
       btn.addEventListener('click', () => {
+        const changedModel = msSelectedBaseId !== fam.baseId;
         msSelectedBaseId = fam.baseId;
-        renderModelStudioUI();
+        renderModelStudioUI({ reason: changedModel ? 'select-model' : 'reselect-model' });
       });
       grid.appendChild(btn);
     }
   }
 
-  // 2. Render Independent Effort Track
-  track.replaceChildren();
+  // 2. 原地复用或渲染独立思考程度档位卡
   const famVarKeys = curFam ? Object.keys(curFam.variants) : [];
   const isStandaloneOnly = Boolean(curFam && famVarKeys.length === 0);
   const standaloneEfforts = curFam ? getStandaloneSupportedEfforts(curFam) : ['low', 'medium', 'high'];
   const activeSupportedKeys = isStandaloneOnly ? standaloneEfforts : famVarKeys;
 
   if (hint) {
-    hint.textContent = curFam
+    const nextHint = curFam
       ? `「${curFam.cleanName}」支持独立切换 ${activeSupportedKeys.map((k) => k.toUpperCase()).join(' / ')} 思考档位`
       : '';
+    if (hint.textContent !== nextHint) {
+      hint.textContent = nextHint;
+      if (reason === 'select-model' && typeof window.animateSubPanel === 'function') {
+        window.animateSubPanel(hint);
+      }
+    }
   }
 
-  // Max 档仅在模型自身真实具备 -max 变体时展示；Orchestrator (Neon) 支持 4 档，Orchestrator (Carbon/Argon) 支持 3 档
+  // Max 档仅在模型自身真实具备 -max 变体时展示；Orchestrator (Neon) 支持 4 档，Orchestrator (Carbon) 支持 3 档
   const effortsToRender = MS_EFFORT_DEFS.filter((def) => def.id !== 'max' || famVarKeys.includes('max'));
-  for (const def of effortsToRender) {
-    const supported = activeSupportedKeys.includes(def.id);
-    const pill = document.createElement('button');
-    pill.type = 'button';
-    const selected = msSelectedEffort === def.id && supported;
-    pill.className = 'ms-effort-pill' + (selected ? ' is-selected' : '');
-    pill.disabled = !supported;
-    pill.setAttribute('role', 'radio');
-    pill.setAttribute('aria-checked', String(selected));
+  const existingPills = Array.from(track.querySelectorAll('button.ms-effort-pill'));
+  const sameEffortLayout =
+    existingPills.length === effortsToRender.length &&
+    existingPills.every((el, idx) => el.dataset.effortId === effortsToRender[idx].id);
 
-    const st = document.createElement('strong');
-    st.textContent = `${def.icon} ${def.title}`;
-    const sm = document.createElement('small');
-    sm.textContent = supported ? def.desc : '当前基座模型未开放此档位';
-    pill.append(st, sm);
-    pill.addEventListener('click', () => {
-      if (!supported) return;
-      msSelectedEffort = def.id;
-      renderModelStudioUI();
+  if (sameEffortLayout) {
+    existingPills.forEach((pill, idx) => {
+      const def = effortsToRender[idx];
+      const supported = activeSupportedKeys.includes(def.id);
+      const selected = msSelectedEffort === def.id && supported;
+      const wasSel = pill.classList.contains('is-selected');
+      pill.classList.toggle('is-selected', selected);
+      pill.disabled = !supported;
+      pill.setAttribute('aria-checked', String(selected));
+      const sm = pill.querySelector('small');
+      if (sm) sm.textContent = supported ? def.desc : '当前基座模型未开放此档位';
+      if (selected && (!wasSel || reason === 'select-effort')) {
+        pulseElementClass(pill, 'is-just-selected', 620);
+      }
     });
-    track.appendChild(pill);
+  } else {
+    track.replaceChildren();
+    for (const def of effortsToRender) {
+      const supported = activeSupportedKeys.includes(def.id);
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.dataset.effortId = def.id;
+      const selected = msSelectedEffort === def.id && supported;
+      pill.className = 'ms-effort-pill' + (selected ? ' is-selected' : '');
+      pill.disabled = !supported;
+      pill.setAttribute('role', 'radio');
+      pill.setAttribute('aria-checked', String(selected));
+
+      const head = document.createElement('div');
+      head.className = 'ms-effort-head';
+      const st = document.createElement('strong');
+      st.textContent = `${def.icon} ${def.title}`;
+      const chk = document.createElement('span');
+      chk.className = 'ms-check-dot';
+      chk.setAttribute('aria-hidden', 'true');
+      chk.textContent = '✓';
+      head.append(st, chk);
+
+      const sm = document.createElement('small');
+      sm.textContent = supported ? def.desc : '当前基座模型未开放此档位';
+      pill.append(head, sm);
+      pill.addEventListener('click', () => {
+        const curSupported = !pill.disabled;
+        if (!curSupported) return;
+        msSelectedEffort = def.id;
+        renderModelStudioUI({ reason: 'select-effort' });
+      });
+      track.appendChild(pill);
+    }
+  }
+
+  // 当切换基座大模型时，第 ② 步思考程度档位卡依次波浪式轻盈缓出呼应
+  if (reason === 'select-model' && typeof window.staggerRevealCards === 'function') {
+    window.staggerRevealCards(track.querySelectorAll('button.ms-effort-pill'), {
+      baseDelay: 0,
+      stepMs: 32,
+      maxDelay: 180,
+      sortVisual: false,
+    });
+  }
+  if ((reason === 'select-model' || reason === 'select-effort') && prevEl && prevEl.textContent !== beforePreview) {
+    if (typeof window.animateSubPanel === 'function') window.animateSubPanel(prevEl);
   }
 }
 
@@ -6000,6 +6194,8 @@ document.getElementById('dshEffortSave').addEventListener('click', async functio
       updateLiveModelChip(savedModel, r.reasoningEffort || effort);
       if (typeof showConsoleToast === 'function') showConsoleToast(`模型已切换为 ${savedModel}`);
       await refreshDshModel(false, { keepMsg: true });
+      pulseElementClass(document.getElementById('dshModelText'), 'is-ms-chip-pulse', 600);
+      pulseElementClass(document.getElementById('msActiveEffortChip'), 'is-ms-chip-pulse', 600);
       refresh();
     } else {
       msg.textContent = '❌ ' + (r.error || '保存失败');
