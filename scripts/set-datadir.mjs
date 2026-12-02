@@ -20,7 +20,7 @@ if (!rawArg) {
   process.exit(0);
 }
 
-const pointerFile = path.join(os.homedir(), '.gemini', 'antigravity-qq-cat-datadir.json');
+const pointerFile = path.join(os.homedir(), '.gemini', 'agy-hakimipara-datadir.json');
 
 if (rawArg === '--reset') {
   try { fs.unlinkSync(pointerFile); } catch {}

@@ -3,13 +3,13 @@
  * QQ 猫猫工作区与客户端会话 PreToolUse 安全守卫（fail-closed）
  *
  * 仅放行：
- * 1. QQ OneBot 聊天与安全搜索 MCP 工具（onebot / onebot-host / web-search-safe，含 qq-cat-runtime_ 与 antigravity-qq-cat_ 前缀）
+ * 1. OneBot 聊天与安全搜索 MCP 工具（onebot / onebot-host / web-search-safe，含 qq-cat-runtime_ 与 agy-hakimipara_ 前缀）
  * 2. 只读联网搜索与回合控制内置工具（search_web / finish / wait）
  * 3. 内置生图工具（generate_image / image-generator 子代理）
  * 4. view_file / read_file 仅限读取 .gemini/{antigravity,antigravity-cli,antigravity-ide}/mcp/ 白名单 schema 或当前会话媒体图片
  *
  * 其余任何本机命令执行、文件读写、浏览器操控、子代理调度一律硬拒绝（deny），
- * 防止 QQ 群聊中的提示词注入操控宿主机。
+ * 防止群聊中的提示词注入操控宿主机。
  */
 
 import fs from 'node:fs';
@@ -24,9 +24,9 @@ const ALLOWED_MCP_SERVERS = new Set([
   'qq-cat-runtime_onebot',
   'qq-cat-runtime_onebot-host',
   'qq-cat-runtime_web-search-safe',
-  'antigravity-qq-cat_onebot',
-  'antigravity-qq-cat_onebot-host',
-  'antigravity-qq-cat_web-search-safe',
+  'agy-hakimipara_onebot',
+  'agy-hakimipara_onebot-host',
+  'agy-hakimipara_web-search-safe',
 ]);
 
 const ALLOWED_TOOL_PREFIXES = [
@@ -42,12 +42,12 @@ const ALLOWED_TOOL_PREFIXES = [
   'mcp__qq-cat-runtime_onebot-host__',
   'mcp_qq-cat-runtime_web-search-safe_',
   'mcp__qq-cat-runtime_web-search-safe__',
-  'mcp_antigravity-qq-cat_onebot_',
-  'mcp__antigravity-qq-cat_onebot__',
-  'mcp_antigravity-qq-cat_onebot-host_',
-  'mcp__antigravity-qq-cat_onebot-host__',
-  'mcp_antigravity-qq-cat_web-search-safe_',
-  'mcp__antigravity-qq-cat_web-search-safe__',
+  'mcp_agy-hakimipara_onebot_',
+  'mcp__agy-hakimipara_onebot__',
+  'mcp_agy-hakimipara_onebot-host_',
+  'mcp__agy-hakimipara_onebot-host__',
+  'mcp_agy-hakimipara_web-search-safe_',
+  'mcp__agy-hakimipara_web-search-safe__',
   'qq_',
 ];
 
@@ -108,7 +108,7 @@ const SCHEMA_READ_TOOLS = new Set([
   'read_file',
 ]);
 
-const ALLOWED_SCHEMA_REL_RE = /^(?:qq-cat-runtime_|antigravity-qq-cat_)?(onebot|onebot-host|web-search-safe)\/[^/\\]+\.(json|md)$/i;
+const ALLOWED_SCHEMA_REL_RE = /^(?:qq-cat-runtime_|agy-hakimipara_)?(onebot|onebot-host|web-search-safe)\/[^/\\]+\.(json|md)$/i;
 
 function isAllowedMcpSchemaPath(rawPath) {
   if (typeof rawPath !== 'string') return false;

@@ -4,7 +4,7 @@
  * 设计特性：
  * 1. 双通道检查更新：优先请求 GitHub Commits API 获取最新 SHA、提交说明与版本号；若遇 API 限流自动回退 `git ls-remote`；
  * 2. 双模式拉取更新：优先 `git clone --depth 1` 快速拉取；若用户机器未装 Git，自动下载 GitHub 官方 tarball 并用系统内置 `tar` 解压；
- * 3. 零数据丢失与防满盘保护：仅更新插件代码目录（~/.gemini/config/plugins/antigravity-qq-cat），绝不触碰用户独立数据目录；
+ * 3. 零数据丢失与防满盘保护：仅更新插件代码目录（~/.gemini/config/plugins/agy-hakimipara），绝不触碰用户独立数据目录；
  *    更新前校验磁盘剩余空间 >= 150MB，暂存区通过完整性校验后才覆盖写入，若在存在未提交改动的开发仓库中直跑则主动拦截保护。
  */
 
@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { CODE_ROOT } from './runtime-paths.js';
 
-export const DEFAULT_GITHUB_REPO = 'LeisureLake/antigravity-qq-cat';
+export const DEFAULT_GITHUB_REPO = 'LeisureLake/agy-hakimipara';
 export const DEFAULT_BRANCH = 'main';
 export const INSTALL_META_FILE = '.install-meta.json';
 
@@ -105,12 +105,12 @@ export function readGitHeadMeta(repoDir) {
   }
 }
 
-/** 获取插件目标安装目录（~/.gemini/config/plugins/antigravity-qq-cat） */
+/** 获取插件目标安装目录（~/.gemini/config/plugins/agy-hakimipara） */
 export function getInstalledPluginDir() {
   const pluginsRoot = process.env.ANTIGRAVITY_CONFIG_DIR
     ? path.join(path.resolve(process.env.ANTIGRAVITY_CONFIG_DIR), 'plugins')
     : path.join(os.homedir(), '.gemini', 'config', 'plugins');
-  return path.join(pluginsRoot, 'antigravity-qq-cat');
+  return path.join(pluginsRoot, 'agy-hakimipara');
 }
 
 /** 读取本地已安装插件的版本与 Commit 状态 */
@@ -178,7 +178,7 @@ export async function fetchRemoteLatestInfo({
 } = {}) {
   const slug = resolveRepoSlug(CODE_ROOT, repo);
   const headers = {
-    'User-Agent': 'antigravity-qq-cat-updater',
+    'User-Agent': 'agy-hakimipara-updater',
     Accept: 'application/vnd.github+json',
   };
 
@@ -195,7 +195,7 @@ export async function fetchRemoteLatestInfo({
         signal: AbortSignal.timeout(timeoutMs),
       }),
       fetchImpl(`https://raw.githubusercontent.com/${slug}/${encodeURIComponent(branch)}/package.json`, {
-        headers: { 'User-Agent': 'antigravity-qq-cat-updater' },
+        headers: { 'User-Agent': 'agy-hakimipara-updater' },
         signal: AbortSignal.timeout(timeoutMs),
       }).catch(() => null),
     ]);
@@ -337,7 +337,7 @@ async function downloadSourceToStaging({ slug, branch, stagingDir, fetchImpl = f
   fs.mkdirSync(stagingDir, { recursive: true });
   const tarUrl = `https://codeload.github.com/${slug}/tar.gz/refs/heads/${encodeURIComponent(branch)}`;
   const res = await fetchImpl(tarUrl, {
-    headers: { 'User-Agent': 'antigravity-qq-cat-updater' },
+    headers: { 'User-Agent': 'agy-hakimipara-updater' },
     signal: AbortSignal.timeout(90_000),
   });
   if (!res.ok) {

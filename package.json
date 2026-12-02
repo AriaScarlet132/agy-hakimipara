@@ -1,24 +1,26 @@
 {
-  "name": "antigravity-qq-cat",
+  "name": "agy-hakimipara",
   "version": "1.0.0",
   "author": "Bilibili 陆嘉静",
   "private": false,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "homepage": "https://github.com/LeisureLake/antigravity-qq-cat",
+  "homepage": "https://github.com/LeisureLake/agy-hakimipara",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LeisureLake/antigravity-qq-cat.git"
+    "url": "git+https://github.com/LeisureLake/agy-hakimipara.git"
   },
   "bugs": {
-    "url": "https://github.com/LeisureLake/antigravity-qq-cat/issues"
+    "url": "https://github.com/LeisureLake/agy-hakimipara/issues"
   },
-  "description": "在 Google Antigravity 客户端里养一只会看图、斗图、画图、潜水的 QQ 猫猫 —— 原生免 CLI 内嵌面板，支持接入 NapCatQQ / OpenQQ / SnowLuma / LLOneBot / Lagrange.OneBot 等任意标准 OneBot v11 机器人。",
+  "description": "AGY哈基米控制台 (HAKIMI☆PARA)：在 Google Antigravity 客户端里养一只会看图、斗图、画图、潜水的哈基米伙伴 —— 原生免 CLI 内嵌面板，支持接入 NapCat / OpenQQ / SnowLuma / LLOneBot / Lagrange 等任意标准 OneBot v11 机器人。",
   "keywords": [
     "antigravity",
     "antigravity-plugin",
+    "hakimi",
+    "hakimipara",
+    "nekopara",
     "onebot",
     "onebot-v11",
-    "qq-bot",
     "napcat",
     "openqq",
     "llonebot",

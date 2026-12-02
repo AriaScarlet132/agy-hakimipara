@@ -233,7 +233,7 @@ try {
     assert.equal(parsed[3].group, 'GPT-OSS');
   });
 
-  await test('normalizeAgyToolName strips qq-cat-runtime_ and antigravity-qq-cat_ prefixes for bridge send detection', async () => {
+  await test('normalizeAgyToolName strips qq-cat-runtime_ and agy-hakimipara_ prefixes for bridge send detection', async () => {
     assert.deepEqual(AGY_BACKEND_MODES, ['auto', 'client-ls', 'agy-cli']);
     assert.equal(
       normalizeAgyToolName('call_mcp_tool', {
@@ -243,7 +243,7 @@ try {
     );
     assert.equal(
       normalizeAgyToolName('call_mcp_tool', {
-        parameters: { ServerName: 'antigravity-qq-cat_onebot', ToolName: 'qq_send_message' },
+        parameters: { ServerName: 'agy-hakimipara_onebot', ToolName: 'qq_send_message' },
       }),
       'mcp__onebot__qq_send_message'
     );
@@ -258,7 +258,7 @@ try {
       'mcp__onebot__qq_reply'
     );
     assert.equal(
-      normalizeAgyToolName('mcp_antigravity-qq-cat_onebot_qq_reply', {}),
+      normalizeAgyToolName('mcp_agy-hakimipara_onebot_qq_reply', {}),
       'mcp__onebot__qq_reply'
     );
   });
@@ -595,12 +595,12 @@ try {
     // Client desktop brain & plugin MCP paths must also pass guard-hook
     const clientMcpBase = path.join(os.homedir(), '.gemini', 'antigravity', 'mcp');
     const clientCases = [
-      [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'antigravity-qq-cat_onebot', ToolName: 'qq_send_message' } } }, 'allow'],
-      [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'antigravity-qq-cat_onebot-host', ToolName: 'onebot_status' } } }, 'allow'],
-      [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'antigravity-qq-cat_web-search-safe', ToolName: 'web_search' } } }, 'allow'],
-      [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'antigravity-qq-cat_console', ToolName: 'qq_cat_api_proxy' } } }, 'deny'],
+      [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'agy-hakimipara_onebot', ToolName: 'qq_send_message' } } }, 'allow'],
+      [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'agy-hakimipara_onebot-host', ToolName: 'onebot_status' } } }, 'allow'],
+      [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'agy-hakimipara_web-search-safe', ToolName: 'web_search' } } }, 'allow'],
+      [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'agy-hakimipara_console', ToolName: 'qq_cat_api_proxy' } } }, 'deny'],
       [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'console', ToolName: 'open_qq_cat_console' } } }, 'deny'],
-      [{ toolCall: { name: 'read_file', args: { Path: path.join(clientMcpBase, 'antigravity-qq-cat_onebot', 'qq_send_message.json') } } }, 'allow'],
+      [{ toolCall: { name: 'read_file', args: { Path: path.join(clientMcpBase, 'agy-hakimipara_onebot', 'qq_send_message.json') } } }, 'allow'],
       [{ toolCall: { name: 'read_file', args: { Path: path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convUuid, 'cat_gen.png') } } }, 'allow'],
       [{ toolCall: { name: 'read_file', args: { Path: path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convUuid, '.system_generated', 'logs', 'transcript_full.jsonl') } } }, 'deny'],
     ];
@@ -648,12 +648,12 @@ try {
     }, [mockDataDir]);
     assert.equal(markerShell.decision, 'deny');
 
-    // 4. Registered cat conversation calling antigravity-qq-cat_onebot -> allowed!
+    // 4. Registered cat conversation calling agy-hakimipara_onebot -> allowed!
     const catMcp = evaluateClientHook({
       conversationId: 'cat-conv-uuid-1',
       toolCall: {
         name: 'call_mcp_tool',
-        args: { ServerName: 'antigravity-qq-cat_onebot', ToolName: 'qq_send_message' },
+        args: { ServerName: 'agy-hakimipara_onebot', ToolName: 'qq_send_message' },
       },
     }, [mockDataDir]);
     assert.equal(catMcp.decision, 'allow');
@@ -717,7 +717,7 @@ try {
                 id: 'tc-1',
                 name: 'call_mcp_tool',
                 args: {
-                  ServerName: 'antigravity-qq-cat_onebot',
+                  ServerName: 'agy-hakimipara_onebot',
                   ToolName: 'qq_send_message',
                   Arguments: { key: 'group:100001', messages: '纯客户端免CLI喵！' },
                 },
@@ -858,7 +858,7 @@ try {
       toolCall: {
         name: 'call_mcp_tool',
         parameters: {
-          ServerName: 'antigravity-qq-cat_onebot',
+          ServerName: 'agy-hakimipara_onebot',
           ToolName: 'qq_codex_generate_image',
           Arguments: { key: 'group:100001', prompt: '一只戴墨镜的橘猫', token: 'tok' },
         },
@@ -868,7 +868,7 @@ try {
 
     const allowRes2 = await runGuardHook(JSON.stringify({
       toolCall: {
-        name: 'mcp_antigravity-qq-cat_onebot_qq_codex_generate_image',
+        name: 'mcp_agy-hakimipara_onebot_qq_codex_generate_image',
         parameters: { key: 'group:100001', prompt: '一只戴墨镜的橘猫', token: 'tok' },
       },
     }));

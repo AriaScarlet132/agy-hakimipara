@@ -3,7 +3,7 @@
  *
  * 设计目标：
  * 1. 当作为 Antigravity 客户端插件（Sidecar）运行时，配置、会话状态、角色卡与隔离工作区统一存放在
- *    ~/.gemini/antigravity-qq-cat/ 下，与插件源码仓库彻底分离：
+ *    ~/.gemini/agy-hakimipara/ 下，与插件源码仓库彻底分离：
  *    - 升级/重装插件不会丢失用户的白名单、Token、黑话词库与猫猫记忆；
  *    - 插件源码仓库内永远不产生 config.json 或 state/，从根源杜绝个人隐私与 API 泄露。
  * 2. 支持通过环境变量 QQ_CAT_DATA_DIR 覆盖数据目录（方便多开或单元测试沙箱隔离）。
@@ -19,9 +19,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** 插件/代码包根目录（只读模板、静态控制台页面、MCP 脚本与内置贴纸所在位置） */
 export const CODE_ROOT = path.resolve(__dirname, '..');
 
-/** 读取用户自定义的跨盘数据目录指针（~/.gemini/antigravity-qq-cat-datadir.json） */
+/** 读取用户自定义的跨盘数据目录指针（~/.gemini/agy-hakimipara-datadir.json） */
 export function readDataDirRedirect(homeDir = os.homedir()) {
-  const pointerFile = path.join(homeDir, '.gemini', 'antigravity-qq-cat-datadir.json');
+  const pointerFile = path.join(homeDir, '.gemini', 'agy-hakimipara-datadir.json');
   try {
     if (!fs.existsSync(pointerFile)) return '';
     const raw = JSON.parse(fs.readFileSync(pointerFile, 'utf8').replace(/^\uFEFF/, ''));
@@ -38,12 +38,12 @@ export function resolveDataDir(explicitDir = '') {
   if (fromArg) return path.resolve(fromArg);
 
   const redirected = readDataDirRedirect();
-  const defaultHomeDataDir = path.join(os.homedir(), '.gemini', 'antigravity-qq-cat');
+  const defaultHomeDataDir = path.join(os.homedir(), '.gemini', 'agy-hakimipara');
 
   const fromEnv = String(process.env.QQ_CAT_DATA_DIR || '').trim();
   if (fromEnv) {
     const resolvedEnv = path.resolve(fromEnv);
-    // 若由尚未重启的旧版常驻 Sidecar 传入了默认路径，而用户已配置跨盘重定向，则优先采用重定向目录
+    // 若由尚未重启的常驻 Sidecar 传入了默认路径，而用户已配置跨盘重定向，则优先采用重定向目录
     if (!(redirected && process.env.QQ_CAT_SIDECAR_MODE === '1' && resolvedEnv.toLowerCase() === defaultHomeDataDir.toLowerCase())) {
       return resolvedEnv;
     }
@@ -51,20 +51,20 @@ export function resolveDataDir(explicitDir = '') {
 
   if (redirected) return redirected;
 
-  // 若当前代码目录位于 ~/.gemini/config/plugins/ 下，或由 Antigravity Sidecar 拉起，默认使用 ~/.gemini/antigravity-qq-cat
+  // 若当前代码目录位于 ~/.gemini/config/plugins/ 下，或由 Antigravity Sidecar 拉起，默认使用 ~/.gemini/agy-hakimipara
   const normalizedRoot = CODE_ROOT.replace(/\\/g, '/').toLowerCase();
   const isPluginInstall = normalizedRoot.includes('/.gemini/config/plugins/')
     || Boolean(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || process.env.ANTIGRAVITY_SIDECAR_PORT || process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR);
 
   if (isPluginInstall) {
-    return path.join(os.homedir(), '.gemini', 'antigravity-qq-cat');
+    return path.join(os.homedir(), '.gemini', 'agy-hakimipara');
   }
 
-  // 在源码仓库直跑 node src/bridge.js 且仓库已有 config.json 时兼容本地目录；否则同样使用 ~/.gemini/antigravity-qq-cat
+  // 在源码仓库直跑 node src/bridge.js 且仓库已有 config.json 时兼容本地目录；否则同样使用 ~/.gemini/agy-hakimipara
   if (fs.existsSync(path.join(CODE_ROOT, 'config.json'))) {
     return CODE_ROOT;
   }
-  return path.join(os.homedir(), '.gemini', 'antigravity-qq-cat');
+  return path.join(os.homedir(), '.gemini', 'agy-hakimipara');
 }
 
 /**
@@ -137,7 +137,7 @@ export function ensureRuntimeInitialized(dataDir = resolveDataDir()) {
   }
 
   // 当数据目录就是 CODE_ROOT（仓库源码目录）时保留干净的相对模板，不写本机绝对路径；
-  // 当数据目录位于外部（如 ~/.gemini/antigravity-qq-cat）时写入精确的运行时路由与环境变量。
+  // 当数据目录位于外部（如 ~/.gemini/agy-hakimipara）时写入精确的运行时路由与环境变量。
   if (path.resolve(dataDir) !== path.resolve(CODE_ROOT)) {
     const nodeCmd = process.execPath || 'node';
     const mcpConfig = {

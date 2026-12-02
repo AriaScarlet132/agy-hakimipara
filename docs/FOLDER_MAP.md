@@ -1,13 +1,13 @@
 # 仓库目录地图（FOLDER_MAP）
 
-> 说明 `antigravity-qq-cat` 的仓库代码结构与运行时数据隔离边界。
+> 说明 `agy-hakimipara` 的仓库代码结构与运行时数据隔离边界。
 
 ## 一、代码目录与用户数据目录分离
 
 当以 Google Antigravity 插件（或默认无本地 `config.json`）方式启动时，`src/runtime-paths.js` 会严格区分只读代码目录与可写数据目录：
 
-- **代码目录（`CODE_ROOT`）**：本仓库或 `~/.gemini/config/plugins/antigravity-qq-cat/`（只读代码、前端控制台与初始化模板）。
-- **用户数据目录（`DATA_DIR`）**：默认 `~/.gemini/antigravity-qq-cat/`（也可通过环境变量 `QQ_CAT_DATA_DIR` 指定），存放 `config.json`、`state/`、`audio/`、用户编辑后的 `roles/` 与猫猫隔离工作区 `cat-workspace/`。
+- **代码目录（`CODE_ROOT`）**：本仓库或 `~/.gemini/config/plugins/agy-hakimipara/`（只读代码、前端控制台与初始化模板）。
+- **用户数据目录（`DATA_DIR`）**：默认 `~/.gemini/agy-hakimipara/`（也可通过环境变量 `QQ_CAT_DATA_DIR` 指定），存放 `config.json`、`state/`、`audio/`、用户编辑后的 `roles/` 与猫猫隔离工作区 `cat-workspace/`。
 
 ## 二、仓库内部路径职责
 
@@ -28,7 +28,7 @@
 
 | 脚本 | 用途 |
 | --- | --- |
-| `install-local.mjs` | 将本仓库一键安装/更新至 `~/.gemini/config/plugins/antigravity-qq-cat` |
+| `install-local.mjs` | 将本仓库一键安装/更新至 `~/.gemini/config/plugins/agy-hakimipara` |
 | `launch-cat.ps1` / `stop-cat.ps1` | Windows 独立后台模式一键启动与优雅停止脚本 |
 | `stop-bridge-instance.mjs` | 校验锁文件 PID 与监听端口归属后安全停止当前桥接实例 |
 | `harden-state-acl.mjs` / `diagnose-acl.mjs` | Windows NTFS ACL 权限收紧与继承链只读诊断 |

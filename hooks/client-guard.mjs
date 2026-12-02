@@ -42,7 +42,7 @@ function getCandidateDataDirs() {
     const resolved = resolveDataDir();
     if (resolved) dirs.push(resolved);
   } catch {}
-  dirs.push(path.join(os.homedir(), '.gemini', 'antigravity-qq-cat'));
+  dirs.push(path.join(os.homedir(), '.gemini', 'agy-hakimipara'));
   return [...new Set(dirs)];
 }
 

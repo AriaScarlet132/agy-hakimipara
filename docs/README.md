@@ -1,6 +1,6 @@
 # 文档索引
 
-> 本目录收录 `antigravity-qq-cat` 的工程设计与运维文档。快速上手请先阅读仓库根目录的 [`README.md`](../README.md)。
+> 本目录收录 `agy-hakimipara` 的工程设计与运维文档。快速上手请先阅读仓库根目录的 [`README.md`](../README.md)。
 
 ## 指南与基线
 

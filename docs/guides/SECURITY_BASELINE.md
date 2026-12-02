@@ -1,4 +1,4 @@
-# 安全基线与威胁模型（antigravity-qq-cat）
+# 安全基线与威胁模型（agy-hakimipara）
 
 > 本文汇总项目已实现的安全边界、残余风险与发布前回归清单，与面向使用者的 [`RULES.md`](../../RULES.md) 配套。
 

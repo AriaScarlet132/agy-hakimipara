@@ -2,7 +2,7 @@
 /**
  * 一键免密在默认浏览器打开 QQ 猫猫全屏控制台 (scripts/open-console.mjs)
  *
- * 自动读取 ~/.gemini/antigravity-qq-cat/ 下的 consolePort 与 state/console-token，
+ * 自动读取 ~/.gemini/agy-hakimipara/ 下的 consolePort 与 state/console-token，
  * 当客户端内嵌 WebContentsView 偶发异常或希望大屏查看时，直接秒开免输密码的完整控制台。
  */
 

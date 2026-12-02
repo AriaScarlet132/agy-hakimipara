@@ -4020,7 +4020,7 @@ async function main() {
       // 每次打开控制台都会在 DevTools 里留一条 401 噪音（离线预览 fixture 早已用 204 处理，
       // 真实服务端此前与自己的 fixture 行为不一致）。这里在任何鉴权之前直接 204 收掉。
       const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
-      const isTrustedPluginOrigin = /^(?:plugin:\/\/antigravity-qq-cat|vscode-webview:\/\/)/i.test(reqOrigin);
+      const isTrustedPluginOrigin = /^(?:plugin:\/\/agy-hakimipara|vscode-webview:\/\/)/i.test(reqOrigin);
       if (req.method === 'OPTIONS' && (isSidecarReq || isTrustedPluginOrigin)) {
         res.writeHead(204, {
           'access-control-allow-origin': reqOrigin || '*',
@@ -8892,10 +8892,10 @@ async function main() {
                 const ep = await discoverClientLanguageServer({ force: true });
                 if (ep) {
                   for (const sName of [
-                    'antigravity-qq-cat_console',
-                    'antigravity-qq-cat_onebot',
-                    'antigravity-qq-cat_onebot-host',
-                    'antigravity-qq-cat_web-search-safe',
+                    'agy-hakimipara_console',
+                    'agy-hakimipara_onebot',
+                    'agy-hakimipara_onebot-host',
+                    'agy-hakimipara_web-search-safe',
                   ]) {
                     await callClientLsRpc(ep, 'exa.language_server_pb.LanguageServerService/RefreshMcpServers', { serverName: sName });
                   }

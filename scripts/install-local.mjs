@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Antigravity QQ 猫猫插件本地安装器 (scripts/install-local.mjs)
+ * AGY哈基米控制台 (agy-hakimipara) 本地安装器 (scripts/install-local.mjs)
  *
- * 将当前开源插件安装到 ~/.gemini/config/plugins/antigravity-qq-cat（真实目录复制，不使用 NTFS Junction），
- * 并自动安装生产环境依赖，安装后即可直接在 Antigravity 客户端侧边栏打开「QQ 猫猫控制台」！
+ * 将当前开源插件安装到 ~/.gemini/config/plugins/agy-hakimipara（真实目录复制，不使用 NTFS Junction），
+ * 并自动安装生产环境依赖，安装后即可直接在 Antigravity 客户端侧边栏打开「AGY哈基米控制台」！
  */
 
 import fs from 'node:fs';
@@ -25,7 +25,7 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
           : path.join(os.homedir(), '.gemini', 'config'),
         'plugins',
       );
-  const dstDir = path.join(pluginsDir, 'antigravity-qq-cat');
+  const dstDir = path.join(pluginsDir, 'agy-hakimipara');
   fs.mkdirSync(pluginsDir, { recursive: true });
 
   // 磁盘空间预检：防止在系统盘满（ENOSPC）时覆盖写入导致已安装目录出现 0 字节或缺文件损坏
@@ -140,8 +140,8 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const { dstDir } = installLocalPlugin();
   const { resolveDataDir } = await import('../src/runtime-paths.js');
-  console.log(`[install] ✅ 已成功将 Antigravity QQ 猫猫插件安装至: ${dstDir}`);
-  console.log(`  客户端面板入口: [QQ 猫猫控制台](sidecar://antigravity-qq-cat/cat_studio/)`);
-  console.log(`  插件管理页入口: [QQ 猫猫](customization://antigravity-qq-cat)`);
+  console.log(`[install] ✅ 已成功将 AGY哈基米控制台 (agy-hakimipara) 安装至: ${dstDir}`);
+  console.log(`  客户端面板入口: [AGY哈基米控制台](sidecar://agy-hakimipara/cat_studio/)`);
+  console.log(`  插件管理页入口: [AGY哈基米控制台](customization://agy-hakimipara)`);
   console.log(`  独立数据目录  : ${resolveDataDir()}`);
 }

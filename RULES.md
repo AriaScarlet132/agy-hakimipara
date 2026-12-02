@@ -35,7 +35,7 @@
 6. **出站内容敏感信息拦截**：出站文本与文件名经过 `src/sensitive.js` 审计，若包含本机磁盘路径（如 `C:\`、`/Users/`）或凭据赋值特征，整条拦截不予发送。
 7. **CQ 码与 `@全体` 防护**：出站消息统一封装为结构化消息段并转义 `[CQ:`，`atUserId` 仅接受正整数，硬性禁止 `@all`。
 8. **人格与系统指令只读隔离**：角色设定由桥接从数据目录 `roles/<角色名>.md` 读取并注入，仿真提示词位于 `cat-workspace/AGENTS.md`。带 `x-agent-token` 的模型侧请求访问管理端点一律返回 `403`。
-9. **代码与用户数据隔离**：运行时配置 `config.json`、会话状态 `state/` 与聊天记忆默认独立存放在 `~/.gemini/antigravity-qq-cat/`，Windows 启动时自动通过 `src/state-acl.mjs` 收紧 NTFS ACL，仅保留当前登录用户与系统管理员可读。
+9. **代码与用户数据隔离**：运行时配置 `config.json`、会话状态 `state/` 与聊天记忆默认独立存放在 `~/.gemini/agy-hakimipara/`，Windows 启动时自动通过 `src/state-acl.mjs` 收紧 NTFS ACL，仅保留当前登录用户与系统管理员可读。
 
 ---
 

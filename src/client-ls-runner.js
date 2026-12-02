@@ -212,9 +212,9 @@ function buildFirstTurnSystemEnvelope(_workspaceDir, userPrompt) {
     '【QQ 聊天会话说明】',
     '- 你当前正在通过 QQ 桥接与群友或管理员（ownerQQ）自然聊天；若本轮给出了「角色卡」，请直接代入该角色卡的身份与口吻互动。',
     '- 调用 MCP 工具时请通过 `call_mcp_tool` 使用以下服务名：',
-    '  · QQ 动作：`ServerName: "antigravity-qq-cat_onebot"`（如 `qq_send_message`、`qq_reply`、`qq_send_burst`、`qq_send_sticker`、`qq_get_unread_messages`、`qq_mark_read`、`qq_set_wake_config`、`qq_wait_for_messages` 等）；',
-    '  · 网关状态：`ServerName: "antigravity-qq-cat_onebot-host"`；',
-    '  · 联网搜索：`ServerName: "antigravity-qq-cat_web-search-safe"`（或 `search_web`）；画图可使用内置 `image-generator` 配合 `qq_send_generated_image`，若对方点名要求用 Codex / GPT 画图或按群友参考图重绘则直接调用 `qq_codex_generate_image`（一步生图并发群）。',
+    '  · 聊天动作：`ServerName: "agy-hakimipara_onebot"`（如 `qq_send_message`、`qq_reply`、`qq_send_burst`、`qq_send_sticker`、`qq_get_unread_messages`、`qq_mark_read`、`qq_set_wake_config`、`qq_wait_for_messages` 等）；',
+    '  · 网关状态：`ServerName: "agy-hakimipara_onebot-host"`；',
+    '  · 联网搜索：`ServerName: "agy-hakimipara_web-search-safe"`（或 `search_web`）；画图可使用内置 `image-generator` 配合 `qq_send_generated_image`，若对方点名要求用 Codex / GPT 画图或按群友参考图重绘则直接调用 `qq_codex_generate_image`（一步生图并发群）。',
     '- 在二代仿真模式下，请务必调用 `qq_send_message` / `qq_reply` 把要说的话真正发到 QQ，不要只写在普通回复里。',
   ].join('\n');
 

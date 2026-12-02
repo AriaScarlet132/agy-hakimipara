@@ -771,7 +771,7 @@ await test('MCP Global/Aux-Pane App single-file HTML bundle & stateless Sidecar 
 });
 
 await test('Self-updater offline checkPluginUpdate & performOnlineUpdate staging sync', async () => {
-  assert.equal(resolveRepoSlug(ROOT), 'LeisureLake/antigravity-qq-cat');
+  assert.equal(resolveRepoSlug(ROOT), 'LeisureLake/agy-hakimipara');
 
   const tmpUpd = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-cat-updater-test-'));
   try {
@@ -781,11 +781,11 @@ await test('Self-updater offline checkPluginUpdate & performOnlineUpdate staging
     fs.mkdirSync(upstreamDir, { recursive: true });
 
     // Seed old installed version
-    fs.writeFileSync(path.join(installedDir, 'package.json'), JSON.stringify({ name: 'antigravity-qq-cat', version: '1.0.0', dependencies: { zod: '^4.6.7' } }), 'utf8');
+    fs.writeFileSync(path.join(installedDir, 'package.json'), JSON.stringify({ name: 'agy-hakimipara', version: '1.0.0', dependencies: { zod: '^4.6.7' } }), 'utf8');
     fs.mkdirSync(path.join(installedDir, 'node_modules', '@modelcontextprotocol', 'sdk'), { recursive: true });
     fs.writeFileSync(
       path.join(installedDir, INSTALL_META_FILE),
-      JSON.stringify({ version: '1.0.0', commitSha: '1111111111111111111111111111111111111111', repo: 'LeisureLake/antigravity-qq-cat' }),
+      JSON.stringify({ version: '1.0.0', commitSha: '1111111111111111111111111111111111111111', repo: 'LeisureLake/agy-hakimipara' }),
       'utf8',
     );
 
@@ -814,7 +814,7 @@ await test('Self-updater offline checkPluginUpdate & performOnlineUpdate staging
     assert.equal(chk.remote.version, '1.1.0');
 
     // Prepare mock upstream source with required core files and same dependencies (reuses node_modules)
-    fs.writeFileSync(path.join(upstreamDir, 'package.json'), JSON.stringify({ name: 'antigravity-qq-cat', version: '1.1.0', dependencies: { zod: '^4.6.7' } }), 'utf8');
+    fs.writeFileSync(path.join(upstreamDir, 'package.json'), JSON.stringify({ name: 'agy-hakimipara', version: '1.1.0', dependencies: { zod: '^4.6.7' } }), 'utf8');
     for (const rel of [
       ['src', 'bridge.js'],
       ['src', 'self-updater.js'],

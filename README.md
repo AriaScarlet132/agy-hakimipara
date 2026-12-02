@@ -1,12 +1,12 @@
-# 🐾 AGY哈基米控制台 (antigravity-qq-cat) ![Version](https://img.shields.io/badge/version-v1.0-blue)
+# 🐾 AGY哈基米控制台 · HAKIMI☆PARA (`agy-hakimipara`) ![Version](https://img.shields.io/badge/version-v1.0-blue)
 
 <p align="left">
   <img src="assets/author-avatar.jpg" width="76" height="76" alt="Bilibili 陆嘉静" style="border-radius:16px;vertical-align:middle;margin-right:12px" />
   <b>作者：Bilibili 陆嘉静 · 当前版本：v1.0</b>
 </p>
 
-> **在 Google Antigravity 客户端里养一只真正像群友的 Gemini 哈基米伙伴**  
-> 原生全屏/侧边栏毛玻璃控制台 · 一键在线热更新 · 支持 **NapCatQQ / OpenQQ / SnowLuma / LLOneBot / Lagrange.OneBot** 等任意标准 **OneBot v11** 机器人
+> **在 Google Antigravity 客户端里开一座哈基米乐园（HAKIMI☆PARA）**  
+> 原生全屏/侧边栏液态玻璃控制台 · 一键在线热更新 · 支持 **NapCat / OpenQQ / SnowLuma / LLOneBot / Lagrange** 等任意标准 **OneBot v11** 机器人
 
 ---
 
@@ -39,11 +39,11 @@
 
 1. 克隆仓库并安装依赖：
    ```bash
-   git clone https://github.com/LeisureLake/antigravity-qq-cat.git
-   cd antigravity-qq-cat
+   git clone https://github.com/LeisureLake/agy-hakimipara.git
+   cd agy-hakimipara
    npm install
    ```
-2. 一键安装到本机 Antigravity 插件目录（`~/.gemini/config/plugins/antigravity-qq-cat`）：
+2. 一键安装到本机 Antigravity 插件目录（`~/.gemini/config/plugins/agy-hakimipara`）：
    ```bash
    npm run install:plugin
    ```
@@ -51,7 +51,7 @@
    - **左侧主栏全屏打开（最推荐）**：直接点击客户端**最左侧主导航栏**常驻的 **「QQ 猫猫控制台」** 图标，全屏铺开完整管理台；
    - **右侧辅助面板 / 对话唤起**：点击任意对话右侧面板的 `+` 菜单选择 **「QQ 猫猫控制台」**，或对 AI 说 **「打开 QQ 猫猫面板」**；
    - **系统浏览器免密全屏**：点击控制台右上角的 `🌐` 按钮，或双击仓库内的 `打开猫猫控制台.bat`（`npm run console`）。
-   - 用户配置与会话数据自动存放在 `~/.gemini/antigravity-qq-cat/`，重装更新插件不会丢失数据。
+   - 用户配置与会话数据自动存放在 `~/.gemini/agy-hakimipara/`，重装更新插件不会丢失数据。
 
 ### 方式二：独立命令行 / 桌面脚本运行
 
@@ -137,7 +137,7 @@ npm start
 ## 📁 目录结构
 
 ```text
-antigravity-qq-cat/
+agy-hakimipara/
 ├── plugin.json                # Google Antigravity 插件清单
 ├── mcp_config.json            # 插件内置安全 MCP 服务声明（供免 CLI 客户端引擎直接挂载）
 ├── hooks.json                 # 插件级条件 PreToolUse 钩子清单（仅拦截猫猫会话，零干扰日常编程）
@@ -150,7 +150,7 @@ antigravity-qq-cat/
 │   ├── onebot-client.js       # 原生零依赖 OneBot v11 适配器（反向WS / 正向WS / HTTP）
 │   ├── agy-client.js          # 双引擎统一调度器（客户端内置引擎 / AGY CLI 热切换）
 │   ├── client-ls-runner.js    # 免 CLI 客户端内置 Language Server 原生会话与流式日志驱动
-│   ├── runtime-paths.js       # 代码目录与用户数据目录（~/.gemini/antigravity-qq-cat）隔离层
+│   ├── runtime-paths.js       # 代码目录与用户数据目录（~/.gemini/agy-hakimipara）隔离层
 │   ├── mcp-onebot-safe.js     # 供猫猫调用的受限 QQ 动作 MCP Server
 │   ├── mcp-host-server.js     # 只读网关探活 MCP Server
 │   └── mcp-web-search-safe.js # 防 SSRF 安全联网搜索与网页读取 MCP Server

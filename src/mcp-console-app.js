@@ -9,7 +9,7 @@
  *    `open_qq_cat_console` 直接唤起；
  * 3. 纯 JSON-RPC 代理 (`qq_cat_api_proxy`, `visibility: ["app"]`)：前端所有 API 请求通过 MCP postMessage
  *    直达本服务再转发本地桥接，零动态端口漂移、零 CORS/CSP 阻碍；若桥接尚未运行会自动在后台拉起守护进程；
- * 4. 零群聊越权风险：本服务 (`antigravity-qq-cat_console`) 不在猫猫沙箱 `guard-hook.mjs` 白名单中，
+ * 4. 零群聊越权风险：本服务 (`agy-hakimipara_console`) 不在猫猫沙箱 `guard-hook.mjs` 白名单中，
  *    QQ 群聊会话被物理阻断，绝无越权访问管理接口的可能。
  */
 
@@ -154,7 +154,7 @@ export function buildMcpConsoleHtml() {
   var applyHostStyleVariables = ext.applyHostStyleVariables;
   if (!AppClass) return;
 
-  var app = new AppClass({ name: 'QQ 猫猫控制台', version: '1.0.0' }, {}, { autoResize: false });
+  var app = new AppClass({ name: 'AGY哈基米控制台', version: '1.0.0' }, {}, { autoResize: false });
   window.__catMcpAppInstance = app;
 
   function syncTheme(ctx) {

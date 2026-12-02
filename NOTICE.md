@@ -1,6 +1,6 @@
 # NOTICE
 
-本文件载明 `antigravity-qq-cat`（下称「本软件」）的著作权归属、许可范围、第三方组件与数据传输说明。
+本文件载明 `agy-hakimipara`（下称「本软件」）的著作权归属、许可范围、第三方组件与数据传输说明。
 
 本文件不是许可条款，亦不构成对许可条款的补充、限制或解释。本软件的许可条款以 [`LICENSE`](LICENSE) 为准；
 本文件与 `LICENSE` 不一致时，以 `LICENSE` 为准。
@@ -12,7 +12,7 @@
 ### 1.1 著作权归属与上游致谢
 
 - 上游基础代码（`qq-bridge`）著作权由 **Derpyu520 and qq-bridge contributors** 享有。
-- 本项目的 Google Antigravity 客户端插件化改造、免 CLI 客户端内置 `Language Server` 引擎驱动、原生 OneBot v11 协议栈实现、全框架配置导入向导与双引擎安全沙箱适配由 `antigravity-qq-cat` 贡献者完成。
+- 本项目的 Google Antigravity 客户端插件化改造、免 CLI 客户端内置 `Language Server` 引擎驱动、原生 OneBot v11 协议栈实现、全框架配置导入向导与双引擎安全沙箱适配由 `agy-hakimipara` 贡献者完成。
 - 本软件整体依 **PolyForm Noncommercial License 1.0.0**（SPDX 标识符：`PolyForm-Noncommercial-1.0.0`）授权。许可全文见 [`LICENSE`](LICENSE)，官方文本见 <https://polyformproject.org/licenses/noncommercial/1.0.0>。
 
 Required Notice:

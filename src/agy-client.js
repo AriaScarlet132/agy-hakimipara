@@ -137,7 +137,7 @@ export function normalizeAgyToolName(toolName, toolInfo) {
   if (rawName === 'call_mcp_tool') {
     const rawServer = String(params.ServerName || params.serverName || params.server_name || '').trim();
     const mcpTool = String(params.ToolName || params.toolName || params.tool_name || '').trim();
-    const cleanServer = rawServer.replace(/^(?:qq-cat-runtime_|antigravity-qq-cat_)/, '');
+    const cleanServer = rawServer.replace(/^(?:qq-cat-runtime_|agy-hakimipara_)/, '');
     if (cleanServer && mcpTool) {
       return `mcp__${cleanServer}__${mcpTool}`;
     }
@@ -145,12 +145,12 @@ export function normalizeAgyToolName(toolName, toolInfo) {
     return rawName;
   }
 
-  const dunderMatch = rawName.match(/^mcp__(?:qq-cat-runtime_|antigravity-qq-cat_)([^_]+)__(.+)$/);
+  const dunderMatch = rawName.match(/^mcp__(?:qq-cat-runtime_|agy-hakimipara_)([^_]+)__(.+)$/);
   if (dunderMatch) {
     return `mcp__${dunderMatch[1]}__${dunderMatch[2]}`;
   }
 
-  const singleMatch = rawName.match(/^mcp_(?:qq-cat-runtime_|antigravity-qq-cat_)(onebot-host|onebot|web-search-safe)_(.+)$/);
+  const singleMatch = rawName.match(/^mcp_(?:qq-cat-runtime_|agy-hakimipara_)(onebot-host|onebot|web-search-safe)_(.+)$/);
   if (singleMatch) {
     return `mcp__${singleMatch[1]}__${singleMatch[2]}`;
   }

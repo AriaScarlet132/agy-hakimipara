@@ -31,10 +31,10 @@ try {
     const ep = await discoverClientLanguageServer({ force: true });
     if (ep) {
       for (const name of [
-        'antigravity-qq-cat_console',
-        'antigravity-qq-cat_onebot',
-        'antigravity-qq-cat_onebot-host',
-        'antigravity-qq-cat_web-search-safe',
+        'agy-hakimipara_console',
+        'agy-hakimipara_onebot',
+        'agy-hakimipara_onebot-host',
+        'agy-hakimipara_web-search-safe',
       ]) {
         await callClientLsRpc(ep, 'exa.language_server_pb.LanguageServerService/RefreshMcpServers', { serverName: name });
       }
