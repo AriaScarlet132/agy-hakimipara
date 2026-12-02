@@ -763,6 +763,7 @@ await test('MCP Global/Aux-Pane App single-file HTML bundle & stateless Sidecar 
     new vm.Script(m[1], { filename: `mcp-console-app.html#${++scriptCount}` });
   }
   assert.ok(scriptCount >= 4, 'MCP App HTML must contain ext-apps IIFE + adapter + console scripts');
+  assert.ok(mcpHtml.includes('ms-lg-thumb') && mcpHtml.includes('syncLiquidEffortThumb'), 'MCP App HTML must bundle Apple Liquid Glass effort slider');
 
   const mcpSrv = createConsoleMcpServer();
   assert.ok(mcpSrv._registeredResources[CONSOLE_APP_URI], 'Must register ui://qq-cat/console.html resource');

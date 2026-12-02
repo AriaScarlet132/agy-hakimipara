@@ -3322,59 +3322,237 @@ button:active:not(:disabled) {
     line-height: 1.4;
   }
 
-  /* 第 ② 步：独立思考程度分段档位卡 */
+  /* 第 ② 步：Apple iOS 26 液态玻璃滑块选择器（Liquid Glass Segmented Slider） */
   .ms-effort-track {
+    position: relative;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(var(--ms-eff-cols, 4), minmax(0, 1fr));
+    gap: 4px;
+    padding: 6px;
     margin-bottom: 16px;
+    border-radius: 24px;
+    background: var(--surface-sunken);
+    border: 1px solid var(--border-input);
+    box-shadow:
+      inset 0 2px 6px rgba(0, 0, 0, 0.34),
+      inset 0 -1px 0.8px rgba(255, 255, 255, 0.12),
+      0 2px 10px rgba(0, 0, 0, 0.12);
+    user-select: none;
+    touch-action: pan-y;
+    isolation: isolate;
   }
+  :root:not([data-theme="dark"]) .ms-effort-track {
+    background: rgba(232, 239, 252, 0.76);
+    border-color: rgba(186, 200, 228, 0.78);
+    box-shadow:
+      inset 0 2px 5px rgba(28, 42, 92, 0.08),
+      inset 0 -1px 1px rgba(255, 255, 255, 0.92),
+      0 2px 8px rgba(31, 38, 135, 0.04);
+  }
+  @media (max-width: 680px) {
+    .ms-effort-track {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  /* 悬浮 3D 凸透镜液态玻璃水滴滑块（Thumb） */
+  .ms-lg-thumb {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    overflow: hidden;
+    border-radius: 19px;
+    pointer-events: none;
+    transform-origin: center center;
+    will-change: transform, width, height;
+    backdrop-filter: var(--lg-capsule-filter, blur(16px) saturate(195%) brightness(1.10));
+    -webkit-backdrop-filter: var(--lg-capsule-filter, blur(16px) saturate(195%) brightness(1.10));
+    background: linear-gradient(
+      172deg,
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(120, 178, 255, 0.16) 48%,
+      rgba(167, 139, 250, 0.20) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.46);
+    box-shadow:
+      inset 0 1.8px 1px rgba(255, 255, 255, 0.78),
+      inset 0 -2.5px 9px rgba(96, 165, 250, 0.36),
+      inset 1.2px 0 1px rgba(255, 255, 255, 0.32),
+      inset -1.2px 0 1px rgba(244, 114, 182, 0.28),
+      0 10px 26px -4px rgba(59, 102, 245, 0.42),
+      0 3px 10px rgba(0, 0, 0, 0.36);
+    transition:
+      background 0.22s ease,
+      border-color 0.22s ease,
+      box-shadow 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  /* 透镜顶弧镜面流体弯月高光 */
+  .ms-lg-thumb::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(
+      120% 65% at 50% -10%,
+      rgba(255, 255, 255, 0.38) 0%,
+      rgba(255, 255, 255, 0.08) 46%,
+      transparent 72%
+    );
+    pointer-events: none;
+  }
+  :root:not([data-theme="dark"]) .ms-lg-thumb::after {
+    background: radial-gradient(
+      120% 65% at 50% -10%,
+      rgba(255, 255, 255, 0.92) 0%,
+      rgba(255, 255, 255, 0.35) 48%,
+      transparent 74%
+    );
+  }
+  :root:not([data-theme="dark"]) .ms-lg-thumb {
+    background: linear-gradient(
+      175deg,
+      rgba(255, 255, 255, 0.95) 0%,
+      rgba(255, 255, 255, 0.72) 52%,
+      rgba(226, 236, 255, 0.86) 100%
+    );
+    border-color: rgba(255, 255, 255, 0.98);
+    box-shadow:
+      inset 0 2px 1.2px #ffffff,
+      inset 0 -2.5px 8px rgba(59, 102, 245, 0.15),
+      inset 1px 0 1px rgba(255, 255, 255, 0.88),
+      inset -1px 0 1px rgba(236, 72, 153, 0.12),
+      0 10px 24px -5px rgba(37, 78, 226, 0.22),
+      0 2px 6px rgba(15, 23, 42, 0.08);
+  }
+  /* 按住拖拽时液态水滴透镜鼓起充能态 */
+  .ms-effort-track.is-dragging {
+    cursor: grabbing;
+  }
+  .ms-effort-track.is-dragging .ms-lg-thumb {
+    border-color: rgba(255, 255, 255, 0.78);
+    background: linear-gradient(
+      172deg,
+      rgba(255, 255, 255, 0.34) 0%,
+      rgba(130, 190, 255, 0.24) 48%,
+      rgba(192, 132, 252, 0.26) 100%
+    );
+    box-shadow:
+      inset 0 2.2px 1.5px rgba(255, 255, 255, 0.92),
+      inset 0 -3px 12px rgba(96, 165, 250, 0.52),
+      inset 1.5px 0 1.5px rgba(255, 255, 255, 0.45),
+      inset -1.5px 0 1.5px rgba(244, 114, 182, 0.38),
+      0 16px 36px -4px rgba(59, 102, 245, 0.55),
+      0 6px 14px rgba(0, 0, 0, 0.42);
+  }
+  :root:not([data-theme="dark"]) .ms-effort-track.is-dragging .ms-lg-thumb {
+    background: linear-gradient(
+      175deg,
+      rgba(255, 255, 255, 0.98) 0%,
+      rgba(242, 247, 255, 0.84) 52%,
+      rgba(219, 234, 254, 0.92) 100%
+    );
+    box-shadow:
+      inset 0 2.4px 1.5px #ffffff,
+      inset 0 -3px 10px rgba(59, 102, 245, 0.24),
+      0 16px 32px -5px rgba(37, 78, 226, 0.30),
+      0 4px 10px rgba(15, 23, 42, 0.10);
+  }
+
+  /* 轨道内透明分段刻度槽按钮（前景文字层） */
   button.ms-effort-pill {
+    position: relative;
+    z-index: 2;
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    text-align: left;
-    padding: 12px 15px;
-    border-radius: 18px;
-    background: var(--surface-chip);
-    border: 1px solid var(--card-border);
-    box-shadow: var(--jelly-pill-rim);
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 11px 12px;
+    border-radius: 18px !important;
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    color: var(--muted);
+    cursor: grab;
+  }
+  button.ms-effort-pill + button.ms-effort-pill::before {
+    content: "";
+    position: absolute;
+    left: -2.5px;
+    top: 24%;
+    bottom: 24%;
+    width: 1px;
+    border-radius: 1px;
+    background: rgba(255, 255, 255, 0.10);
+    transition: opacity 0.18s ease;
+    pointer-events: none;
+  }
+  :root:not([data-theme="dark"]) button.ms-effort-pill + button.ms-effort-pill::before {
+    background: rgba(92, 116, 168, 0.16);
+  }
+  button.ms-effort-pill.is-selected::before,
+  button.ms-effort-pill.is-selected + button.ms-effort-pill::before,
+  .ms-effort-track.is-dragging button.ms-effort-pill::before {
+    opacity: 0;
+  }
+  @media (max-width: 680px) {
+    button.ms-effort-pill + button.ms-effort-pill::before {
+      display: none;
+    }
+  }
+  .ms-effort-track.is-dragging button.ms-effort-pill:not(:disabled) {
+    cursor: grabbing;
+  }
+  button.ms-effort-pill:hover:not(:disabled):not(.is-selected) {
+    background: rgba(255, 255, 255, 0.05) !important;
     color: var(--text);
+  }
+  :root:not([data-theme="dark"]) button.ms-effort-pill:hover:not(:disabled):not(.is-selected) {
+    background: rgba(255, 255, 255, 0.42) !important;
   }
   button.ms-effort-pill strong {
     font-size: 13.5px;
-    font-weight: 700;
-    color: var(--text-strong);
-    display: flex;
+    font-weight: 720;
+    color: var(--text-secondary);
+    display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
+    transition: transform 0.28s cubic-bezier(0.22, 1.35, 0.36, 1), color 0.20s ease;
   }
   button.ms-effort-pill small {
     font-size: 11px;
-    color: var(--muted);
+    color: var(--muted-soft);
     margin-top: 3px;
-    line-height: 1.35;
+    line-height: 1.32;
+    transition: color 0.20s ease, opacity 0.20s ease;
   }
   button.ms-effort-pill.is-selected {
-    background: linear-gradient(165deg, rgba(59, 102, 245, 0.18) 0%, rgba(124, 58, 237, 0.12) 100%) !important;
-    border: 1.5px solid rgba(59, 102, 245, 0.65) !important;
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
     color: var(--text-strong) !important;
     text-shadow: none !important;
-    box-shadow:
-      inset 0 1.5px 1px rgba(255, 255, 255, 0.94),
-      0 8px 20px -5px rgba(59, 102, 245, 0.24) !important;
+  }
+  button.ms-effort-pill.is-selected strong {
+    color: var(--text-strong);
+    transform: translateY(-0.5px) scale(1.035);
+  }
+  button.ms-effort-pill.is-selected small {
+    color: var(--text-secondary);
   }
   [data-theme="dark"] button.ms-effort-pill.is-selected {
-    background: linear-gradient(165deg, rgba(84, 150, 255, 0.30) 0%, rgba(139, 92, 246, 0.18) 100%) !important;
-    border-color: rgba(120, 178, 255, 0.65) !important;
-    box-shadow:
-      inset 0 1.2px 0.8px rgba(255, 255, 255, 0.36),
-      0 10px 24px -5px rgba(0, 0, 0, 0.50) !important;
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
   }
   button.ms-effort-pill:disabled {
-    opacity: 0.38;
+    opacity: 0.36;
     cursor: not-allowed;
-    filter: grayscale(0.4);
+    filter: grayscale(0.45);
   }
   .ms-save-row {
     display: flex;
@@ -3430,7 +3608,6 @@ button:active:not(:disabled) {
   }
   html:not(.spring-reduced-motion) .metric-link:hover:not(:disabled),
   html:not(.spring-reduced-motion) button.ms-model-card:hover:not(:disabled),
-  html:not(.spring-reduced-motion) button.ms-effort-pill:hover:not(:disabled),
   html:not(.spring-reduced-motion) .ob-preset-card:hover:not(:disabled),
   html:not(.spring-reduced-motion) .mode-row > button:hover:not(:disabled),
   html:not(.spring-reduced-motion) .ob-mode-tabs > button:hover:not(:disabled),
@@ -3439,7 +3616,6 @@ button:active:not(:disabled) {
   }
   html:not(.spring-reduced-motion) .metric-link:active:not(:disabled),
   html:not(.spring-reduced-motion) button.ms-model-card:active:not(:disabled),
-  html:not(.spring-reduced-motion) button.ms-effort-pill:active:not(:disabled),
   html:not(.spring-reduced-motion) .ob-preset-card:active:not(:disabled),
   html:not(.spring-reduced-motion) .mode-row > button:active:not(:disabled),
   html:not(.spring-reduced-motion) .ob-mode-tabs > button:active:not(:disabled),
@@ -3851,12 +4027,10 @@ button:active:not(:disabled) {
     55% { transform: scale(1.05); box-shadow: 0 0 0 8px rgba(96, 165, 250, 0); }
     100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(96, 165, 250, 0); }
   }
-  html:not(.spring-reduced-motion) button.ms-model-card.is-just-selected,
-  html:not(.spring-reduced-motion) button.ms-effort-pill.is-just-selected {
+  html:not(.spring-reduced-motion) button.ms-model-card.is-just-selected {
     animation: msSelectBounce 0.44s cubic-bezier(0.22, 1.32, 0.36, 1) both !important;
   }
-  html:not(.spring-reduced-motion) button.ms-model-card.is-just-selected::after,
-  html:not(.spring-reduced-motion) button.ms-effort-pill.is-just-selected::after {
+  html:not(.spring-reduced-motion) button.ms-model-card.is-just-selected::after {
     animation: msSheenSweep 0.58s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
   html:not(.spring-reduced-motion) .is-ms-chip-pulse {
@@ -5697,6 +5871,8 @@ function syncResolvedModelInputs() {
   }
 }
 
+const __reducedMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+
 function pulseElementClass(el, cls = 'is-just-selected', dur = 600) {
   if (!el || (__reducedMotionQuery && __reducedMotionQuery.matches)) return;
   if (el.__msPulseTimer) clearTimeout(el.__msPulseTimer);
@@ -5729,7 +5905,9 @@ function renderModelStudioUI({ reason = 'init' } = {}) {
     existingCards.every((el, idx) => el.dataset.baseId === visibleFams[idx].baseId);
 
   if (!visibleFams.length) {
-    grid.innerHTML = '<div class="meta">该分类下暂无可选模型</div>';
+    grid.innerHTML = window.__msCatalogLoaded
+      ? '<div class="meta">该分类下暂无可选模型</div>'
+      : '<div class="meta">⏳ 正在读取可用基座模型库…</div>';
   } else if (sameModelLayout) {
     existingCards.forEach((btn, idx) => {
       const fam = visibleFams[idx];
@@ -5792,8 +5970,10 @@ function renderModelStudioUI({ reason = 'init' } = {}) {
   // 2. 原地复用或渲染独立思考程度档位卡
   const famVarKeys = curFam ? Object.keys(curFam.variants) : [];
   const isStandaloneOnly = Boolean(curFam && famVarKeys.length === 0);
-  const standaloneEfforts = curFam ? getStandaloneSupportedEfforts(curFam) : ['low', 'medium', 'high'];
-  const activeSupportedKeys = isStandaloneOnly ? standaloneEfforts : famVarKeys;
+  const standaloneEfforts = curFam ? getStandaloneSupportedEfforts(curFam) : ['low', 'medium', 'high', 'xhigh'];
+  const activeSupportedKeys = !curFam
+    ? ['low', 'medium', 'high', 'xhigh']
+    : (isStandaloneOnly ? standaloneEfforts : famVarKeys);
 
   if (hint) {
     const nextHint = curFam
@@ -5809,8 +5989,12 @@ function renderModelStudioUI({ reason = 'init' } = {}) {
 
   // Max 档仅在模型自身真实具备 -max 变体时展示；Orchestrator (Neon) 支持 4 档，Orchestrator (Carbon) 支持 3 档
   const effortsToRender = MS_EFFORT_DEFS.filter((def) => def.id !== 'max' || famVarKeys.includes('max'));
+  track.style.setProperty('--ms-eff-cols', String(effortsToRender.length));
+
+  let thumbEl = track.querySelector(':scope > .ms-lg-thumb');
   const existingPills = Array.from(track.querySelectorAll('button.ms-effort-pill'));
   const sameEffortLayout =
+    Boolean(thumbEl) &&
     existingPills.length === effortsToRender.length &&
     existingPills.every((el, idx) => el.dataset.effortId === effortsToRender[idx].id);
 
@@ -5819,18 +6003,19 @@ function renderModelStudioUI({ reason = 'init' } = {}) {
       const def = effortsToRender[idx];
       const supported = activeSupportedKeys.includes(def.id);
       const selected = msSelectedEffort === def.id && supported;
-      const wasSel = pill.classList.contains('is-selected');
       pill.classList.toggle('is-selected', selected);
       pill.disabled = !supported;
       pill.setAttribute('aria-checked', String(selected));
       const sm = pill.querySelector('small');
-      if (sm) sm.textContent = supported ? def.desc : '当前基座模型未开放此档位';
-      if (selected && (!wasSel || reason === 'select-effort')) {
-        pulseElementClass(pill, 'is-just-selected', 620);
-      }
+      if (sm) sm.textContent = supported ? def.desc : '🔒 当前模型未开放';
     });
   } else {
     track.replaceChildren();
+    thumbEl = document.createElement('div');
+    thumbEl.className = 'ms-lg-thumb';
+    thumbEl.setAttribute('aria-hidden', 'true');
+    track.appendChild(thumbEl);
+
     for (const def of effortsToRender) {
       const supported = activeSupportedKeys.includes(def.id);
       const pill = document.createElement('button');
@@ -5842,22 +6027,17 @@ function renderModelStudioUI({ reason = 'init' } = {}) {
       pill.setAttribute('role', 'radio');
       pill.setAttribute('aria-checked', String(selected));
 
-      const head = document.createElement('div');
-      head.className = 'ms-effort-head';
       const st = document.createElement('strong');
       st.textContent = `${def.icon} ${def.title}`;
-      const chk = document.createElement('span');
-      chk.className = 'ms-check-dot';
-      chk.setAttribute('aria-hidden', 'true');
-      chk.textContent = '✓';
-      head.append(st, chk);
-
       const sm = document.createElement('small');
-      sm.textContent = supported ? def.desc : '当前基座模型未开放此档位';
-      pill.append(head, sm);
+      sm.textContent = supported ? def.desc : '🔒 当前模型未开放';
+      pill.append(st, sm);
       pill.addEventListener('click', () => {
-        const curSupported = !pill.disabled;
-        if (!curSupported) return;
+        if (track.__suppressNextClick) {
+          track.__suppressNextClick = false;
+          return;
+        }
+        if (pill.disabled) return;
         msSelectedEffort = def.id;
         renderModelStudioUI({ reason: 'select-effort' });
       });
@@ -5865,19 +6045,232 @@ function renderModelStudioUI({ reason = 'init' } = {}) {
     }
   }
 
-  // 当切换基座大模型时，第 ② 步思考程度档位卡依次波浪式轻盈缓出呼应
-  if (reason === 'select-model' && typeof window.staggerRevealCards === 'function') {
-    window.staggerRevealCards(track.querySelectorAll('button.ms-effort-pill'), {
-      baseDelay: 0,
-      stepMs: 32,
-      maxDelay: 180,
-      sortVisual: false,
-    });
-  }
+  // 驱动 Apple 液态玻璃水滴滑块二阶弹簧定位与拉伸形变
+  syncLiquidEffortThumb({ immediate: reason === 'init' && !track.__lgThumbReady });
+
   if ((reason === 'select-model' || reason === 'select-effort') && prevEl && prevEl.textContent !== beforePreview) {
     if (typeof window.animateSubPanel === 'function') window.animateSubPanel(prevEl);
   }
 }
+
+// ── Apple iOS 26 液态玻璃水滴滑块物理引擎（2D 二阶胡克弹簧 + 速度耦合水滴拉长 + 无级拖拽吸附）──
+const __lgSlider = {
+  ready: false,
+  raf: 0,
+  lastT: 0,
+  dragging: false,
+  x: 0, y: 0, w: 0, h: 0,
+  vx: 0, vy: 0, vw: 0, vh: 0,
+  tx: 0, ty: 0, tw: 0, th: 0,
+};
+
+function stepLiquidEffortThumb(now) {
+  const track = document.getElementById('msEffortTrack');
+  const thumb = track && track.querySelector(':scope > .ms-lg-thumb');
+  if (!track || !thumb || track.offsetParent === null) {
+    __lgSlider.raf = 0;
+    return;
+  }
+
+  const rawDt = (now - __lgSlider.lastT) / 1000;
+  __lgSlider.lastT = now;
+  const dt = Math.min(0.032, Math.max(0.001, rawDt || 0.016));
+  const subDt = dt * 0.5;
+  // 拖拽紧跟指针时采用高刚度跟手参数；松手/点选跳档时采用 iOS 经典柔韧过冲弹簧参数
+  const k = __lgSlider.dragging ? 780 : 395;
+  const c = __lgSlider.dragging ? 42 : 22.8;
+
+  for (let s = 0; s < 2; s += 1) {
+    __lgSlider.vx += (-k * (__lgSlider.x - __lgSlider.tx) - c * __lgSlider.vx) * subDt;
+    __lgSlider.x += __lgSlider.vx * subDt;
+    __lgSlider.vy += (-k * (__lgSlider.y - __lgSlider.ty) - c * __lgSlider.vy) * subDt;
+    __lgSlider.y += __lgSlider.vy * subDt;
+    __lgSlider.vw += (-k * (__lgSlider.w - __lgSlider.tw) - c * __lgSlider.vw) * subDt;
+    __lgSlider.w += __lgSlider.vw * subDt;
+    __lgSlider.vh += (-k * (__lgSlider.h - __lgSlider.th) - c * __lgSlider.vh) * subDt;
+    __lgSlider.h += __lgSlider.vh * subDt;
+  }
+
+  // 速度耦合液态水滴拉伸形变（飞驰途中横向拉丝、纵向微收，拖拽按住时凸透镜浮起膨胀 4.5%）
+  const speedX = Math.abs(__lgSlider.vx);
+  const speedY = Math.abs(__lgSlider.vy);
+  const dragBoost = __lgSlider.dragging ? 1.045 : 1.0;
+  const sx = (1 + Math.min(0.115, speedX * 0.000105) - Math.min(0.045, speedY * 0.000075)) * dragBoost;
+  const sy = (1 - Math.min(0.068, speedX * 0.000065) + Math.min(0.085, speedY * 0.000090)) * dragBoost;
+
+  thumb.style.width = `${Math.max(20, __lgSlider.w).toFixed(2)}px`;
+  thumb.style.height = `${Math.max(20, __lgSlider.h).toFixed(2)}px`;
+  thumb.style.transform = `translate3d(${__lgSlider.x.toFixed(2)}px, ${__lgSlider.y.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+
+  const settled =
+    !__lgSlider.dragging &&
+    Math.abs(__lgSlider.x - __lgSlider.tx) < 0.08 &&
+    Math.abs(__lgSlider.y - __lgSlider.ty) < 0.08 &&
+    Math.abs(__lgSlider.w - __lgSlider.tw) < 0.08 &&
+    Math.abs(__lgSlider.h - __lgSlider.th) < 0.08 &&
+    speedX < 0.8 &&
+    speedY < 0.8;
+
+  if (settled) {
+    __lgSlider.x = __lgSlider.tx;
+    __lgSlider.y = __lgSlider.ty;
+    __lgSlider.w = __lgSlider.tw;
+    __lgSlider.h = __lgSlider.th;
+    __lgSlider.vx = 0; __lgSlider.vy = 0; __lgSlider.vw = 0; __lgSlider.vh = 0;
+    thumb.style.width = `${__lgSlider.w.toFixed(2)}px`;
+    thumb.style.height = `${__lgSlider.h.toFixed(2)}px`;
+    thumb.style.transform = `translate3d(${__lgSlider.x.toFixed(2)}px, ${__lgSlider.y.toFixed(2)}px, 0) scale(1, 1)`;
+    __lgSlider.raf = 0;
+  } else {
+    __lgSlider.raf = requestAnimationFrame(stepLiquidEffortThumb);
+  }
+}
+
+function wakeLiquidEffortThumb() {
+  if (!__lgSlider.raf) {
+    __lgSlider.lastT = performance.now();
+    __lgSlider.raf = requestAnimationFrame(stepLiquidEffortThumb);
+  }
+}
+
+function syncLiquidEffortThumb({ immediate = false } = {}) {
+  const track = document.getElementById('msEffortTrack');
+  const thumb = track && track.querySelector(':scope > .ms-lg-thumb');
+  const activePill = track && track.querySelector('button.ms-effort-pill.is-selected');
+  if (!track || !thumb || !activePill) return;
+  if (track.offsetParent === null || activePill.offsetWidth === 0) {
+    requestAnimationFrame(() => syncLiquidEffortThumb({ immediate: true }));
+    return;
+  }
+
+  const nx = activePill.offsetLeft;
+  const ny = activePill.offsetTop;
+  const nw = activePill.offsetWidth;
+  const nh = activePill.offsetHeight;
+  __lgSlider.tx = nx;
+  __lgSlider.ty = ny;
+  __lgSlider.tw = nw;
+  __lgSlider.th = nh;
+
+  const reduced = Boolean(__reducedMotionQuery && __reducedMotionQuery.matches);
+  if (immediate || !track.__lgThumbReady || reduced) {
+    track.__lgThumbReady = true;
+    __lgSlider.x = nx; __lgSlider.y = ny; __lgSlider.w = nw; __lgSlider.h = nh;
+    __lgSlider.vx = 0; __lgSlider.vy = 0; __lgSlider.vw = 0; __lgSlider.vh = 0;
+    thumb.style.width = `${nw}px`;
+    thumb.style.height = `${nh}px`;
+    thumb.style.transform = `translate3d(${nx}px, ${ny}px, 0) scale(1, 1)`;
+    return;
+  }
+  wakeLiquidEffortThumb();
+}
+
+(function bindLiquidEffortSliderInteractions() {
+  const track = document.getElementById('msEffortTrack');
+  if (!track) return;
+
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => {
+      if (!__lgSlider.dragging) syncLiquidEffortThumb({ immediate: true });
+    }).observe(track);
+  }
+
+  track.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    const enabledPills = Array.from(track.querySelectorAll('button.ms-effort-pill:not(:disabled)'));
+    if (!enabledPills.length) return;
+    const clickedPill = ev.target.closest('button.ms-effort-pill');
+    if (clickedPill && clickedPill.disabled) return;
+
+    const startClientX = ev.clientX;
+    const startClientY = ev.clientY;
+    let moved = false;
+
+    const updateDragAt = (clientX, clientY) => {
+      const tr = track.getBoundingClientRect();
+      const relX = clientX - tr.left;
+      const relY = clientY - tr.top;
+
+      // 找到离指针最近的可用档位用于实时吸附高亮，同时让水滴滑块连续跟手平移（越过禁用区带 0.2 倍橡皮筋阻尼）
+      let nearest = enabledPills[0];
+      let minDist = Infinity;
+      let minLeft = Infinity;
+      let maxRight = -Infinity;
+      for (const p of enabledPills) {
+        const cx = p.offsetLeft + p.offsetWidth * 0.5;
+        const cy = p.offsetTop + p.offsetHeight * 0.5;
+        const d = Math.hypot(relX - cx, relY - cy);
+        if (d < minDist) {
+          minDist = d;
+          nearest = p;
+        }
+        if (p.offsetLeft < minLeft) minLeft = p.offsetLeft;
+        if (p.offsetLeft + p.offsetWidth > maxRight) maxRight = p.offsetLeft + p.offsetWidth;
+      }
+
+      const targetW = nearest.offsetWidth;
+      const targetH = nearest.offsetHeight;
+      const rawLeft = relX - targetW * 0.5;
+      const maxAllowedLeft = Math.max(minLeft, maxRight - targetW);
+      let clampedLeft = rawLeft;
+      if (rawLeft < minLeft) {
+        clampedLeft = minLeft - (minLeft - rawLeft) * 0.2;
+      } else if (rawLeft > maxAllowedLeft) {
+        clampedLeft = maxAllowedLeft + (rawLeft - maxAllowedLeft) * 0.2;
+      }
+
+      __lgSlider.tx = clampedLeft;
+      __lgSlider.ty = nearest.offsetTop;
+      __lgSlider.tw = targetW;
+      __lgSlider.th = targetH;
+      wakeLiquidEffortThumb();
+
+      const nextId = nearest.dataset.effortId;
+      if (nextId && nextId !== msSelectedEffort) {
+        msSelectedEffort = nextId;
+        track.querySelectorAll('button.ms-effort-pill').forEach((b) => {
+          const isSel = b === nearest;
+          b.classList.toggle('is-selected', isSel);
+          b.setAttribute('aria-checked', String(isSel));
+        });
+        syncResolvedModelInputs();
+      }
+    };
+
+    const onMove = (mv) => {
+      if (!moved && Math.hypot(mv.clientX - startClientX, mv.clientY - startClientY) > 4) {
+        moved = true;
+        __lgSlider.dragging = true;
+        track.classList.add('is-dragging');
+      }
+      if (moved) {
+        updateDragAt(mv.clientX, mv.clientY);
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onUp, true);
+      if (moved) {
+        track.__suppressNextClick = true;
+        setTimeout(() => { track.__suppressNextClick = false; }, 0);
+        __lgSlider.dragging = false;
+        track.classList.remove('is-dragging');
+        syncLiquidEffortThumb({ immediate: false });
+        const prevEl = document.getElementById('msResolvedIdPreview');
+        if (prevEl && typeof window.animateSubPanel === 'function') window.animateSubPanel(prevEl);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onUp, true);
+  });
+})();
+
+// 首帧立即预渲染液态玻璃思考强度滑块轨道，避免等待 CLI 模型列表期间空白
+renderModelStudioUI({ reason: 'init' });
 
 // Bind vendor filter tabs once
 document.querySelectorAll('#msVendorTabs [data-ms-vendor]').forEach((tabBtn) => {
@@ -5889,7 +6282,7 @@ document.querySelectorAll('#msVendorTabs [data-ms-vendor]').forEach((tabBtn) => 
     renderModelStudioUI();
     if (typeof window.staggerRevealCards === 'function') {
       window.staggerRevealCards(
-        document.querySelectorAll('#msModelGrid .ms-model-card, #msEffortTrack .ms-effort-pill'),
+        document.querySelectorAll('#msModelGrid .ms-model-card, #msEffortTrack'),
         { baseDelay: 0, stepMs: 36, maxDelay: 380 }
       );
     }
@@ -5897,6 +6290,7 @@ document.querySelectorAll('#msVendorTabs [data-ms-vendor]').forEach((tabBtn) => 
 });
 
 function populateDshModelSelect(models, currentModel, { stagger = false } = {}) {
+  window.__msCatalogLoaded = true;
   msFamilies = buildModelFamilies(models, currentModel);
   const sp = splitModelAndEffort(currentModel, currentModel);
   msSelectedBaseId = sp.baseId || (msFamilies[0]?.baseId || '');
@@ -5907,7 +6301,7 @@ function populateDshModelSelect(models, currentModel, { stagger = false } = {}) 
   if ((stagger || !window.__msInitialStaggered) && currentConsolePage === 'overview' && typeof window.staggerRevealCards === 'function') {
     window.__msInitialStaggered = true;
     window.staggerRevealCards(
-      document.querySelectorAll('#msModelGrid .ms-model-card, #msEffortTrack .ms-effort-pill'),
+      document.querySelectorAll('#msModelGrid .ms-model-card, #msEffortTrack'),
       { baseDelay: 20, stepMs: 36, maxDelay: 400 }
     );
   }
@@ -6163,7 +6557,7 @@ document.getElementById('dshModelRefresh').addEventListener('click', async funct
     const r = await refreshDshModel(true);
     if (typeof window.staggerRevealCards === 'function') {
       window.staggerRevealCards(
-        document.querySelectorAll('#msModelGrid .ms-model-card, #msEffortTrack .ms-effort-pill'),
+        document.querySelectorAll('#msModelGrid .ms-model-card, #msEffortTrack'),
         { baseDelay: 0, stepMs: 36, maxDelay: 380 }
       );
     }
@@ -7518,7 +7912,6 @@ function showConsoleToast(message) {
 }
 // ── 全局界面卡片交错缓出级联弹出引擎（Staggered Card Cascade Engine）──────────────
 const __staggerTimers = new WeakMap();
-const __reducedMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
 
 function staggerRevealCards(nodeList, { baseDelay = 0, stepMs = 50, maxDelay = 480, sortVisual = true } = {}) {
   if (__reducedMotionQuery && __reducedMotionQuery.matches) return;
@@ -7603,7 +7996,7 @@ function triggerPageCardCascade(page) {
     if (!sec.matches || !sec.matches('section.card')) return;
     const parentStart = Math.min(260, pIdx * 45) + 45;
     const subCards = sec.querySelectorAll(
-      '#usageSummary > .metric, .mode-row > button, #msModelGrid .ms-model-card, #msEffortTrack .ms-effort-pill, #obPresetGrid .ob-preset-card, .ob-mode-tabs > button, #roleList .persona-item'
+      '#usageSummary > .metric, .mode-row > button, #msModelGrid .ms-model-card, #msEffortTrack, #obPresetGrid .ob-preset-card, .ob-mode-tabs > button, #roleList .persona-item'
     );
     if (subCards.length > 0) {
       staggerRevealCards(subCards, { baseDelay: parentStart, stepMs: 28, maxDelay: 390, sortVisual: true });
