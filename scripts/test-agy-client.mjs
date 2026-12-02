@@ -212,7 +212,7 @@ try {
   console.log('Running agy-client & guard-hook offline tests...');
 
   await test('exports & parseAgyModelsOutput', async () => {
-    assert.deepEqual(AGY_EFFORT_OPTIONS, ['low', 'medium', 'high', 'xhigh', 'max']);
+    assert.deepEqual(AGY_EFFORT_OPTIONS, ['low', 'medium', 'high', 'xhigh']);
     assert.ok(FALLBACK_AGY_MODELS.length >= 20);
     assert.equal(resolveAgyBinary('C:\\custom\\agy.exe'), 'C:\\custom\\agy.exe');
     assert.ok(resolveAgyBinary('').length > 0);
