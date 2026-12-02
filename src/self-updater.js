@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { CODE_ROOT } from './runtime-paths.js';
 
 export const DEFAULT_GITHUB_REPO = 'LeisureLake/agy-hakimipara';
@@ -311,7 +311,7 @@ function verifyStagingIntegrity(stagingDir) {
   }
 }
 
-function sameDependencies(oldPkgPath, newPkgPath) {
+export function sameDependencies(oldPkgPath, newPkgPath) {
   try {
     const a = JSON.parse(fs.readFileSync(oldPkgPath, 'utf8'))?.dependencies || {};
     const b = JSON.parse(fs.readFileSync(newPkgPath, 'utf8'))?.dependencies || {};
@@ -321,20 +321,99 @@ function sameDependencies(oldPkgPath, newPkgPath) {
   }
 }
 
-async function downloadSourceToStaging({ slug, branch, stagingDir, fetchImpl = fetch }) {
-  // 方式 A：优先使用 git shallow clone（最快且保留精确 commit 信息）
-  const gitClone = spawnSync(
-    'git',
-    ['clone', '--depth', '1', '--branch', branch, `https://github.com/${slug}.git`, stagingDir],
-    { encoding: 'utf8', timeout: 90_000, windowsHide: true },
-  );
-  if (gitClone.status === 0 && fs.existsSync(path.join(stagingDir, 'package.json'))) {
-    return { method: 'git-clone' };
+/**
+ * 纯 JS 递归文件/目录复制器（基于 copyFileSync + readdirSync）。
+ * 彻底规避 Node.js v24 Windows 原生 fs.cpSync 在含中文路径或重复覆写时触发 0xC0000409 崩溃或 ESRCH 的底层缺陷。
+ */
+export function copyTreeSafeSync(src, dst, { filter } = {}) {
+  if (typeof filter === 'function' && !filter(src)) return;
+  const st = fs.statSync(src);
+  if (st.isDirectory()) {
+    fs.mkdirSync(dst, { recursive: true });
+    for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+      const childSrc = path.join(src, entry.name);
+      if (typeof filter === 'function' && !filter(childSrc)) continue;
+      const childDst = path.join(dst, entry.name);
+      copyTreeSafeSync(childSrc, childDst, { filter });
+    }
+    return;
   }
+  if (st.isFile()) {
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst);
+  }
+}
 
-  // 方式 B：回退下载 GitHub 官方 tar.gz 并使用系统内置 tar 解压（无需本机安装 Git）
-  fs.rmSync(stagingDir, { recursive: true, force: true });
-  fs.mkdirSync(stagingDir, { recursive: true });
+/**
+ * 异步非阻塞子进程执行器（防止在线更新期间阻塞 bridge.js 事件循环导致 OneBot 掉线或代理超时）。
+ */
+export function runCommandAsync(cmd, args, { cwd, timeoutMs = 90_000, windowsVerbatimArguments = false } = {}) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let timedOut = false;
+
+    const child = spawn(cmd, args, {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      windowsVerbatimArguments,
+    });
+
+    const finish = (status, error = null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ status, stdout, stderr, timedOut, error });
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        if (process.platform === 'win32' && child.pid) {
+          spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).unref();
+        } else {
+          child.kill('SIGKILL');
+        }
+      } catch {}
+    }, timeoutMs);
+    timer.unref?.();
+
+    child.stdout?.on('data', (chunk) => {
+      if (stdout.length < 65536) stdout += chunk.toString('utf8');
+    });
+    child.stderr?.on('data', (chunk) => {
+      if (stderr.length < 65536) stderr += chunk.toString('utf8');
+    });
+    child.on('error', (err) => finish(null, err));
+    child.on('close', (code) => finish(code));
+  });
+}
+
+async function downloadSourceToStaging({ slug, branch, tmpBase, fetchImpl = fetch }) {
+  // 方式 A：在独立子目录 staging-git 中异步执行 git shallow clone（带低速超时，防止 Windows schannel 卡死）
+  const gitStagingDir = path.join(tmpBase, 'staging-git');
+  const gitClone = await runCommandAsync(
+    'git',
+    [
+      '-c', 'http.lowSpeedLimit=1024',
+      '-c', 'http.lowSpeedTime=20',
+      'clone', '--depth', '1', '--branch', branch,
+      `https://github.com/${slug}.git`,
+      gitStagingDir,
+    ],
+    { timeoutMs: 75_000 },
+  );
+  if (gitClone.status === 0 && fs.existsSync(path.join(gitStagingDir, 'package.json'))) {
+    return { method: 'git-clone', stagingDir: gitStagingDir };
+  }
+  // Windows 下被杀死的 git 进程可能短暂持有目录句柄，忽略清理异常并改用全新独立目录 staging-tarball，根除 EPERM！
+  try { fs.rmSync(gitStagingDir, { recursive: true, force: true }); } catch {}
+
+  // 方式 B：在全新的独立目录 staging-tarball 下载 GitHub 官方 tar.gz 并异步解压
+  const tarStagingDir = path.join(tmpBase, 'staging-tarball');
+  fs.mkdirSync(tarStagingDir, { recursive: true });
   const tarUrl = `https://codeload.github.com/${slug}/tar.gz/refs/heads/${encodeURIComponent(branch)}`;
   const res = await fetchImpl(tarUrl, {
     headers: { 'User-Agent': 'agy-hakimipara-updater' },
@@ -344,18 +423,16 @@ async function downloadSourceToStaging({ slug, branch, stagingDir, fetchImpl = f
     throw new Error(`下载更新压缩包失败（HTTP ${res.status}）`);
   }
   const buf = Buffer.from(await res.arrayBuffer());
-  const tarFile = path.join(os.tmpdir(), `qq-cat-pkg-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.tar.gz`);
+  const tarFile = path.join(os.tmpdir(), `hakimipara-pkg-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.tar.gz`);
   try {
     fs.writeFileSync(tarFile, buf);
-    const untar = spawnSync('tar', ['-xzf', tarFile, '--strip-components=1', '-C', stagingDir], {
-      encoding: 'utf8',
-      timeout: 45_000,
-      windowsHide: true,
+    const untar = await runCommandAsync('tar', ['-xzf', tarFile, '--strip-components=1', '-C', tarStagingDir], {
+      timeoutMs: 60_000,
     });
-    if (untar.status !== 0 || !fs.existsSync(path.join(stagingDir, 'package.json'))) {
-      throw new Error(`解压更新包失败：${untar.stderr || '未知错误'}`);
+    if (untar.status !== 0 || !fs.existsSync(path.join(tarStagingDir, 'package.json'))) {
+      throw new Error(`解压更新包失败：${untar.stderr || untar.error?.message || '未知错误'}`);
     }
-    return { method: 'tarball' };
+    return { method: 'tarball', stagingDir: tarStagingDir };
   } finally {
     try { fs.unlinkSync(tarFile); } catch {}
   }
@@ -363,7 +440,7 @@ async function downloadSourceToStaging({ slug, branch, stagingDir, fetchImpl = f
 
 /**
  * 执行一键在线无损更新：
- * 拉取最新源码 -> 校验完整性 -> 按需补装新增依赖 -> 覆盖更新已安装插件目录 -> 写入 .install-meta.json
+ * 异步拉取最新源码 -> 校验完整性 -> 按需异步补装新增依赖 -> 安全覆盖已安装插件目录 -> 写入 .install-meta.json
  */
 export async function performOnlineUpdate({
   codeRoot = CODE_ROOT,
@@ -389,13 +466,13 @@ export async function performOnlineUpdate({
   const slug = resolveRepoSlug(codeRoot, repo || localBefore.repo);
   let remoteInfo = null;
 
-  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-cat-online-update-'));
-  const stagingDir = path.join(tmpBase, 'staging');
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimipara-online-update-'));
+  let stagingDir = path.join(tmpBase, 'staging-mock');
 
   try {
     let method = 'local-mock';
     if (sourceTarballDir && fs.existsSync(sourceTarballDir)) {
-      fs.cpSync(sourceTarballDir, stagingDir, { recursive: true, force: true });
+      copyTreeSafeSync(sourceTarballDir, stagingDir);
       const pkg = JSON.parse(fs.readFileSync(path.join(stagingDir, 'package.json'), 'utf8'));
       remoteInfo = {
         repo: slug,
@@ -408,8 +485,9 @@ export async function performOnlineUpdate({
       };
     } else {
       remoteInfo = await fetchRemoteLatestInfo({ repo: slug, branch, fetchImpl });
-      const dl = await downloadSourceToStaging({ slug, branch, stagingDir, fetchImpl });
+      const dl = await downloadSourceToStaging({ slug, branch, tmpBase, fetchImpl });
       method = dl.method;
+      stagingDir = dl.stagingDir;
       const gitHead = readGitHeadMeta(stagingDir);
       if (gitHead?.commitSha) {
         remoteInfo.commitSha = gitHead.commitSha;
@@ -428,10 +506,7 @@ export async function performOnlineUpdate({
     for (const rel of ITEMS_TO_SYNC) {
       const srcItem = path.join(stagingDir, rel);
       if (!fs.existsSync(srcItem)) continue;
-      fs.cpSync(srcItem, path.join(dstDir, rel), {
-        recursive: true,
-        force: true,
-        dereference: true,
+      copyTreeSafeSync(srcItem, path.join(dstDir, rel), {
         filter: (p) => !p.includes('node_modules') && !p.endsWith('.tmp') && !p.endsWith('.bak'),
       });
     }
@@ -440,18 +515,14 @@ export async function performOnlineUpdate({
     if (!depsUnchanged) {
       const npmArgs = ['install', '--omit=dev', '--no-audit', '--no-fund'];
       const npmRes = process.platform === 'win32'
-        ? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"npm.cmd ${npmArgs.join(' ')}"`], {
+        ? await runCommandAsync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"npm.cmd ${npmArgs.join(' ')}"`], {
             cwd: dstDir,
-            encoding: 'utf8',
-            timeout: 180_000,
-            windowsHide: true,
+            timeoutMs: 180_000,
             windowsVerbatimArguments: true,
           })
-        : spawnSync('npm', npmArgs, {
+        : await runCommandAsync('npm', npmArgs, {
             cwd: dstDir,
-            encoding: 'utf8',
-            timeout: 180_000,
-            windowsHide: true,
+            timeoutMs: 180_000,
           });
       if (npmRes.status !== 0) {
         throw new Error(`安装更新后的 npm 依赖失败：${(npmRes.stderr || npmRes.stdout || '').slice(0, 300)}`);

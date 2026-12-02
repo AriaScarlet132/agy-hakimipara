@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureRuntimeInitialized, resolveDataDir } from '../src/runtime-paths.js';
+import { copyTreeSafeSync } from '../src/self-updater.js';
 import { hardenDir, hardenFile } from '../src/state-acl.mjs';
 
 const rawArg = String(process.argv[2] || '').trim();
@@ -35,10 +36,7 @@ fs.mkdirSync(targetDir, { recursive: true });
 
 if (fs.existsSync(oldDir) && path.resolve(oldDir) !== targetDir) {
   console.log(`[datadir] 正在将现有配置、会话记忆与工作区无损复制到: ${targetDir} ...`);
-  fs.cpSync(oldDir, targetDir, {
-    recursive: true,
-    force: true,
-    dereference: true,
+  copyTreeSafeSync(oldDir, targetDir, {
     filter: (p) => !p.endsWith('bridge.lock') && !p.endsWith('.tmp'),
   });
 }

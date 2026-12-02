@@ -230,8 +230,25 @@ export function buildMcpConsoleHtml() {
     return new Promise(function (resolve, reject) {
       queue.push({
         toolName: 'qq_cat_open_browser',
-        args: {},
-        resolve: resolve,
+        args: { clientHandlesOpen: Boolean(app && typeof app.openLink === 'function') },
+        resolve: function (res) {
+          if (res && res.url && app && typeof app.openLink === 'function' && !res.openedByServer) {
+            Promise.resolve(app.openLink({ url: res.url })).then(function () {
+              resolve(res);
+            }).catch(function () {
+              // 若宿主拦截或不支持 localhost openLink，回退让服务端直接唤起系统浏览器
+              queue.push({
+                toolName: 'qq_cat_open_browser',
+                args: { clientHandlesOpen: false },
+                resolve: resolve,
+                reject: reject,
+              });
+              pumpQueue();
+            });
+            return;
+          }
+          resolve(res);
+        },
         reject: reject,
       });
       pumpQueue();
@@ -247,6 +264,12 @@ export function buildMcpConsoleHtml() {
     outHtml = outHtml.replaceAll('"/author-avatar.jpg"', `"${dataUri}"`);
   } catch {}
   return outHtml;
+}
+
+function getBridgeProxyTimeoutMs(cleanPath) {
+  if (cleanPath === 'api/system/update-apply') return 300_000;
+  if (cleanPath === 'api/system/update-check' || cleanPath.includes('codex-generate-image')) return 120_000;
+  return 30_000;
 }
 
 async function forwardToLocalBridge({ reqPath, method = 'GET', rawBody }) {
@@ -269,7 +292,7 @@ async function forwardToLocalBridge({ reqPath, method = 'GET', rawBody }) {
       method: upperMethod,
       headers,
       body: (upperMethod !== 'GET' && upperMethod !== 'HEAD' && rawBody !== undefined) ? rawBody : undefined,
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(getBridgeProxyTimeoutMs(cleanPath)),
     });
     const text = await res.text();
     let json = null;
@@ -287,26 +310,50 @@ async function forwardToLocalBridge({ reqPath, method = 'GET', rawBody }) {
     return {
       ok: false,
       status: 502,
-      json: { ok: false, error: `连接本地猫猫桥接服务 (127.0.0.1:${port}) 失败: ${err?.message || err}` },
+      json: { ok: false, error: `连接本地哈基米桥接服务 (127.0.0.1:${port}) 失败: ${err?.message || err}` },
     };
   }
 }
 
-function openExternalBrowserConsole() {
-  const port = getBridgePort();
+export function launchSystemBrowserUrl(url) {
+  const target = String(url || '').trim();
+  if (!/^https?:\/\//i.test(target)) return false;
+  if (process.platform === 'win32') {
+    // 严禁使用 rundll32 url.dll,FileProtocolHandler（在 Windows 11 下会截断 ?token= 查询参数导致免密失效！）
+    const safeCmdUrl = target.replace(/"/g, '%22');
+    spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"start "" "${safeCmdUrl}""`], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    }).unref();
+  } else if (process.platform === 'darwin') {
+    spawn('open', [target], { detached: true, stdio: 'ignore' }).unref();
+  } else {
+    spawn('xdg-open', [target], { detached: true, stdio: 'ignore' }).unref();
+  }
+  return true;
+}
+
+async function openExternalBrowserConsole({ clientHandlesOpen = false } = {}) {
+  const port = await ensureBridgeRunning();
+  // 优先直接委托正在运行的桥接进程以它内存中的真实 consoleToken 打开浏览器，100% 杜绝多目录令牌不一致！
+  if (!clientHandlesOpen) {
+    const bridgeOpen = await forwardToLocalBridge({ reqPath: 'api/open-browser', method: 'POST', rawBody: '{}' });
+    if (bridgeOpen && bridgeOpen.ok && bridgeOpen.json?.ok) {
+      return { ...bridgeOpen.json, openedByServer: true };
+    }
+  }
   const token = readConsoleToken();
   const url = token
     ? `http://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`
     : `http://127.0.0.1:${port}/`;
 
-  if (process.platform === 'win32') {
-    spawn('rundll32.exe', ['url.dll,FileProtocolHandler', url], { detached: true, stdio: 'ignore' }).unref();
-  } else if (process.platform === 'darwin') {
-    spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
-  } else {
-    spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+  if (!clientHandlesOpen) {
+    launchSystemBrowserUrl(url);
+    return { ok: true, port, url, openedByServer: true };
   }
-  return { ok: true, port };
+  return { ok: true, port, url, openedByServer: false };
 }
 
 export function createConsoleMcpServer() {
@@ -427,15 +474,17 @@ export function createConsoleMcpServer() {
     {
       title: 'Open Console in System Browser',
       description: 'Internal app-only helper to open the passwordless full-screen console in the system browser.',
-      inputSchema: z.object({}),
+      inputSchema: z.object({
+        clientHandlesOpen: z.boolean().optional(),
+      }),
       _meta: {
         ui: {
           visibility: ['app'],
         },
       },
     },
-    async () => {
-      const res = openExternalBrowserConsole();
+    async ({ clientHandlesOpen = false } = {}) => {
+      const res = await openExternalBrowserConsole({ clientHandlesOpen });
       return {
         content: [{ type: 'text', text: JSON.stringify(res) }],
         structuredContent: res,

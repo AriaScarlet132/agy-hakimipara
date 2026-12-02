@@ -8837,13 +8837,20 @@ async function main() {
             ? `http://127.0.0.1:${boundBridgePort}/?token=${encodeURIComponent(consoleToken)}`
             : `http://127.0.0.1:${boundBridgePort}/`;
           if (process.platform === 'win32') {
-            spawnDetached('rundll32.exe', ['url.dll,FileProtocolHandler', targetUrl], { detached: true, stdio: 'ignore' }).unref();
+            // 避免 rundll32 url.dll,FileProtocolHandler 在 Windows 11 截断 ?token= 查询参数导致免密失效
+            const safeCmdUrl = targetUrl.replace(/"/g, '%22');
+            spawnDetached(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"start "" "${safeCmdUrl}""`], {
+              detached: true,
+              stdio: 'ignore',
+              windowsHide: true,
+              windowsVerbatimArguments: true,
+            }).unref();
           } else if (process.platform === 'darwin') {
             spawnDetached('open', [targetUrl], { detached: true, stdio: 'ignore' }).unref();
           } else {
             spawnDetached('xdg-open', [targetUrl], { detached: true, stdio: 'ignore' }).unref();
           }
-          sendJson({ ok: true, port: boundBridgePort });
+          sendJson({ ok: true, port: boundBridgePort, url: targetUrl });
           return;
         }
         // ── 插件在线检查更新与一键无损升级（仅限本地控制台管理员访问） ──────────

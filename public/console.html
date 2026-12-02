@@ -5430,11 +5430,18 @@ function buildModelFamilies(models, currentFullModel) {
   return [...map.values()];
 }
 
+function getStandaloneSupportedEfforts(fam) {
+  const id = String(fam?.baseId || '').toLowerCase();
+  if (id.includes('neon') || id.includes('hydrogen')) {
+    return ['low', 'medium', 'high', 'xhigh'];
+  }
+  return ['low', 'medium', 'high'];
+}
+
 function syncResolvedModelInputs() {
   const fam = msFamilies.find((f) => f.baseId === msSelectedBaseId) || msFamilies[0];
   let finalModelId = msSelectedBaseId;
   let finalEffort = msSelectedEffort || 'medium';
-  let isStandalone = false;
   if (fam) {
     const varKeys = Object.keys(fam.variants);
     if (varKeys.length > 0) {
@@ -5445,9 +5452,12 @@ function syncResolvedModelInputs() {
       }
       finalModelId = fam.variants[finalEffort];
     } else {
-      isStandalone = true;
+      const allowed = getStandaloneSupportedEfforts(fam);
+      if (!allowed.includes(finalEffort)) {
+        finalEffort = allowed.includes('high') && finalEffort === 'xhigh' ? 'high' : 'medium';
+        msSelectedEffort = finalEffort;
+      }
       finalModelId = fam.standaloneId || fam.baseId;
-      finalEffort = 'none';
     }
   }
   const hidModel = document.getElementById('dshModelSelect');
@@ -5456,9 +5466,7 @@ function syncResolvedModelInputs() {
   if (hidModel) hidModel.value = finalModelId;
   if (hidEffort) hidEffort.value = finalEffort;
   if (prevEl) {
-    prevEl.textContent = finalModelId
-      ? (isStandalone ? `${finalModelId} (内置自适应)` : `${finalModelId} (effort=${finalEffort})`)
-      : '—';
+    prevEl.textContent = finalModelId ? `${finalModelId} (effort=${finalEffort})` : '—';
   }
 }
 
@@ -5492,7 +5500,8 @@ function renderModelStudioUI() {
       vTag.textContent = fam.vendorLabel;
       const tHint = document.createElement('span');
       tHint.className = 'ms-tier-hint';
-      tHint.textContent = varCount > 0 ? `${varCount} 档思考可选` : '内置自适应';
+      const tierCount = varCount > 0 ? varCount : getStandaloneSupportedEfforts(fam).length;
+      tHint.textContent = `${tierCount} 档思考可选`;
       top.append(vTag, tHint);
 
       const mName = document.createElement('div');
@@ -5516,17 +5525,19 @@ function renderModelStudioUI() {
   track.replaceChildren();
   const famVarKeys = curFam ? Object.keys(curFam.variants) : [];
   const isStandaloneOnly = Boolean(curFam && famVarKeys.length === 0);
+  const standaloneEfforts = curFam ? getStandaloneSupportedEfforts(curFam) : ['low', 'medium', 'high'];
+  const activeSupportedKeys = isStandaloneOnly ? standaloneEfforts : famVarKeys;
 
   if (hint) {
-    hint.textContent = isStandaloneOnly
-      ? `「${curFam.cleanName}」由编排器内置自适应调度思考预算，无需手动选择档位`
-      : (curFam ? `「${curFam.cleanName}」支持独立切换 ${famVarKeys.map((k) => k.toUpperCase()).join(' / ')} 思考档位` : '');
+    hint.textContent = curFam
+      ? `「${curFam.cleanName}」支持独立切换 ${activeSupportedKeys.map((k) => k.toUpperCase()).join(' / ')} 思考档位`
+      : '';
   }
 
-  // Max 档仅在模型自身真实具备 -max 变体时展示；Orchestrator 等无变体模型不开放手动档位与 Max
+  // Max 档仅在模型自身真实具备 -max 变体时展示；Orchestrator (Neon) 支持 4 档，Orchestrator (Carbon/Argon) 支持 3 档
   const effortsToRender = MS_EFFORT_DEFS.filter((def) => def.id !== 'max' || famVarKeys.includes('max'));
   for (const def of effortsToRender) {
-    const supported = !isStandaloneOnly && famVarKeys.includes(def.id);
+    const supported = activeSupportedKeys.includes(def.id);
     const pill = document.createElement('button');
     pill.type = 'button';
     const selected = msSelectedEffort === def.id && supported;
@@ -5538,9 +5549,7 @@ function renderModelStudioUI() {
     const st = document.createElement('strong');
     st.textContent = `${def.icon} ${def.title}`;
     const sm = document.createElement('small');
-    sm.textContent = supported
-      ? def.desc
-      : (isStandaloneOnly ? '编排器内置自适应调度' : '当前基座模型未开放此档位');
+    sm.textContent = supported ? def.desc : '当前基座模型未开放此档位';
     pill.append(st, sm);
     pill.addEventListener('click', () => {
       if (!supported) return;
@@ -5606,17 +5615,16 @@ async function refreshDshModel(force = false, opts = {}) {
 
     const models = Array.isArray(r.models) ? r.models : [];
     msAdvertisedEfforts = Array.isArray(r.options) && r.options.length ? r.options : ['low', 'medium', 'high', 'xhigh'];
-    msSelectedEffort = activeEffort === 'none' ? 'medium' : activeEffort;
+    const normalizedEff = (!activeEffort || activeEffort === 'none') ? 'medium' : activeEffort;
+    msSelectedEffort = normalizedEff;
+    const normDef = MS_EFFORT_DEFS.find((d) => d.id === normalizedEff);
     populateDshModelSelect(models, r.model);
     const matchedFam = msFamilies.find((f) => f.baseId === spActive.baseId);
-    const isMatchedStandalone = Boolean(matchedFam && Object.keys(matchedFam.variants).length === 0);
     document.getElementById('dshModelText').textContent = matchedFam?.cleanName || spActive.cleanName || r.model || '-';
     if (activeEffChip) {
-      activeEffChip.textContent = isMatchedStandalone
-        ? '思考：内置自适应'
-        : `思考：${effortDef ? effortDef.title : activeEffort}`;
+      activeEffChip.textContent = `思考：${normDef ? normDef.title : normalizedEff}`;
     }
-    updateLiveModelChip(r.model || '', isMatchedStandalone ? '' : activeEffort);
+    updateLiveModelChip(r.model || '', normalizedEff);
 
     const parts = [];
     parts.push(`已聚合为 ${msFamilies.length} 款独立基座大模型（底层共 ${models.length} 个档位路由）`);

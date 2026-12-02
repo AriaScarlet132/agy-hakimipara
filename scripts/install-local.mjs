@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { INSTALL_META_FILE, readGitHeadMeta, resolveRepoSlug } from '../src/self-updater.js';
+import { copyTreeSafeSync, INSTALL_META_FILE, readGitHeadMeta, resolveRepoSlug, sameDependencies } from '../src/self-updater.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -70,33 +70,36 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
     'plugin.json',
   ];
 
+  const depsReusable = fs.existsSync(path.join(dstDir, 'node_modules', '@modelcontextprotocol', 'sdk'))
+    && sameDependencies(path.join(dstDir, 'package.json'), path.join(repoRoot, 'package.json'));
+
   for (const rel of itemsToCopy) {
     const src = path.join(repoRoot, rel);
     if (!fs.existsSync(src)) continue;
-    fs.cpSync(src, path.join(dstDir, rel), {
-      recursive: true,
-      force: true,
-      dereference: true,
+    copyTreeSafeSync(src, path.join(dstDir, rel), {
       filter: (p) => !p.includes('node_modules') && !p.endsWith('.tmp') && !p.endsWith('.bak'),
     });
   }
   // 清理历史版本遗留的废弃角色卡模板
   try { fs.rmSync(path.join(dstDir, 'roles', '小鲸鱼.md'), { force: true }); } catch {}
 
-  // 若本地仓库已装好 node_modules，直接快速同步纯 JS 依赖；否则在目标目录执行 npm install --omit=dev
+  // 避免在中文路径下调用 Node 24 存在原生崩溃缺陷的 fs.cpSync 整包复制 node_modules：
+  // 若目标目录已有一致的生产依赖则直接复用；否则优先在纯英文目标目录执行 npm install --omit=dev，离线环境再用 copyTreeSafeSync 兜底
   const srcNodeModules = path.join(repoRoot, 'node_modules');
   const dstNodeModules = path.join(dstDir, 'node_modules');
-  if (fs.existsSync(path.join(srcNodeModules, '@modelcontextprotocol', 'sdk'))) {
-    fs.cpSync(srcNodeModules, dstNodeModules, {
-      recursive: true,
-      force: true,
-      dereference: true,
-    });
-  } else {
-    execSync('npm install --omit=dev --no-audit --no-fund', {
-      cwd: dstDir,
-      stdio: 'inherit',
-    });
+  if (!depsReusable) {
+    try {
+      execSync('npm install --omit=dev --no-audit --no-fund', {
+        cwd: dstDir,
+        stdio: 'inherit',
+      });
+    } catch (npmErr) {
+      if (fs.existsSync(path.join(srcNodeModules, '@modelcontextprotocol', 'sdk'))) {
+        copyTreeSafeSync(srcNodeModules, dstNodeModules);
+      } else {
+        throw npmErr;
+      }
+    }
   }
 
   // 注意：不要在此处改写已安装的 sidecars/cat_studio/sidecar.json 时间戳！
