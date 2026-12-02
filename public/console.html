@@ -8,14 +8,13 @@
 <script>
 // 主题引导：须在样式表之前执行，避免首屏闪一下浅色。
 (function () {
-  var theme;
-  try {
-    var saved = localStorage.getItem('qq-console-theme');
-    theme = saved === 'dark' || saved === 'light' ? saved : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  } catch (error) {
-    theme = 'light';
-  }
+  var saved = null;
+  try { saved = localStorage.getItem('qq-console-theme'); } catch (error) {}
+  var prefersDark = false;
+  try { prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches; } catch (error) {}
+  var theme = saved === 'dark' || saved === 'light' ? saved : (prefersDark ? 'dark' : 'light');
   document.documentElement.dataset.theme = theme;
+  document.documentElement.style.colorScheme = theme;
 })();
 </script>
 <style>
@@ -2287,7 +2286,7 @@ button:active:not(:disabled) {
   .ob-preset-fw {
     font-weight: 700;
     font-size: 13.5px;
-    color: var(--fg);
+    color: var(--text-strong);
   }
   .ob-preset-badge {
     font-size: 10.5px;
@@ -2532,30 +2531,40 @@ button:active:not(:disabled) {
 
   [data-theme="dark"] {
     --bg: #070913;
-    --surface: rgba(22, 27, 46, 0.34);
-    --surface-subtle: rgba(26, 32, 54, 0.28);
-    --surface-sunken: rgba(8, 11, 22, 0.52);
-    --surface-hover: rgba(42, 52, 82, 0.48);
-    --surface-chip: rgba(32, 40, 66, 0.42);
-    --surface-chip-strong: rgba(44, 55, 88, 0.58);
-    --surface-open: rgba(24, 30, 50, 0.38);
-    --card: rgba(20, 25, 44, 0.36);
-    --topbar-bg: rgba(18, 23, 42, 0.24);
-    --save-bar-bg: rgba(20, 26, 46, 0.32);
-    --card-border: rgba(255, 255, 255, 0.18);
-    --border: rgba(255, 255, 255, 0.15);
-    --border-input: rgba(255, 255, 255, 0.18);
-    --border-subtle: rgba(255, 255, 255, 0.10);
-    --text: #f3f5fc;
+    --surface: rgba(20, 26, 46, 0.52);
+    --surface-subtle: rgba(24, 32, 56, 0.44);
+    --surface-sunken: rgba(10, 14, 28, 0.68);
+    --surface-hover: rgba(46, 58, 94, 0.62);
+    --surface-chip: rgba(34, 44, 74, 0.56);
+    --surface-chip-strong: rgba(48, 62, 100, 0.72);
+    --surface-open: rgba(24, 32, 56, 0.54);
+    --card: rgba(18, 24, 44, 0.52);
+    --topbar-bg: rgba(16, 22, 42, 0.44);
+    --save-bar-bg: rgba(18, 25, 48, 0.58);
+    --card-border: rgba(255, 255, 255, 0.20);
+    --border: rgba(255, 255, 255, 0.18);
+    --border-input: rgba(255, 255, 255, 0.22);
+    --border-subtle: rgba(255, 255, 255, 0.13);
+    --text: #f6f8ff;
     --text-strong: #ffffff;
-    --text-secondary: #d4dcf0;
-    --label: #bac6e2;
-    --muted: #98a6c7;
-    --muted-soft: #7b8ab0;
-    --accent: #5496ff;
-    --accent-hover: #75acff;
-    --accent-soft-bg: rgba(84, 150, 255, 0.22);
-    --accent-soft-fg: #99c4ff;
+    --text-input: #f5f8ff;
+    --text-secondary: #e4ecfc;
+    --label: #dae4fb;
+    --muted: #c6d4f0;
+    --muted-soft: #b2c2e6;
+    --placeholder: #98abd4;
+    --icon: #d8e4fc;
+    --eyebrow: #a2ccff;
+    --code-fg: #c4dcff;
+    --code-fg-strong: #dceaff;
+    --pre-fg: #e2ebfd;
+    --fg: #f6f8ff;
+    --warn: #f5cc84;
+    --accent: #78afff;
+    --accent-hover: #96c2ff;
+    --accent-soft-bg: rgba(96, 165, 250, 0.24);
+    --accent-soft-fg: #c2ddff;
+    --accent-soft-fg-muted: #abcbfa;
     --brand-grad: linear-gradient(135deg, #60a5fa 0%, #a78bfa 50%, #f472b6 100%);
     --jelly-rim:
       inset 0 1.3px 0.8px rgba(255, 255, 255, 0.36),
@@ -2575,6 +2584,7 @@ button:active:not(:disabled) {
       inset 0 2px 6px rgba(0, 0, 0, 0.48),
       inset 0 -1px 0.6px rgba(255, 255, 255, 0.14);
     --lg-spot: rgba(255, 255, 255, 0.22);
+    color-scheme: dark;
   }
 
   body {
@@ -3477,6 +3487,43 @@ button:active:not(:disabled) {
     display: none !important;
   }
 
+  /* 深色模式可读性加固：原生下拉选项实色深底亮字 + 高透玻璃小字衬底防极光眩光 + 徽章提亮 */
+  [data-theme="dark"] select {
+    color-scheme: dark;
+  }
+  [data-theme="dark"] select option,
+  [data-theme="dark"] select optgroup {
+    background-color: #131b32;
+    color: #f5f8ff;
+  }
+  html.lg-webgl-on[data-theme="dark"] .sidebar {
+    background: rgba(14, 20, 38, 0.42);
+  }
+  html.lg-webgl-on[data-theme="dark"] .overview-summary .metric {
+    background:
+      radial-gradient(280px circle at var(--lx, 50%) var(--ly, 0%), rgba(255, 255, 255, calc(var(--lit-o, 0.12) * 1)), transparent 65%),
+      rgba(14, 20, 38, 0.38);
+  }
+  [data-theme="dark"] .meta,
+  [data-theme="dark"] small,
+  [data-theme="dark"] .nav-label,
+  [data-theme="dark"] .nav-note,
+  [data-theme="dark"] .breadcrumb,
+  [data-theme="dark"] .ms-tier-hint,
+  [data-theme="dark"] .ms-model-desc,
+  [data-theme="dark"] .ob-preset-desc,
+  [data-theme="dark"] .card h2:after {
+    text-shadow: 0 1px 2px rgba(4, 7, 18, 0.52);
+  }
+  [data-theme="dark"] .brand-ver-pill,
+  [data-theme="dark"] .ob-preset-badge,
+  [data-theme="dark"] .ms-vendor-tag:not(.claude):not(.other),
+  [data-theme="dark"] .ms-chip.accent {
+    color: #bedcff;
+    background: rgba(96, 165, 250, 0.22);
+    border-color: rgba(147, 197, 253, 0.36);
+  }
+
 </style>
 </head>
 <body>
@@ -3518,7 +3565,7 @@ button:active:not(:disabled) {
       <div id="connectionAlert" class="connection-alert" role="alert" hidden></div>
       <div id="onboardingQuickBanner" class="onboarding-banner" data-page="overview" hidden>
         <div>
-          <strong id="onboardingBannerTitle">🐾 欢迎在反重力客户端养猫！还差一步即可开始聊天</strong>
+          <strong id="onboardingBannerTitle">✨ 欢迎在反重力客户端养猫！还差一步即可开始聊天</strong>
           <p id="onboardingBannerDesc">前往「机器人接入」页面，选择 NapCat / OpenQQ / SnowLuma / LLOneBot / Lagrange 一键连接并勾选允许发言的 QQ 群。</p>
         </div>
         <button type="button" class="primary" data-view="onboarding">打开接入向导 →</button>
@@ -5054,7 +5101,7 @@ async function refreshRoles() {
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'small';
-      editBtn.textContent = '✎ 编辑内容';
+      editBtn.textContent = '✎\uFE0E 编辑内容';
       editBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         openRoleForEdit(role.name, { scrollToEditor: true });
@@ -9177,6 +9224,7 @@ document.addEventListener('visibilitychange', () => {
   }
   function apply(theme, persist) {
     root.dataset.theme = theme;
+    root.style.colorScheme = theme;
     if (persist) { try { localStorage.setItem('qq-console-theme', theme); } catch (error) {} }
     var dark = theme === 'dark';
     button.textContent = dark ? '☀' : '☾';
@@ -9191,6 +9239,17 @@ document.addEventListener('visibilitychange', () => {
   media.addEventListener('change', function (event) {
     if (!stored()) apply(event.matches ? 'dark' : 'light', false);
   });
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(function () {
+      var cur = root.dataset.theme === 'dark' ? 'dark' : 'light';
+      if (root.style.colorScheme !== cur) root.style.colorScheme = cur;
+      var dark = cur === 'dark';
+      if (button.getAttribute('aria-pressed') !== String(dark)) {
+        button.textContent = dark ? '☀' : '☾';
+        button.setAttribute('aria-pressed', String(dark));
+      }
+    }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+  }
 })();
 
 // ================= True Optical Liquid Glass Engine (WebGL Snell + BK7 Dispersion + SVG SDF Displacement + Jelly Spring) =================
