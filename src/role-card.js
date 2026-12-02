@@ -43,7 +43,8 @@ function stripModeTags(heading) {
 export function parseRoleSections(text) {
   const sections = [];
   let current = null;
-  for (const line of String(text ?? '').split('\n')) {
+  const normalized = String(text ?? '').replace(/\r\n?/g, '\n');
+  for (const line of normalized.split('\n')) {
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     if (!heading) {
       if (!current) {
@@ -90,7 +91,7 @@ export function roleSectionReport(text, mode) {
 
 /** 统计各模式的字符数，用于控制台提示「去掉另一模式的专属小节后还剩多少」。 */
 export function roleCharStats(text) {
-  const source = String(text ?? '');
+  const source = String(text ?? '').replace(/\r\n?/g, '\n');
   const sections = parseRoleSections(source);
   const sum = (list) => list.reduce((total, section) => total + section.lines.join('\n').trim().length, 0);
   return {

@@ -5394,6 +5394,7 @@ function buildModelFamilies(models, currentFullModel) {
   const map = new Map();
   const list = Array.isArray(models) ? models.filter((x) => x && x.id) : [];
   for (const item of list) {
+    if (String(item.id || '').trim().toLowerCase() === 'gemini-pro-orchestrator-argon') continue;
     const sp = splitModelAndEffort(item.id, item.name);
     let fam = map.get(sp.baseId);
     if (!fam) {

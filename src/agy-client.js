@@ -54,7 +54,6 @@ export const FALLBACK_AGY_MODELS = [
   { id: 'gemini-4-hydrogen-low', name: 'Gemini 4 Hydrogen (Low)', group: 'Gemini 4 Hydrogen' },
   { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)', group: 'Gemini Orchestrator' },
   { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)', group: 'Gemini Orchestrator' },
-  { id: 'gemini-pro-orchestrator-argon', name: 'Orchestrator (Argon)', group: 'Gemini Orchestrator' },
   { id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)', group: 'Gemini 3.8 Flash' },
   { id: 'gemini-3.8-flash-medium', name: 'Gemini 3.8 Flash (Medium)', group: 'Gemini 3.8 Flash' },
   { id: 'gemini-3.8-flash-low', name: 'Gemini 3.8 Flash (Low)', group: 'Gemini 3.8 Flash' },
@@ -119,6 +118,7 @@ export function parseAgyModelsOutput(stdout) {
     const id = line.slice(0, tabIdx).trim();
     const name = line.slice(tabIdx + 1).trim();
     if (!id || !/^[A-Za-z0-9._:/-]+$/.test(id)) continue;
+    if (id.toLowerCase() === 'gemini-pro-orchestrator-argon') continue;
     if (seen.has(id)) continue;
     seen.add(id);
     models.push({

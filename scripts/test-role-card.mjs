@@ -110,4 +110,8 @@ test('真实人格卡可用，且筛选不丢公共内容', () => {
   const broRaw = fs.readFileSync(broFile, 'utf8');
   assert.match(selectRoleText(broRaw, 'v2'), /贴吧老哥/);
   assert.doesNotMatch(selectRoleText(broRaw, 'v2'), /\[SILENT\]/);
+
+  // 显式验证 Windows CRLF (\r\n) 换行符下标题与分代标记依然 100% 正常解析
+  const crlfCard = raw.replace(/\r?\n/g, '\r\n');
+  assert.doesNotMatch(selectRoleText(crlfCard, 'v2'), /空格分隔（例如|\[SILENT\]/);
 });
