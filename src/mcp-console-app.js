@@ -159,12 +159,9 @@ export function buildMcpConsoleHtml() {
 
   function syncTheme(ctx) {
     if (!ctx) return;
-    if (ctx.theme === 'dark' || ctx.theme === 'light') {
+    if (!window.__catUserPickedTheme && (ctx.theme === 'dark' || ctx.theme === 'light')) {
       document.documentElement.dataset.theme = ctx.theme;
-      if (typeof applyDocumentTheme === 'function') applyDocumentTheme(ctx.theme);
-    }
-    if (ctx.styles && ctx.styles.variables && typeof applyHostStyleVariables === 'function') {
-      applyHostStyleVariables(ctx.styles.variables);
+      document.documentElement.style.colorScheme = ctx.theme;
     }
   }
 

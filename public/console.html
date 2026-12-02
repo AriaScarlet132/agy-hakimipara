@@ -2447,8 +2447,8 @@ button:active:not(:disabled) {
     position: fixed;
     inset: 0;
     z-index: 9999;
-    background: rgba(15, 23, 42, 0.55);
-    backdrop-filter: blur(3px);
+    background: var(--overlay, rgba(30, 41, 75, 0.24));
+    backdrop-filter: blur(6px);
     display: grid;
     place-items: center;
     padding: 16px;
@@ -2458,12 +2458,12 @@ button:active:not(:disabled) {
   }
   .cat-modal-card {
     width: min(420px, calc(100vw - 32px));
-    background: var(--card, #1e293b);
-    color: var(--fg, #e2e8f0);
-    border: 1px solid var(--card-border, rgba(148, 163, 184, 0.28));
-    border-radius: 14px;
-    padding: 18px 20px;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    background: var(--modal-bg, rgba(255, 255, 255, 0.96));
+    color: var(--text);
+    border: 1px solid var(--card-border);
+    border-radius: 22px;
+    padding: 20px 22px;
+    box-shadow: var(--jelly-rim), var(--jelly-shadow);
   }
   .cat-modal-title {
     font-size: 14.5px;
@@ -2482,55 +2482,74 @@ button:active:not(:disabled) {
 
   /* ================= AGY哈基米控制台 · True Optical Liquid Glass Engine (WebGL Snell + SVG Displacement + Auroraqua Iced Jelly) ================= */
   :root {
-    --bg: #eef2fb;
-    --surface: rgba(255, 255, 255, 0.34);
-    --surface-subtle: rgba(255, 255, 255, 0.28);
-    --surface-sunken: rgba(236, 241, 252, 0.46);
-    --surface-hover: rgba(255, 255, 255, 0.56);
-    --surface-chip: rgba(255, 255, 255, 0.44);
-    --surface-chip-strong: rgba(255, 255, 255, 0.64);
-    --surface-open: rgba(255, 255, 255, 0.38);
-    --card: rgba(255, 255, 255, 0.36);
-    --topbar-bg: rgba(255, 255, 255, 0.22);
-    --save-bar-bg: rgba(255, 255, 255, 0.28);
-    --card-border: rgba(255, 255, 255, 0.72);
-    --border: rgba(255, 255, 255, 0.65);
-    --border-input: rgba(255, 255, 255, 0.78);
-    --border-subtle: rgba(255, 255, 255, 0.48);
-    --text: #1c1b33;
-    --text-strong: #0e0d24;
-    --text-secondary: #353358;
-    --label: #3e3c63;
-    --muted: #56547a;
-    --muted-soft: #6f6d94;
-    --accent: #3b66f5;
-    --accent-hover: #2952e3;
-    --accent-soft-bg: rgba(59, 102, 245, 0.14);
-    --accent-soft-fg: #264cd6;
-    --brand-grad: linear-gradient(135deg, #2563eb 0%, #7c3aed 50%, #ec4899 100%);
+    --bg: #f2f5fd;
+    --surface: rgba(255, 255, 255, 0.72);
+    --surface-subtle: rgba(255, 255, 255, 0.66);
+    --surface-sunken: rgba(246, 249, 255, 0.88);
+    --surface-hover: rgba(255, 255, 255, 0.90);
+    --surface-chip: rgba(255, 255, 255, 0.76);
+    --surface-chip-strong: rgba(255, 255, 255, 0.90);
+    --surface-open: rgba(255, 255, 255, 0.78);
+    --card: rgba(255, 255, 255, 0.72);
+    --modal-bg: rgba(255, 255, 255, 0.96);
+    --topbar-bg: rgba(255, 255, 255, 0.68);
+    --save-bar-bg: rgba(255, 255, 255, 0.82);
+    --overlay: rgba(30, 41, 75, 0.22);
+    --toast-bg: rgba(255, 255, 255, 0.96);
+    --toast-fg: #12162b;
+    --card-border: rgba(255, 255, 255, 0.88);
+    --border: rgba(203, 213, 232, 0.75);
+    --border-input: rgba(191, 204, 228, 0.85);
+    --border-subtle: rgba(214, 223, 240, 0.68);
+    --text: #14162b;
+    --text-strong: #080a18;
+    --text-input: #12162b;
+    --text-secondary: #252947;
+    --label: #2b3052;
+    --muted: #3d4366;
+    --muted-soft: #4d5478;
+    --placeholder: #626b8c;
+    --icon: #354063;
+    --eyebrow: #2147d6;
+    --code-fg: #223c88;
+    --code-fg-strong: #193075;
+    --pre-fg: #222a44;
+    --fg: #14162b;
+    --warn: #b4690e;
+    --accent: #2956e8;
+    --accent-hover: #1e46d0;
+    --accent-soft-bg: rgba(59, 102, 245, 0.13);
+    --accent-soft-fg: #1d42c4;
+    --accent-soft-fg-muted: #3855b3;
+    --brand-grad: linear-gradient(135deg, #2563eb 0%, #7c3aed 50%, #db2777 100%);
     --jelly-rim:
-      inset 0 1.5px 1px rgba(255, 255, 255, 0.94),
-      inset 0 -8px 20px rgba(31, 38, 135, 0.06),
-      inset 0 -1px 1.2px rgba(255, 255, 255, 0.62),
-      inset 1px 0 1px rgba(255, 255, 255, 0.68),
-      inset -1px 0 1px rgba(255, 255, 255, 0.50);
+      inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
+      inset 0 -8px 20px rgba(31, 38, 135, 0.04),
+      inset 0 -1px 1.2px rgba(255, 255, 255, 0.75),
+      inset 1px 0 1px rgba(255, 255, 255, 0.80),
+      inset -1px 0 1px rgba(255, 255, 255, 0.65);
     --jelly-shadow:
-      0 14px 38px -8px rgba(31, 38, 135, 0.13),
-      0 4px 10px -2px rgba(31, 38, 135, 0.06),
-      0 0 0 0.5px rgba(255, 255, 255, 0.55);
+      0 14px 36px -8px rgba(31, 38, 135, 0.10),
+      0 4px 10px -2px rgba(31, 38, 135, 0.05),
+      0 0 0 1px rgba(208, 218, 238, 0.52);
     --jelly-pill-rim:
-      inset 0 1.5px 0.8px rgba(255, 255, 255, 0.96),
-      inset 0 -5px 12px rgba(31, 38, 135, 0.05),
-      0 6px 16px -4px rgba(31, 38, 135, 0.11);
+      inset 0 1.5px 0.8px rgba(255, 255, 255, 0.98),
+      inset 0 -4px 10px rgba(31, 38, 135, 0.04),
+      0 6px 16px -4px rgba(31, 38, 135, 0.09);
     --jelly-well:
-      inset 0 2px 5px rgba(24, 30, 88, 0.07),
-      inset 0 -1px 0.8px rgba(255, 255, 255, 0.88);
-    --lg-spot: rgba(255, 255, 255, 0.72);
+      inset 0 1.5px 4px rgba(31, 41, 95, 0.05),
+      inset 0 -1px 0.8px rgba(255, 255, 255, 0.92);
+    --lg-spot: rgba(255, 255, 255, 0.78);
     --radius: 28px;
+    color-scheme: light;
   }
 
   [data-theme="dark"] {
     --bg: #070913;
+    --modal-bg: rgba(18, 24, 46, 0.92);
+    --overlay: rgba(4, 7, 15, 0.72);
+    --toast-bg: rgba(22, 30, 56, 0.95);
+    --toast-fg: #f6f8ff;
     --surface: rgba(20, 26, 46, 0.52);
     --surface-subtle: rgba(24, 32, 56, 0.44);
     --surface-sunken: rgba(10, 14, 28, 0.68);
@@ -2885,12 +2904,13 @@ button:active:not(:disabled) {
   }
   .author-bili-pill {
     font-size: 10px;
-    font-weight: 660;
+    font-weight: 700;
     padding: 1.5px 7px;
     border-radius: 999px;
-    background: linear-gradient(180deg, #ff7ea5 0%, #f43f75 100%);
-    color: #fff;
-    box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.72), 0 2px 6px rgba(244, 63, 117, 0.32);
+    background: linear-gradient(180deg, #eb2f70 0%, #cf1b59 100%);
+    color: #ffffff;
+    text-shadow: 0 1px 1.5px rgba(110, 10, 45, 0.38);
+    box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.45), 0 2px 6px rgba(219, 39, 119, 0.28);
   }
   .author-card small {
     margin: 4px 0 0 0 !important;
@@ -2949,10 +2969,10 @@ button:active:not(:disabled) {
   /* 当 WebGL Snell 透镜激活时，前 5 张指标卡直接透出底层 GPU 实时折射与 RGB 色散！ */
   html.lg-webgl-on .overview-summary .metric {
     background:
-      radial-gradient(280px circle at var(--lx, 50%) var(--ly, 0%), rgba(255, 255, 255, calc(var(--lit-o, 0.22) * 1)), transparent 65%),
-      rgba(255, 255, 255, 0.12);
-    backdrop-filter: blur(6px) saturate(150%);
-    -webkit-backdrop-filter: blur(6px) saturate(150%);
+      radial-gradient(280px circle at var(--lx, 50%) var(--ly, 0%), rgba(255, 255, 255, calc(var(--lit-o, 0.26) * 1)), transparent 65%),
+      rgba(255, 255, 255, 0.62);
+    backdrop-filter: blur(10px) saturate(160%);
+    -webkit-backdrop-filter: blur(10px) saturate(160%);
   }
   html.lg-webgl-on[data-theme="dark"] .overview-summary .metric {
     background:
@@ -2964,7 +2984,6 @@ button:active:not(:disabled) {
     padding: 20px 22px;
     overflow: hidden;
     will-change: transform;
-    transition: box-shadow 0.24s ease;
   }
   .overview-summary .metric-link:hover {
     box-shadow:
@@ -2978,6 +2997,7 @@ button:active:not(:disabled) {
     padding: 26px 28px;
   }
   .modal {
+    background: var(--modal-bg, rgba(255, 255, 255, 0.96)) !important;
     border-radius: 30px;
     backdrop-filter: blur(36px) saturate(200%);
     -webkit-backdrop-filter: blur(36px) saturate(200%);
@@ -3006,47 +3026,58 @@ button:active:not(:disabled) {
   .ob-mode-tabs button {
     border-radius: 22px;
   }
+  .ob-preset-card {
+    color: var(--text);
+  }
+  .ob-preset-card.active {
+    color: var(--text-strong);
+    text-shadow: none;
+  }
   .mode-row button.active,
   .ob-mode-tabs button.active {
-    background: linear-gradient(180deg, rgba(59, 102, 245, 0.18) 0%, rgba(124, 58, 237, 0.10) 100%);
-    color: var(--accent);
-    border-color: rgba(99, 102, 241, 0.48);
+    background: linear-gradient(180deg, rgba(59, 102, 245, 0.16) 0%, rgba(124, 58, 237, 0.09) 100%);
+    color: var(--accent-soft-fg);
+    border-color: rgba(59, 102, 245, 0.48);
     text-shadow: none;
     box-shadow:
       inset 0 1.5px 1px rgba(255, 255, 255, 0.92),
-      0 10px 26px -6px rgba(59, 102, 245, 0.24);
+      0 10px 26px -6px rgba(59, 102, 245, 0.18);
   }
   [data-theme="dark"] .mode-row button.active,
   [data-theme="dark"] .ob-mode-tabs button.active {
     background: linear-gradient(180deg, rgba(84, 150, 255, 0.30) 0%, rgba(139, 92, 246, 0.18) 100%);
-    color: #a4cafe;
+    color: #b8d8ff;
     border-color: rgba(120, 175, 255, 0.44);
     box-shadow:
       inset 0 1.2px 0.8px rgba(255, 255, 255, 0.34),
       0 12px 28px -6px rgba(0, 0, 0, 0.55);
   }
 
-  /* 液态蓝紫极光水滴主按钮 */
-  button.active,
-  .primary {
-    background: linear-gradient(180deg, rgba(79, 140, 255, 0.94) 0%, rgba(59, 102, 245, 0.96) 60%, rgba(99, 82, 242, 0.96) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.52);
-    color: #ffffff;
-    font-weight: 620;
-    text-shadow: 0 1px 1px rgba(15, 30, 85, 0.22);
+  /* 液态蓝紫极光水滴实心主按钮（严格限定选择器，避免把浅底 .active 卡片/标签染成白字） */
+  .primary,
+  #silentOn.active,
+  #silentOff.active,
+  .ms-vendor-tabs button.active {
+    background: linear-gradient(180deg, #3568f7 0%, #244ee2 58%, #4b38d8 100%);
+    border: 1px solid rgba(30, 64, 200, 0.45);
+    color: #ffffff !important;
+    font-weight: 640;
+    text-shadow: 0 1px 2px rgba(10, 20, 72, 0.38);
     box-shadow:
-      inset 0 1.8px 1.2px rgba(255, 255, 255, 0.78),
-      inset 0 -3px 8px rgba(20, 35, 110, 0.28),
-      0 10px 24px -5px rgba(59, 102, 245, 0.45);
+      inset 0 1px 0.8px rgba(255, 255, 255, 0.46),
+      inset 0 -3px 8px rgba(15, 28, 96, 0.28),
+      0 8px 22px -5px rgba(37, 78, 226, 0.42);
   }
-  button.active:hover:not(:disabled),
-  .primary:hover:not(:disabled) {
-    background: linear-gradient(180deg, rgba(96, 154, 255, 0.98) 0%, rgba(69, 112, 250, 0.98) 60%, rgba(112, 94, 248, 0.98) 100%);
-    border-color: rgba(255, 255, 255, 0.68);
-    color: #ffffff;
+  .primary:hover:not(:disabled),
+  #silentOn.active:hover:not(:disabled),
+  #silentOff.active:hover:not(:disabled),
+  .ms-vendor-tabs button.active:hover:not(:disabled) {
+    background: linear-gradient(180deg, #4778ff 0%, #2e59eb 58%, #5744e3 100%);
+    border-color: rgba(59, 102, 245, 0.65);
+    color: #ffffff !important;
     box-shadow:
-      inset 0 2px 1.4px rgba(255, 255, 255, 0.85),
-      0 14px 30px -5px rgba(59, 102, 245, 0.55);
+      inset 0 1.2px 1px rgba(255, 255, 255, 0.55),
+      0 12px 28px -5px rgba(37, 78, 226, 0.52);
   }
 
   /* 凹陷式冰晶输入槽 */
@@ -3357,16 +3388,60 @@ button:active:not(:disabled) {
     border-top: 1px solid var(--border-subtle);
   }
 
-  /* ── 真二阶胡克弹簧按钮与拨杆系统（Hooke's Law Spring Buttons & Toggle Switches）── */
-  /* 移除 CSS 对 transform 的过渡与静态位移，交由 60/120fps 胡克弹簧物理引擎实时驱动，杜绝黏滞打架 */
-  html:not(.spring-reduced-motion) button,
+  /* ── 1. 卡片专属丝滑缓出动效（Ease-Out Cards: 柔和无过冲，悬停轻浮、按压柔落、进场顺滑）── */
+  [data-page]:not([hidden]),
+  .overview-summary,
+  .page-heading {
+    animation: cardEaseOutIn 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  @keyframes cardEaseOutIn {
+    from { opacity: 0; transform: translate3d(0, 10px, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+  .card,
+  .overview-summary .metric,
+  button.ms-model-card,
+  button.ms-effort-pill,
+  .ob-preset-card,
+  .mode-row > button,
+  .ob-mode-tabs > button,
+  .persona-item,
+  .v2-tool-item,
+  .update-info-box {
+    transition:
+      transform 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+      background 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+      color 0.20s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  }
+  html:not(.spring-reduced-motion) .metric-link:hover:not(:disabled),
+  html:not(.spring-reduced-motion) button.ms-model-card:hover:not(:disabled),
+  html:not(.spring-reduced-motion) button.ms-effort-pill:hover:not(:disabled),
+  html:not(.spring-reduced-motion) .ob-preset-card:hover:not(:disabled),
+  html:not(.spring-reduced-motion) .mode-row > button:hover:not(:disabled),
+  html:not(.spring-reduced-motion) .ob-mode-tabs > button:hover:not(:disabled),
+  html:not(.spring-reduced-motion) .persona-item:hover {
+    transform: translate3d(0, -3px, 0) !important;
+  }
+  html:not(.spring-reduced-motion) .metric-link:active:not(:disabled),
+  html:not(.spring-reduced-motion) button.ms-model-card:active:not(:disabled),
+  html:not(.spring-reduced-motion) button.ms-effort-pill:active:not(:disabled),
+  html:not(.spring-reduced-motion) .ob-preset-card:active:not(:disabled),
+  html:not(.spring-reduced-motion) .mode-row > button:active:not(:disabled),
+  html:not(.spring-reduced-motion) .ob-mode-tabs > button:active:not(:disabled),
+  html:not(.spring-reduced-motion) .persona-item:active {
+    transform: translate3d(0, -0.5px, 0) scale(0.988) !important;
+    transition-duration: 0.12s !important;
+  }
+
+  /* ── 2. 真二阶胡克弹簧按钮与拨杆系统（仅作用于普通按钮、胶囊、图标、导航与开关，排除卡片）── */
+  html:not(.spring-reduced-motion) button:not(.ms-model-card):not(.ms-effort-pill):not(.ob-preset-card):not(.metric-link),
   html:not(.spring-reduced-motion) .update-pill-btn,
   html:not(.spring-reduced-motion) .icon-button,
   html:not(.spring-reduced-motion) .nav-item,
   html:not(.spring-reduced-motion) .sidebar .nav-item:not(.active),
-  html:not(.spring-reduced-motion) .metric-link,
-  html:not(.spring-reduced-motion) .tag,
-  html:not(.spring-reduced-motion) .ob-preset-card {
+  html:not(.spring-reduced-motion) .tag {
     transform-origin: center center;
     backface-visibility: hidden;
     will-change: transform;
@@ -3376,11 +3451,19 @@ button:active:not(:disabled) {
       color 0.18s ease,
       box-shadow 0.20s cubic-bezier(0.22, 1, 0.36, 1) !important;
   }
-  html:not(.spring-reduced-motion) button:not(.nav-item):hover:not(:disabled),
-  html:not(.spring-reduced-motion) button:active:not(:disabled),
+  html:not(.spring-reduced-motion) .mode-row > button,
+  html:not(.spring-reduced-motion) .ob-mode-tabs > button {
+    transition:
+      transform 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+      background 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+      color 0.20s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  }
+  html:not(.spring-reduced-motion) button:not(.nav-item):not(.ms-model-card):not(.ms-effort-pill):not(.ob-preset-card):not(.metric-link):hover:not(:disabled),
+  html:not(.spring-reduced-motion) button:not(.ms-model-card):not(.ms-effort-pill):not(.ob-preset-card):not(.metric-link):active:not(:disabled),
   html:not(.spring-reduced-motion) .sidebar .nav-item:not(.active):hover,
-  html:not(.spring-reduced-motion) .tag:hover,
-  html:not(.spring-reduced-motion) .ob-preset-card:hover {
+  html:not(.spring-reduced-motion) .tag:hover {
     transform: none;
   }
 
@@ -3388,27 +3471,20 @@ button:active:not(:disabled) {
   button[data-spring-pressed="1"]:not(:disabled),
   .update-pill-btn[data-spring-pressed="1"]:not(:disabled),
   .icon-button[data-spring-pressed="1"]:not(:disabled),
-  .ob-preset-card[data-spring-pressed="1"],
   .tag[data-spring-pressed="1"] {
     box-shadow:
       inset 0 2px 4px rgba(15, 23, 42, 0.14),
       inset 0 1px 0.5px rgba(255, 255, 255, 0.65),
       0 2px 6px -2px rgba(31, 38, 135, 0.16) !important;
   }
-  button.primary[data-spring-pressed="1"]:not(:disabled),
-  button.active[data-spring-pressed="1"]:not(:disabled) {
+  button.primary[data-spring-pressed="1"]:not(:disabled) {
     box-shadow:
       inset 0 2.5px 6px rgba(12, 22, 78, 0.38),
       inset 0 1px 0.8px rgba(255, 255, 255, 0.65),
       0 4px 12px -3px rgba(59, 102, 245, 0.42) !important;
   }
-  .overview-summary .metric-link[data-spring-pressed="1"] {
-    box-shadow:
-      var(--jelly-rim),
-      0 8px 20px -6px rgba(59, 102, 245, 0.20) !important;
-  }
 
-  /* 液态胶囊弹簧拨杆开关（针对表单与工具卡片开关，排除表格行勾选与联系人列表勾选） */
+  /* 液态胶囊弹簧拨杆开关（浅色模式使用清爽浅蓝白槽，绝不发黑） */
   input[type="checkbox"]:not([data-slang-select]):not(#slangCandidateSelectAll):not(#slangConfirmedSelectAll):not(#slangRejectedSelectAll) {
     -webkit-appearance: none;
     appearance: none;
@@ -3420,11 +3496,11 @@ button:active:not(:disabled) {
     min-width: 38px;
     padding: 0 !important;
     border-radius: 999px;
-    background: rgba(148, 163, 184, 0.32);
-    border: 1px solid var(--card-border);
+    background: #d8e1f2;
+    border: 1px solid rgba(148, 168, 206, 0.65);
     box-shadow:
-      inset 0 1.5px 3px rgba(15, 23, 42, 0.12),
-      0 1px 0.5px rgba(255, 255, 255, 0.65);
+      inset 0 1px 2.5px rgba(30, 48, 96, 0.10),
+      0 1px 0.5px rgba(255, 255, 255, 0.85);
     cursor: pointer;
     flex-shrink: 0;
     transition:
@@ -3433,7 +3509,8 @@ button:active:not(:disabled) {
       box-shadow 0.24s ease !important;
   }
   [data-theme="dark"] input[type="checkbox"]:not([data-slang-select]):not(#slangCandidateSelectAll):not(#slangConfirmedSelectAll):not(#slangRejectedSelectAll) {
-    background: rgba(148, 163, 184, 0.20);
+    background: rgba(148, 163, 184, 0.24);
+    border-color: var(--card-border);
     box-shadow:
       inset 0 1.5px 3px rgba(0, 0, 0, 0.42),
       0 1px 0.5px rgba(255, 255, 255, 0.12);
@@ -3448,7 +3525,7 @@ button:active:not(:disabled) {
     border-radius: 999px;
     background: linear-gradient(180deg, #ffffff 0%, #f1f5ff 100%);
     box-shadow:
-      0 2px 5px rgba(15, 23, 42, 0.24),
+      0 2px 5px rgba(15, 23, 42, 0.22),
       inset 0 1px 0.6px rgba(255, 255, 255, 0.95);
     transition:
       left 0.42s cubic-bezier(0.32, 1.72, 0.38, 1),
@@ -3460,11 +3537,11 @@ button:active:not(:disabled) {
     width: 20px;
   }
   input[type="checkbox"]:not([data-slang-select]):not(#slangCandidateSelectAll):not(#slangConfirmedSelectAll):not(#slangRejectedSelectAll):checked {
-    background: linear-gradient(135deg, rgba(79, 140, 255, 0.96) 0%, rgba(99, 82, 242, 0.96) 100%);
-    border-color: rgba(255, 255, 255, 0.55);
+    background: linear-gradient(135deg, #3568f7 0%, #5240e0 100%);
+    border-color: rgba(37, 78, 226, 0.55);
     box-shadow:
-      inset 0 1px 1px rgba(255, 255, 255, 0.45),
-      0 4px 12px -2px rgba(59, 102, 245, 0.42);
+      inset 0 1px 1px rgba(255, 255, 255, 0.42),
+      0 4px 12px -2px rgba(59, 102, 245, 0.38);
   }
   input[type="checkbox"]:not([data-slang-select]):not(#slangCandidateSelectAll):not(#slangConfirmedSelectAll):not(#slangRejectedSelectAll):checked::after {
     left: 18px;
@@ -3487,7 +3564,32 @@ button:active:not(:disabled) {
     display: none !important;
   }
 
-  /* 深色模式可读性加固：原生下拉选项实色深底亮字 + 高透玻璃小字衬底防极光眩光 + 徽章提亮 */
+  /* 浅色与深色双向纯净度加固：消除浅色模式黑底残留 + 原生下拉框实色托底 */
+  #lgWebglCanvas {
+    background: linear-gradient(135deg, #f4f7ff 0%, #fceef5 48%, #edf3ff 100%);
+  }
+  [data-theme="dark"] #lgWebglCanvas {
+    background: radial-gradient(ellipse at 20% 15%, #13254c 0%, #090d1c 55%, #1d1033 100%);
+  }
+  html.lg-webgl-on .sidebar {
+    background: rgba(255, 255, 255, 0.64);
+  }
+  :root:not([data-theme="dark"]) select {
+    color-scheme: light;
+  }
+  :root:not([data-theme="dark"]) select option,
+  :root:not([data-theme="dark"]) select optgroup {
+    background-color: #ffffff;
+    color: #14162b;
+  }
+  :root:not([data-theme="dark"]) .ob-copy-box {
+    background: rgba(240, 245, 255, 0.85);
+    border-color: rgba(191, 204, 228, 0.78);
+  }
+  :root:not([data-theme="dark"]) .toast {
+    border: 1px solid rgba(59, 102, 245, 0.25);
+    box-shadow: 0 12px 32px -6px rgba(31, 38, 135, 0.18);
+  }
   [data-theme="dark"] select {
     color-scheme: dark;
   }
@@ -9234,7 +9336,9 @@ document.addEventListener('visibilitychange', () => {
   }
   apply(root.dataset.theme === 'dark' ? 'dark' : 'light', false);
   button.addEventListener('click', function () {
-    apply(root.dataset.theme === 'dark' ? 'light' : 'dark', true);
+    var nextTheme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    window.__catUserPickedTheme = nextTheme;
+    apply(nextTheme, true);
   });
   media.addEventListener('change', function (event) {
     if (!stored()) apply(event.matches ? 'dark' : 'light', false);
@@ -9353,8 +9457,12 @@ document.addEventListener('visibilitychange', () => {
     vlWrap.classList.add('is-playing');
   }
 
-  // 二阶欠阻尼胡克弹簧求解器：F = -k*(x - target) - c*v，支持悬停磁吸、按压蓄力、释放过冲弹跳与随时连续打断
-  var SPRING_SEL = 'button:not(:disabled), .metric-link, .tag, .ob-preset-card, input[type="checkbox"]:not(:disabled)';
+  // 二阶欠阻尼胡克弹簧求解器：仅作用于普通按钮、主按钮、图标按钮、导航项与开关；所有卡片均交由 CSS ease-out 缓出曲线丝滑处理
+  var SPRING_SEL = 'button:not(:disabled):not(.ms-model-card):not(.ms-effort-pill):not(.ob-preset-card):not(.metric-link), .tag, input[type="checkbox"]:not(:disabled)';
+  var CARD_EASE_OUT_SEL = '.card, .metric, .metric-link, .ms-model-card, .ms-effort-pill, .ob-preset-card, .persona-item, .v2-tool-item, .mode-row > button, .ob-mode-tabs > button';
+  function isCardEaseElement(el) {
+    return Boolean(el && el.matches && el.matches(CARD_EASE_OUT_SEL));
+  }
   var springStates = new WeakMap();
   var activeSprings = new Set();
   var springRaf = 0;
@@ -9378,24 +9486,6 @@ document.addEventListener('visibilitychange', () => {
         press: { tx: 2.0, ty: 1.0, sx: 0.965, sy: 0.935 },
         downVel: { vx: -20, vy: 24, vsx: -0.9, vsy: -1.3 },
         upVel: { vx: 72, vy: -26, vsx: 1.55, vsy: 1.95 }
-      };
-    }
-    var pCls = el.parentElement && el.parentElement.classList;
-    if (
-      (el.classList && (
-        el.classList.contains('ms-model-card') ||
-        el.classList.contains('ms-effort-pill') ||
-        el.classList.contains('metric-link') ||
-        el.classList.contains('ob-preset-card')
-      )) ||
-      (pCls && (pCls.contains('mode-row') || pCls.contains('ob-mode-tabs')))
-    ) {
-      return {
-        k: 440, c: 18.0,
-        hover: { tx: 0, ty: -2.8, sx: 1.024, sy: 1.024, magX: 2.6, magY: 1.8 },
-        press: { tx: 0, ty: 2.2, sx: 1.038, sy: 0.940 },
-        downVel: { vx: 0, vy: 56, vsx: 0.85, vsy: -1.45 },
-        upVel: { vx: 0, vy: -96, vsx: -1.30, vsy: 2.20 }
       };
     }
     return {
@@ -9523,7 +9613,7 @@ document.addEventListener('visibilitychange', () => {
   document.addEventListener('pointerover', function (ev) {
     if (reducedMotion || ev.pointerType === 'touch' || !ev.target || !ev.target.closest) return;
     var btn = ev.target.closest(SPRING_SEL);
-    if (!btn) return;
+    if (!btn || isCardEaseElement(btn)) return;
     if (ev.relatedTarget && btn.contains(ev.relatedTarget)) return;
     hoveredSpringEl = btn;
     var st = ensureSpring(btn);
@@ -9541,7 +9631,7 @@ document.addEventListener('visibilitychange', () => {
   document.addEventListener('pointerout', function (ev) {
     if (reducedMotion || !ev.target || !ev.target.closest) return;
     var btn = ev.target.closest(SPRING_SEL);
-    if (!btn) return;
+    if (!btn || isCardEaseElement(btn)) return;
     if (ev.relatedTarget && btn.contains(ev.relatedTarget)) return;
     if (hoveredSpringEl === btn) hoveredSpringEl = null;
     var st = springStates.get(btn);
@@ -9556,13 +9646,8 @@ document.addEventListener('visibilitychange', () => {
   document.addEventListener('pointerdown', function (ev) {
     if (ev.button !== 0 || !ev.target || !ev.target.closest) return;
     var btn = ev.target.closest(SPRING_SEL);
-    if (!btn) return;
-    if (
-      btn.classList.contains('primary') ||
-      btn.id === 'openUpdaterBtn' ||
-      btn.classList.contains('metric-link') ||
-      btn.classList.contains('ms-model-card')
-    ) {
+    if (!btn || isCardEaseElement(btn)) return;
+    if (btn.classList.contains('primary') || btn.id === 'openUpdaterBtn') {
       emitVolumetricLight(btn);
     }
     if (reducedMotion) return;
@@ -9722,8 +9807,12 @@ document.addEventListener('visibilitychange', () => {
   // ── 4. WebGL 真光路七步渲染器（Auroraqua 极光流体 FBO + Cyt-56 Snell 折射 & BK7 色散）──
   var canvas = document.getElementById('lgWebglCanvas');
   if (!canvas) return;
-  var gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' });
+  var gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' });
   if (!gl) return;
+  canvas.addEventListener('webglcontextlost', function (ev) {
+    ev.preventDefault();
+    document.documentElement.classList.remove('lg-webgl-on');
+  }, false);
 
   // 遵守 Cyt-56 必踩坑铁律：不用 GLSL 保留字 half/filter/input/output，不用逆序 smoothstep，每面板独立 draw call，翻转纹理 Y 轴
   var VS_FULL = 'attribute vec2 aPos; varying vec2 vUv; void main(){ vUv = aPos*0.5+0.5; gl_Position = vec4(aPos,0.0,1.0); }';
