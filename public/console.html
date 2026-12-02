@@ -3347,6 +3347,136 @@ button:active:not(:disabled) {
     border-top: 1px solid var(--border-subtle);
   }
 
+  /* ── 真二阶胡克弹簧按钮与拨杆系统（Hooke's Law Spring Buttons & Toggle Switches）── */
+  /* 移除 CSS 对 transform 的过渡与静态位移，交由 60/120fps 胡克弹簧物理引擎实时驱动，杜绝黏滞打架 */
+  html:not(.spring-reduced-motion) button,
+  html:not(.spring-reduced-motion) .update-pill-btn,
+  html:not(.spring-reduced-motion) .icon-button,
+  html:not(.spring-reduced-motion) .nav-item,
+  html:not(.spring-reduced-motion) .sidebar .nav-item:not(.active),
+  html:not(.spring-reduced-motion) .metric-link,
+  html:not(.spring-reduced-motion) .tag,
+  html:not(.spring-reduced-motion) .ob-preset-card {
+    transform-origin: center center;
+    backface-visibility: hidden;
+    will-change: transform;
+    transition:
+      background 0.18s ease,
+      border-color 0.18s ease,
+      color 0.18s ease,
+      box-shadow 0.20s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  }
+  html:not(.spring-reduced-motion) button:not(.nav-item):hover:not(:disabled),
+  html:not(.spring-reduced-motion) button:active:not(:disabled),
+  html:not(.spring-reduced-motion) .sidebar .nav-item:not(.active):hover,
+  html:not(.spring-reduced-motion) .tag:hover,
+  html:not(.spring-reduced-motion) .ob-preset-card:hover {
+    transform: none;
+  }
+
+  /* 弹簧按压触底时的景深阴影收紧与内凹高光反馈 */
+  button[data-spring-pressed="1"]:not(:disabled),
+  .update-pill-btn[data-spring-pressed="1"]:not(:disabled),
+  .icon-button[data-spring-pressed="1"]:not(:disabled),
+  .ob-preset-card[data-spring-pressed="1"],
+  .tag[data-spring-pressed="1"] {
+    box-shadow:
+      inset 0 2px 4px rgba(15, 23, 42, 0.14),
+      inset 0 1px 0.5px rgba(255, 255, 255, 0.65),
+      0 2px 6px -2px rgba(31, 38, 135, 0.16) !important;
+  }
+  button.primary[data-spring-pressed="1"]:not(:disabled),
+  button.active[data-spring-pressed="1"]:not(:disabled) {
+    box-shadow:
+      inset 0 2.5px 6px rgba(12, 22, 78, 0.38),
+      inset 0 1px 0.8px rgba(255, 255, 255, 0.65),
+      0 4px 12px -3px rgba(59, 102, 245, 0.42) !important;
+  }
+  .overview-summary .metric-link[data-spring-pressed="1"] {
+    box-shadow:
+      var(--jelly-rim),
+      0 8px 20px -6px rgba(59, 102, 245, 0.20) !important;
+  }
+
+  /* 液态胶囊弹簧拨杆开关（针对表单与工具卡片开关，排除表格行勾选与联系人列表勾选） */
+  input[type="checkbox"]:not([data-slang-select]):not(#slangCandidateSelectAll):not(#slangConfirmedSelectAll):not(#slangRejectedSelectAll) {
+    -webkit-appearance: none;
+    appearance: none;
+    position: relative;
+    display: inline-block;
+    vertical-align: middle;
+    width: 38px !important;
+    height: 22px !important;
+    min-width: 38px;
+    padding: 0 !important;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.32);
+    border: 1px solid var(--card-border);
+    box-shadow:
+      inset 0 1.5px 3px rgba(15, 23, 42, 0.12),
+      0 1px 0.5px rgba(255, 255, 255, 0.65);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition:
+      background 0.24s ease,
+      border-color 0.24s ease,
+      box-shadow 0.24s ease !important;
+  }
+  [data-theme="dark"] input[type="checkbox"]:not([data-slang-select]):not(#slangCandidateSelectAll):not(#slangConfirmedSelectAll):not(#slangRejectedSelectAll) {
+    background: rgba(148, 163, 184, 0.20);
+    box-shadow:
+      inset 0 1.5px 3px rgba(0, 0, 0, 0.42),
+      0 1px 0.5px rgba(255, 255, 255, 0.12);
+  }
+  input[type="checkbox"]:not([data-slang-select]):not(#slangCandidateSelectAll):not(#slangConfirmedSelectAll):not(#slangRejectedSelectAll)::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: linear-gradient(180deg, #ffffff 0%, #f1f5ff 100%);
+    box-shadow:
+      0 2px 5px rgba(15, 23, 42, 0.24),
+      inset 0 1px 0.6px rgba(255, 255, 255, 0.95);
+    transition:
+      left 0.42s cubic-bezier(0.32, 1.72, 0.38, 1),
+      width 0.22s cubic-bezier(0.32, 1.65, 0.4, 1),
+      transform 0.38s cubic-bezier(0.32, 1.72, 0.38, 1);
+  }
+  /* 按住开关瞬间水滴珠横向蓄力拉长 */
+  input[type="checkbox"]:not([data-slang-select]):not(#slangCandidateSelectAll):not(#slangConfirmedSelectAll):not(#slangRejectedSelectAll):active::after {
+    width: 20px;
+  }
+  input[type="checkbox"]:not([data-slang-select]):not(#slangCandidateSelectAll):not(#slangConfirmedSelectAll):not(#slangRejectedSelectAll):checked {
+    background: linear-gradient(135deg, rgba(79, 140, 255, 0.96) 0%, rgba(99, 82, 242, 0.96) 100%);
+    border-color: rgba(255, 255, 255, 0.55);
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.45),
+      0 4px 12px -2px rgba(59, 102, 245, 0.42);
+  }
+  input[type="checkbox"]:not([data-slang-select]):not(#slangCandidateSelectAll):not(#slangConfirmedSelectAll):not(#slangRejectedSelectAll):checked::after {
+    left: 18px;
+  }
+  input[type="checkbox"]:not([data-slang-select]):not(#slangCandidateSelectAll):not(#slangConfirmedSelectAll):not(#slangRejectedSelectAll):checked:active::after {
+    left: 14px;
+    width: 20px;
+  }
+  /* 联系人列表中的勾选框保留清爽方圆小尺寸，避免挤压群号布局 */
+  .ob-contact-item input[type="checkbox"] {
+    -webkit-appearance: auto !important;
+    appearance: auto !important;
+    width: 17px !important;
+    height: 17px !important;
+    min-width: 17px !important;
+    border-radius: 5px;
+    box-shadow: none !important;
+  }
+  .ob-contact-item input[type="checkbox"]::after {
+    display: none !important;
+  }
+
 </style>
 </head>
 <body>
@@ -9145,7 +9275,10 @@ document.addEventListener('visibilitychange', () => {
   }
   buildCapsuleDisplacementMap(opts.svgScale);
 
-  // ── 2. 轮廓体积光（Volumetric Light）+ 果冻压扁回弹物理（Jelly Squash & Spring）+ 邻板互照 ──
+  // ── 2. 轮廓体积光（Volumetric Light）+ 真二阶胡克定律弹簧引擎（2nd-Order Hooke's Law Spring）+ 邻板互照 ──
+  if (reducedMotion) {
+    document.documentElement.classList.add('spring-reduced-motion');
+  }
   var vlWrap = document.getElementById('lgVolumetric');
   function emitVolumetricLight(btn) {
     if (reducedMotion || !vlWrap || !btn || !btn.getBoundingClientRect) return;
@@ -9161,45 +9294,282 @@ document.addEventListener('visibilitychange', () => {
     vlWrap.classList.add('is-playing');
   }
 
-  function jellySpringBack(el) {
-    if (reducedMotion || !el) { if (el) el.style.transform = ''; return; }
-    var t0 = performance.now();
-    var dur = 480;
-    function tick(now) {
-      var p = Math.min(1, (now - t0) / dur);
-      if (p >= 1) {
-        el.style.transform = '';
+  // 二阶欠阻尼胡克弹簧求解器：F = -k*(x - target) - c*v，支持悬停磁吸、按压蓄力、释放过冲弹跳与随时连续打断
+  var SPRING_SEL = 'button:not(:disabled), .metric-link, .tag, .ob-preset-card, input[type="checkbox"]:not(:disabled)';
+  var springStates = new WeakMap();
+  var activeSprings = new Set();
+  var springRaf = 0;
+  var springLastT = 0;
+  var hoveredSpringEl = null;
+
+  function getSpringProfile(el) {
+    if (el.tagName === 'INPUT' && el.type === 'checkbox') {
+      return {
+        k: 560, c: 18.5,
+        hover: { tx: 0, ty: -0.8, sx: 1.06, sy: 1.06, magX: 0, magY: 0 },
+        press: { tx: 0, ty: 0.8, sx: 1.15, sy: 0.85 },
+        downVel: { vx: 0, vy: 28, vsx: 1.2, vsy: -1.8 },
+        upVel: { vx: 0, vy: -38, vsx: -1.6, vsy: 2.5 }
+      };
+    }
+    if (el.classList && el.classList.contains('nav-item')) {
+      return {
+        k: 480, c: 19.0,
+        hover: { tx: 4.5, ty: 0, sx: 1.022, sy: 1.022, magX: 2.0, magY: 1.2 },
+        press: { tx: 2.0, ty: 1.0, sx: 0.965, sy: 0.935 },
+        downVel: { vx: -20, vy: 24, vsx: -0.9, vsy: -1.3 },
+        upVel: { vx: 72, vy: -26, vsx: 1.55, vsy: 1.95 }
+      };
+    }
+    var pCls = el.parentElement && el.parentElement.classList;
+    if (
+      (el.classList && (
+        el.classList.contains('ms-model-card') ||
+        el.classList.contains('ms-effort-pill') ||
+        el.classList.contains('metric-link') ||
+        el.classList.contains('ob-preset-card')
+      )) ||
+      (pCls && (pCls.contains('mode-row') || pCls.contains('ob-mode-tabs')))
+    ) {
+      return {
+        k: 440, c: 18.0,
+        hover: { tx: 0, ty: -2.8, sx: 1.024, sy: 1.024, magX: 2.6, magY: 1.8 },
+        press: { tx: 0, ty: 2.2, sx: 1.038, sy: 0.940 },
+        downVel: { vx: 0, vy: 56, vsx: 0.85, vsy: -1.45 },
+        upVel: { vx: 0, vy: -96, vsx: -1.30, vsy: 2.20 }
+      };
+    }
+    return {
+      k: 520, c: 18.6,
+      hover: { tx: 0, ty: -2.0, sx: 1.045, sy: 1.045, magX: 3.6, magY: 2.2 },
+      press: { tx: 0, ty: 2.2, sx: 1.080, sy: 0.880 },
+      downVel: { vx: 0, vy: 64, vsx: 1.35, vsy: -2.15 },
+      upVel: { vx: 0, vy: -112, vsx: -1.90, vsy: 2.95 }
+    };
+  }
+
+  function ensureSpring(el) {
+    var st = springStates.get(el);
+    if (!st) {
+      st = {
+        el: el,
+        prof: getSpringProfile(el),
+        tx: 0, ty: 0, sx: 1, sy: 1,
+        vx: 0, vy: 0, vsx: 0, vsy: 0,
+        ttx: 0, tty: 0, tsx: 1, tsy: 1,
+        magOx: 0, magOy: 0,
+        hovered: false,
+        pressed: false
+      };
+      springStates.set(el, st);
+    } else {
+      st.prof = getSpringProfile(el);
+    }
+    return st;
+  }
+
+  function syncSpringTarget(st) {
+    var p = st.prof;
+    if (st.pressed) {
+      st.ttx = p.press.tx + st.magOx * 0.35;
+      st.tty = p.press.ty + st.magOy * 0.35;
+      st.tsx = p.press.sx;
+      st.tsy = p.press.sy;
+    } else if (st.hovered) {
+      st.ttx = p.hover.tx + st.magOx;
+      st.tty = p.hover.ty + st.magOy;
+      st.tsx = p.hover.sx;
+      st.tsy = p.hover.sy;
+    } else {
+      st.ttx = 0;
+      st.tty = 0;
+      st.tsx = 1;
+      st.tsy = 1;
+    }
+  }
+
+  function wakeSpring(st) {
+    if (reducedMotion || !st || !st.el) return;
+    activeSprings.add(st);
+    if (!springRaf) {
+      springLastT = performance.now();
+      springRaf = requestAnimationFrame(stepSprings);
+    }
+  }
+
+  function stepSprings(now) {
+    var rawDt = (now - springLastT) / 1000;
+    springLastT = now;
+    var dt = Math.min(0.032, Math.max(0.001, rawDt || 0.016));
+    var subDt = dt * 0.5;
+
+    activeSprings.forEach(function (st) {
+      var el = st.el;
+      if (!el || !el.isConnected || el.disabled) {
+        if (el) {
+          el.style.transform = '';
+          el.removeAttribute('data-spring-pressed');
+        }
+        st.hovered = false;
+        st.pressed = false;
+        activeSprings.delete(st);
         return;
       }
-      // 阻尼余晃弹簧：1 - exp(-5t)*cos(9t)
-      var wave = Math.exp(-5.2 * p) * Math.cos(9.5 * p);
-      var sx = 1 + 0.045 * wave;
-      var sy = 1 - 0.055 * wave;
-      el.style.transform = 'scale(' + sx.toFixed(4) + ',' + sy.toFixed(4) + ')';
-      requestAnimationFrame(tick);
+      var k = st.prof.k;
+      var c = st.prof.c;
+      for (var step = 0; step < 2; step++) {
+        st.vx += (-k * (st.tx - st.ttx) - c * st.vx) * subDt;
+        st.tx += st.vx * subDt;
+        st.vy += (-k * (st.ty - st.tty) - c * st.vy) * subDt;
+        st.ty += st.vy * subDt;
+        st.vsx += (-k * (st.sx - st.tsx) - c * st.vsx) * subDt;
+        st.sx += st.vsx * subDt;
+        st.vsy += (-k * (st.sy - st.tsy) - c * st.vsy) * subDt;
+        st.sy += st.vsy * subDt;
+      }
+
+      var sxClamped = Math.max(0.72, Math.min(1.28, st.sx));
+      var syClamped = Math.max(0.72, Math.min(1.28, st.sy));
+      var atRest =
+        !st.hovered &&
+        !st.pressed &&
+        Math.abs(st.tx) < 0.06 &&
+        Math.abs(st.ty) < 0.06 &&
+        Math.abs(st.sx - 1) < 0.0008 &&
+        Math.abs(st.sy - 1) < 0.0008 &&
+        Math.abs(st.vx) < 0.4 &&
+        Math.abs(st.vy) < 0.4 &&
+        Math.abs(st.vsx) < 0.005 &&
+        Math.abs(st.vsy) < 0.005;
+
+      if (atRest) {
+        st.tx = 0; st.ty = 0; st.sx = 1; st.sy = 1;
+        st.vx = 0; st.vy = 0; st.vsx = 0; st.vsy = 0;
+        el.style.transform = '';
+        activeSprings.delete(st);
+      } else {
+        el.style.transform =
+          'translate3d(' + st.tx.toFixed(2) + 'px,' + st.ty.toFixed(2) + 'px,0) ' +
+          'scale(' + sxClamped.toFixed(4) + ',' + syClamped.toFixed(4) + ')';
+      }
+    });
+
+    if (activeSprings.size > 0) {
+      springRaf = requestAnimationFrame(stepSprings);
+    } else {
+      springRaf = 0;
     }
-    requestAnimationFrame(tick);
   }
+
+  document.addEventListener('pointerover', function (ev) {
+    if (reducedMotion || ev.pointerType === 'touch' || !ev.target || !ev.target.closest) return;
+    var btn = ev.target.closest(SPRING_SEL);
+    if (!btn) return;
+    if (ev.relatedTarget && btn.contains(ev.relatedTarget)) return;
+    hoveredSpringEl = btn;
+    var st = ensureSpring(btn);
+    if (!st.hovered) {
+      st.hovered = true;
+      // 轻巧悬停起跳微脉冲
+      st.vy -= 18;
+      st.vsx += 0.22;
+      st.vsy += 0.22;
+    }
+    syncSpringTarget(st);
+    wakeSpring(st);
+  }, { passive: true });
+
+  document.addEventListener('pointerout', function (ev) {
+    if (reducedMotion || !ev.target || !ev.target.closest) return;
+    var btn = ev.target.closest(SPRING_SEL);
+    if (!btn) return;
+    if (ev.relatedTarget && btn.contains(ev.relatedTarget)) return;
+    if (hoveredSpringEl === btn) hoveredSpringEl = null;
+    var st = springStates.get(btn);
+    if (!st) return;
+    st.hovered = false;
+    st.magOx = 0;
+    st.magOy = 0;
+    syncSpringTarget(st);
+    wakeSpring(st);
+  }, { passive: true });
 
   document.addEventListener('pointerdown', function (ev) {
     if (ev.button !== 0 || !ev.target || !ev.target.closest) return;
-    var btn = ev.target.closest('button:not(:disabled), .metric-link');
+    var btn = ev.target.closest(SPRING_SEL);
     if (!btn) return;
-    if (!reducedMotion) {
-      // 果冻被按瘪下陷：变宽 4.5%、变扁 6.5%
-      btn.style.transform = 'scale(1.045, 0.935)';
-    }
-    if (btn.classList.contains('primary') || btn.id === 'openUpdaterBtn' || btn.classList.contains('metric-link')) {
+    if (
+      btn.classList.contains('primary') ||
+      btn.id === 'openUpdaterBtn' ||
+      btn.classList.contains('metric-link') ||
+      btn.classList.contains('ms-model-card')
+    ) {
       emitVolumetricLight(btn);
     }
-    var onUp = function () {
-      window.removeEventListener('pointerup', onUp, true);
-      window.removeEventListener('pointercancel', onUp, true);
-      jellySpringBack(btn);
+    if (reducedMotion) return;
+
+    var st = ensureSpring(btn);
+    st.pressed = true;
+    btn.setAttribute('data-spring-pressed', '1');
+    st.vx += st.prof.downVel.vx;
+    st.vy += st.prof.downVel.vy;
+    st.vsx += st.prof.downVel.vsx;
+    st.vsy += st.prof.downVel.vsy;
+    syncSpringTarget(st);
+    wakeSpring(st);
+
+    var release = function (upEv) {
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
+      btn.removeAttribute('data-spring-pressed');
+      if (!st.pressed) return;
+      st.pressed = false;
+      if (upEv && upEv.type === 'pointercancel') {
+        st.hovered = false;
+        st.magOx = 0;
+        st.magOy = 0;
+      } else {
+        // 释放瞬间注入弹簧反向冲量，产生清脆的过冲弹起与 2~3 次阻尼余振
+        st.vx += st.prof.upVel.vx;
+        st.vy += st.prof.upVel.vy;
+        st.vsx += st.prof.upVel.vsx;
+        st.vsy += st.prof.upVel.vsy;
+      }
+      syncSpringTarget(st);
+      wakeSpring(st);
     };
-    window.addEventListener('pointerup', onUp, true);
-    window.addEventListener('pointercancel', onUp, true);
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
   }, { passive: true });
+
+  // 键盘 Space / Enter 操作按钮时同步触发弹簧按压与回弹
+  document.addEventListener('keydown', function (ev) {
+    if (reducedMotion || ev.repeat || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+    var el = document.activeElement;
+    if (!el || !el.matches || !el.matches(SPRING_SEL)) return;
+    var st = ensureSpring(el);
+    st.pressed = true;
+    el.setAttribute('data-spring-pressed', '1');
+    st.vy += st.prof.downVel.vy * 0.8;
+    st.vsx += st.prof.downVel.vsx * 0.8;
+    st.vsy += st.prof.downVel.vsy * 0.8;
+    syncSpringTarget(st);
+    wakeSpring(st);
+  });
+  document.addEventListener('keyup', function (ev) {
+    if (reducedMotion || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+    var el = document.activeElement;
+    if (!el || !el.matches || !el.matches(SPRING_SEL)) return;
+    var st = springStates.get(el);
+    if (!st || !st.pressed) return;
+    st.pressed = false;
+    el.removeAttribute('data-spring-pressed');
+    st.vy += st.prof.upVel.vy * 0.85;
+    st.vsx += st.prof.upVel.vsx * 0.85;
+    st.vsy += st.prof.upVel.vsy * 0.85;
+    syncSpringTarget(st);
+    wakeSpring(st);
+  });
 
   var ptrClient = { x: window.innerWidth * 0.4, y: window.innerHeight * 0.3, active: 0 };
   var moveRaf = 0;
@@ -9207,6 +9577,20 @@ document.addEventListener('visibilitychange', () => {
     ptrClient.x = ev.clientX;
     ptrClient.y = ev.clientY;
     ptrClient.active = 1;
+    if (!reducedMotion && hoveredSpringEl && hoveredSpringEl.isConnected) {
+      var hst = springStates.get(hoveredSpringEl);
+      if (hst && hst.hovered && (hst.prof.hover.magX || hst.prof.hover.magY)) {
+        var hr = hoveredSpringEl.getBoundingClientRect();
+        if (hr.width > 0 && hr.height > 0) {
+          var nx = Math.max(-1, Math.min(1, ((ev.clientX - hr.left) / hr.width - 0.5) * 2));
+          var ny = Math.max(-1, Math.min(1, ((ev.clientY - hr.top) / hr.height - 0.5) * 2));
+          hst.magOx = nx * hst.prof.hover.magX;
+          hst.magOy = ny * hst.prof.hover.magY;
+          syncSpringTarget(hst);
+          wakeSpring(hst);
+        }
+      }
+    }
     if (reducedMotion || moveRaf) return;
     moveRaf = requestAnimationFrame(function () {
       moveRaf = 0;
