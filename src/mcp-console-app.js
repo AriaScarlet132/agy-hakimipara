@@ -310,7 +310,21 @@ function openExternalBrowserConsole() {
 }
 
 export function createConsoleMcpServer() {
-  const server = new McpServer({ name: 'qq-cat-console', version: '1.0.0' });
+  let avatarIcons = undefined;
+  try {
+    const svgBuf = fs.readFileSync(path.join(CODE_ROOT, 'assets', 'logo.svg'));
+    const jpgBuf = fs.readFileSync(path.join(CODE_ROOT, 'assets', 'author-avatar.jpg'));
+    avatarIcons = [
+      { src: `data:image/svg+xml;base64,${svgBuf.toString('base64')}`, mimeType: 'image/svg+xml', sizes: ['any'] },
+      { src: `data:image/jpeg;base64,${jpgBuf.toString('base64')}`, mimeType: 'image/jpeg', sizes: ['128x128'] },
+    ];
+  } catch {}
+
+  const server = new McpServer({
+    name: 'agy-hakimipara-console',
+    version: '1.0.0',
+    ...(avatarIcons ? { icons: avatarIcons } : {}),
+  });
 
   server.registerResource(
     'qq-cat-console-ui',

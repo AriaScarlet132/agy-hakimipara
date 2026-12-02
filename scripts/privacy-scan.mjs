@@ -37,6 +37,7 @@ const DEFAULT_RULES = {
     'package-lock.json',
     'src/sensitive.js',
     'docs/guides/PRIVACY.md',
+    'assets/logo.svg',
   ],
   // 精细化「文件 + 规则」豁免：不再整文件放行源码或测试文件，
   // 确保任何文件（包括 scripts/test-*）一旦混入真实 QQ 号、本机路径或高熵密钥都会立即报警！
