@@ -3,7 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn as nodeSpawn, execFile as nodeExecFile } from 'node:child_process';
-import { discoverClientLanguageServer, executeClientLsTurn } from './client-ls-runner.js';
+import {
+  discoverClientLanguageServer,
+  executeClientLsTurn,
+  formatClientModelDisplayName,
+  probeClientLsAvailableModels,
+} from './client-ls-runner.js';
 
 export const AGY_BACKEND_MODES = ['auto', 'client-ls', 'agy-cli'];
 export const AGY_EFFORT_OPTIONS = ['low', 'medium', 'high', 'xhigh'];
@@ -546,11 +551,22 @@ export class AgyApiClient {
     }
 
     const run = (async () => {
-      // 纯客户端模式或本机未安装外部 agy CLI 时，直接使用与客户端内置一致的 27 项模型清单，不触发无谓的子进程报错
+      // 纯客户端模式或本机未安装外部 agy CLI 时，优先从运行中的客户端实时探测该账号真实支持的模型清单，离线再回退内置清单
       if (!this._hasCustomSpawn && (this.backendMode === 'client-ls' || !this._binaryExists())) {
-        const ls = await this.refreshClientLsStatus({ force: false });
+        const ls = await this.refreshClientLsStatus({ force });
+        let probedList = [];
+        if (ls.connected) {
+          try {
+            const rawModels = await probeClientLsAvailableModels({ force, fetchImpl: this._fetch, homeDir: this._homeDir });
+            probedList = rawModels.map((item) => {
+              const id = typeof item === 'string' ? item : item.id;
+              const name = (typeof item === 'object' && item?.name) ? item.name : formatClientModelDisplayName(id);
+              return { id, name, group: classifyAgyModelGroup(id, name) };
+            });
+          } catch {}
+        }
         this._modelsSource = ls.connected ? 'client-ls' : 'fallback';
-        this._modelsCache = FALLBACK_AGY_MODELS.map((m) => ({ ...m }));
+        this._modelsCache = probedList.length > 0 ? probedList : FALLBACK_AGY_MODELS.map((m) => ({ ...m }));
         this._modelsFetchedAt = Date.now();
         return {
           models: this._modelsCache.map((m) => ({ ...m })),

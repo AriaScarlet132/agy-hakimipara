@@ -9,7 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync, spawn as spawnDetached } from 'node:child_process';
 import { GEN1_ROLE_LINE_RE, parseRoleSections, roleCharStats, roleSectionReport, selectRoleText } from './role-card.js';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OneBotClient, ONEBOT_PRESETS, ONEBOT_MODES, normalizeOneBotConfig, probeOneBotConnection, inspectLocalOneBotConfigFile, discoverLocalOneBotConfig, text } from './onebot-client.js';
 import { unwrap, createTurnCollector } from './turn-collector.js';
 import { AgyApiClient, AGY_EFFORT_OPTIONS, resolveAgyBinary } from './agy-client.js';
@@ -8925,6 +8925,19 @@ async function main() {
                   try { saveState(); } catch {}
                   try { saveSocialV2State(); } catch {}
                   releaseLock();
+                  if (!process.env.QQ_CAT_SIDECAR_MODE) {
+                    try {
+                      const nextBridge = path.join(fs.existsSync(targetPluginDir) ? targetPluginDir : CODE_ROOT, 'src', 'bridge.js');
+                      const bootExpr = `setTimeout(() => { import(${JSON.stringify(pathToFileURL(nextBridge).href)}).catch(() => {}); }, 450);`;
+                      spawnDetached(process.execPath, ['-e', bootExpr], {
+                        cwd: ROOT,
+                        env: { ...process.env, QQ_CAT_DATA_DIR: ROOT },
+                        detached: true,
+                        stdio: 'ignore',
+                        windowsHide: true,
+                      }).unref();
+                    } catch {}
+                  }
                   process.exit(0);
                 }, 900);
               }

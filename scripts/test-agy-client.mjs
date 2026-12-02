@@ -14,7 +14,14 @@ import {
   normalizeAgyToolName,
 } from '../src/agy-client.js';
 import { evaluateClientHook, SANDBOX_PROMPT_MARKER } from '../hooks/client-guard.mjs';
-import { registerCatClientConversation } from '../src/client-ls-runner.js';
+import {
+  discoverClientLanguageServer,
+  executeClientLsTurn,
+  extractConversationId,
+  parseAvailableModelsFromError,
+  registerCatClientConversation,
+  resolveCompatibleClientLsModel,
+} from '../src/client-ls-runner.js';
 import { createTurnCollector, unwrap } from '../src/turn-collector.js';
 import { generateImageWithCodex, resolveCodexBinary } from '../src/codex-imagegen.js';
 
@@ -953,6 +960,148 @@ process.stdin.on('end', () => {
       if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
       else process.env.CODEX_HOME = prevCodexHome;
     }
+  });
+
+  await test('client-ls resilience: fake HTTP-200 port filtering, empty CreateConversation -> StartCascade fallback & unknown-model self-heal', async () => {
+    // 1. Unit checks for heterogenous ID extraction & model normalization
+    assert.equal(extractConversationId({ conversation: { id: 'c-1' } }), 'c-1');
+    assert.equal(extractConversationId({ id: 'c-top' }), 'c-top');
+    assert.equal(extractConversationId({ conversationId: 'c-alt' }), 'c-alt');
+    assert.equal(extractConversationId({ cascadeId: 'c-cas' }), 'c-cas');
+    assert.equal(extractConversationId({}), '');
+    assert.equal(resolveCompatibleClientLsModel('gemini-3.8-flash-medium', []), 'flash');
+    assert.equal(resolveCompatibleClientLsModel('gemini-3.8-flash-medium', ['gemini-3.8-flash-tiered', 'gemini-4-neon-high']), 'gemini-3.8-flash-tiered');
+    assert.equal(resolveCompatibleClientLsModel('gemini-4-neon-high', ['gemini-3.1-pro-high', 'gemini-3-flash']), 'pro');
+    assert.deepEqual(
+      parseAvailableModelsFromError('invalid_argument: unknown model "foo"; available models: gemini-3-flash, gemini-3.1-pro-high, gemini-pro-orchestrator-argon (error ID: 123)'),
+      ['gemini-3-flash', 'gemini-3.1-pro-high']
+    );
+
+    // 2. End-to-end resilience: fake port 59999 returns HTTP 200 HTML; real port 58888 returns HTTP 200 {} on CreateConversation -> falls back to StartCascade + GetCascadeTrajectory!
+    const fakeHome2 = path.join(tmpDir, 'fake-home-resilience');
+    const daemonDir2 = path.join(fakeHome2, '.gemini', 'antigravity', 'daemon');
+    fs.mkdirSync(daemonDir2, { recursive: true });
+
+    const oldFile = path.join(daemonDir2, 'hub_58888.json');
+    const fakeNewerFile = path.join(daemonDir2, 'hub_59999.json');
+    fs.writeFileSync(oldFile, JSON.stringify({ pid: process.pid, httpPort: 58888, csrfToken: 'real-tok', lsVersion: '2.29.0' }), 'utf8');
+    fs.writeFileSync(fakeNewerFile, JSON.stringify({ pid: process.pid, httpPort: 59999, csrfToken: 'fake-tok', lsVersion: '2.29.0' }), 'utf8');
+    const nowSec = Date.now() / 1000;
+    fs.utimesSync(oldFile, nowSec - 10, nowSec - 10);
+    fs.utimesSync(fakeNewerFile, nowSec, nowSec);
+
+    let trajPollCount = 0;
+    const calledMethods = [];
+    const mockResilientFetch = async (url, init = {}) => {
+      const u = String(url);
+      // Port 59999 simulates a hijacked/reused port serving SPA HTML 200 OK for every route
+      if (u.includes(':59999/')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map([['content-type', 'text/html']]),
+          text: async () => '<!doctype html><html><body>SPA Fallback</body></html>',
+        };
+      }
+
+      const body = init.body ? JSON.parse(init.body) : {};
+      const parts = u.split('/');
+      const method = `${parts[parts.length - 2].split('.').pop()}/${parts[parts.length - 1]}`;
+      calledMethods.push({ method, body });
+
+      const jsonRes = (obj, status = 200) => ({
+        ok: status >= 200 && status < 300,
+        status,
+        headers: new Map([['content-type', 'application/json']]),
+        text: async () => JSON.stringify(obj),
+      });
+
+      if (method === 'LanguageServerService/GetWorkspaceInfos') {
+        return jsonRes({ homeDirPath: fakeHome2 });
+      }
+      if (method === 'ConversationService/CreateConversation') {
+        // Exact reproduction of user bug report: HTTP 200 OK with empty object (no conversation.id)!
+        return jsonRes({});
+      }
+      if (method === 'LanguageServerService/StartCascade') {
+        return jsonRes({ cascadeId: 'fallback-cascade-777' });
+      }
+      if (method === 'LanguageServerService/SendUserCascadeMessage') {
+        trajPollCount = 0;
+        return jsonRes({});
+      }
+      if (method === 'ConversationService/GetConversation') {
+        return jsonRes({ error: 'unimplemented' }, 501);
+      }
+      if (method === 'LanguageServerService/GetCascadeTrajectory') {
+        trajPollCount += 1;
+        return jsonRes({
+          status: trajPollCount === 1 ? 'CASCADE_RUN_STATUS_RUNNING' : 'CASCADE_RUN_STATUS_IDLE',
+          trajectory: {
+            cascadeId: 'fallback-cascade-777',
+            steps: [
+              { type: 'CORTEX_STEP_TYPE_USER_INPUT' },
+              {
+                type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+                metadata: {
+                  generatorModel: 'gemini-3-flash',
+                  modelUsage: { inputTokens: 500, cacheReadInputTokens: 100, outputTokens: 25 },
+                },
+                plannerResponse: {
+                  thinking: '正在走 StartCascade 兜底通道回复',
+                  toolCalls: [
+                    {
+                      id: 'tc-fb-1',
+                      name: 'call_mcp_tool',
+                      argumentsJson: JSON.stringify({
+                        ServerName: 'agy-hakimipara_onebot',
+                        ToolName: 'qq_send_message',
+                        Arguments: { key: 'private:12345', messages: '兜底成功喵！' },
+                      }),
+                    },
+                  ],
+                },
+              },
+              { type: 'CORTEX_STEP_TYPE_MCP_TOOL', status: 'CORTEX_STEP_STATUS_DONE' },
+              {
+                type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+                metadata: {
+                  generatorModel: 'gemini-3-flash',
+                  modelUsage: { inputTokens: 550, cacheReadInputTokens: 500, outputTokens: 15 },
+                },
+                plannerResponse: {
+                  response: 'StartCascade 全程无感自愈完成',
+                },
+              },
+            ],
+          },
+        });
+      }
+      return jsonRes({}, 200);
+    };
+
+    const ep = await discoverClientLanguageServer({ force: true, fetchImpl: mockResilientFetch, homeDir: fakeHome2 });
+    assert.equal(ep?.address, '127.0.0.1:58888', 'Must reject HTTP-200 HTML fake port 59999 and select real LS 58888');
+
+    const seenCalls = [];
+    const turnOut = await executeClientLsTurn({
+      workspaceDir: tmpDir,
+      stateDir: path.join(tmpDir, 'resilience-state'),
+      sessionKey: 'private:12345',
+      model: 'gemini-3.8-flash-medium',
+      promptText: '111',
+      fetchImpl: mockResilientFetch,
+      homeDir: fakeHome2,
+      pollIntervalMs: 20,
+      onToolCall: (_step, name, info) => seenCalls.push({ name, info }),
+    });
+
+    assert.equal(turnOut.conversationId, 'fallback-cascade-777');
+    assert.equal(turnOut.response, 'StartCascade 全程无感自愈完成');
+    assert.equal(seenCalls.length, 1);
+    assert.equal(seenCalls[0].info.parameters.ToolName, 'qq_send_message');
+    assert.equal(turnOut.usage.input_tokens, 1050);
+    assert.equal(turnOut.usage.output_tokens, 40);
   });
 
   console.log(`\nAll ${passed} agy-client tests passed!`);
