@@ -1,8 +1,8 @@
-# 🐾 AGY哈基米控制台 (antigravity-qq-cat)
+# 🐾 AGY哈基米控制台 (antigravity-qq-cat) ![Version](https://img.shields.io/badge/version-v1.0-blue)
 
 <p align="left">
   <img src="assets/author-avatar.jpg" width="76" height="76" alt="Bilibili 陆嘉静" style="border-radius:16px;vertical-align:middle;margin-right:12px" />
-  <b>作者：Bilibili 陆嘉静</b>
+  <b>作者：Bilibili 陆嘉静 · 当前版本：v1.0</b>
 </p>
 
 > **在 Google Antigravity 客户端里养一只真正像群友的 Gemini 哈基米伙伴**  

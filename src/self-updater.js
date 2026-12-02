@@ -19,6 +19,30 @@ export const DEFAULT_GITHUB_REPO = 'LeisureLake/antigravity-qq-cat';
 export const DEFAULT_BRANCH = 'main';
 export const INSTALL_META_FILE = '.install-meta.json';
 
+/** 将 1.0.0 规范化展示为清爽的 1.0（保留非零修订号如 1.0.1） */
+export function formatDisplayVersion(ver = '1.0.0') {
+  const clean = String(ver || '1.0.0').trim().replace(/^v/i, '');
+  const parts = clean.split('.');
+  if (parts.length === 3 && parts[2] === '0') {
+    return `${parts[0]}.${parts[1]}`;
+  }
+  return clean || '1.0';
+}
+
+/** 比较两个版本号大小：a > b 返回 1，a < b 返回 -1，相等返回 0 */
+export function compareVersions(a = '1.0.0', b = '1.0.0') {
+  const pa = String(a || '0').trim().replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0').trim().replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
 const ITEMS_TO_SYNC = [
   'plugin.json',
   'package.json',
@@ -102,8 +126,10 @@ export function getLocalVersionInfo(codeRoot = CODE_ROOT) {
   if (fs.existsSync(metaPath)) {
     try {
       const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      const ver = String(meta.version || version);
       return {
-        version: String(meta.version || version),
+        version: ver,
+        displayVersion: formatDisplayVersion(ver),
         commitSha: String(meta.commitSha || '').trim(),
         shortSha: String(meta.commitSha || '').trim().slice(0, 7),
         commitDate: String(meta.commitDate || ''),
@@ -119,6 +145,7 @@ export function getLocalVersionInfo(codeRoot = CODE_ROOT) {
   if (gitMeta?.commitSha) {
     return {
       version,
+      displayVersion: formatDisplayVersion(version),
       commitSha: gitMeta.commitSha,
       shortSha: gitMeta.commitSha.slice(0, 7),
       commitDate: gitMeta.commitDate,
@@ -131,6 +158,7 @@ export function getLocalVersionInfo(codeRoot = CODE_ROOT) {
 
   return {
     version,
+    displayVersion: formatDisplayVersion(version),
     commitSha: '',
     shortSha: '',
     commitDate: '',
@@ -226,21 +254,34 @@ export async function checkPluginUpdate({
     fetchImpl,
   });
 
+  const effectiveRemoteVer = remote.version || local.version;
+  const verCmp = compareVersions(effectiveRemoteVer, local.version);
   const localTs = local.commitDate ? Date.parse(local.commitDate) : NaN;
   const remoteTs = remote.commitDate ? Date.parse(remote.commitDate) : NaN;
   const sameSha = Boolean(local.commitSha) && local.commitSha.toLowerCase() === remote.commitSha.toLowerCase();
-  const aheadOfRemote = !sameSha && Number.isFinite(localTs) && Number.isFinite(remoteTs) && localTs > remoteTs;
-  const hasUpdate = !local.commitSha ? true : (!sameSha && !aheadOfRemote);
+
+  let aheadOfRemote = false;
+  let hasUpdate = false;
+  if (verCmp > 0) {
+    hasUpdate = true;
+  } else if (verCmp < 0) {
+    aheadOfRemote = true;
+  } else {
+    aheadOfRemote = !sameSha && Number.isFinite(localTs) && Number.isFinite(remoteTs) && localTs > remoteTs;
+    hasUpdate = !local.commitSha ? false : (!sameSha && !aheadOfRemote);
+  }
 
   return {
     ok: true,
     hasUpdate,
+    versionBump: verCmp > 0,
     aheadOfRemote,
     checkedAt: new Date().toISOString(),
     local,
     remote: {
       ...remote,
-      version: remote.version || local.version,
+      version: effectiveRemoteVer,
+      displayVersion: formatDisplayVersion(effectiveRemoteVer),
     },
   };
 }

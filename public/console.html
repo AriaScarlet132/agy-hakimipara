@@ -1181,6 +1181,22 @@ tr:last-child td {
     padding:0 4px 14px;
     font-size:20px
   }
+  .brand-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .brand-ver-pill {
+    font-size: 10px;
+    font-weight: 720;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--accent-soft-bg);
+    color: var(--accent);
+    border: 1px solid rgba(59, 102, 245, 0.25);
+    line-height: 1.35;
+    flex-shrink: 0;
+  }
   .brand small {
     font-size:10px
   }
@@ -2762,6 +2778,22 @@ button:active:not(:disabled) {
     line-height: 1.25;
     white-space: nowrap;
   }
+  .brand-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .brand-ver-pill {
+    font-size: 10px;
+    font-weight: 720;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--accent-soft-bg);
+    color: var(--accent);
+    border: 1px solid rgba(59, 102, 245, 0.25);
+    line-height: 1.35;
+    flex-shrink: 0;
+  }
   .brand small {
     margin-top: 3px;
     font-size: 11px;
@@ -3092,7 +3124,7 @@ button:active:not(:disabled) {
   <div class="bg-decor" aria-hidden="true"><span class="liquid-orb-c"></span></div>
   <a class="skip-link" href="#mainContent">跳到主要内容</a>
   <aside class="sidebar" aria-label="控制台导航">
-    <a href="#overview" class="brand"><span class="brand-avatar-wrap"><img src="/author-avatar.jpg" alt="陆嘉静" class="brand-avatar"></span><span class="brand-text-wrap"><span class="brand-title">AGY哈基米控制台</span><small id="brandSubtitle">客户端内置引擎工作台</small></span></a>
+    <a href="#overview" class="brand"><span class="brand-avatar-wrap"><img src="/author-avatar.jpg" alt="陆嘉静" class="brand-avatar"></span><span class="brand-text-wrap"><span class="brand-title-row"><span class="brand-title">AGY哈基米控制台</span><span class="brand-ver-pill" id="brandVerBadge">v1.0</span></span><small id="brandSubtitle">客户端内置引擎工作台</small></span></a>
     <div class="nav-label">工作空间</div>
     <nav id="mainNav">
       <button data-view="onboarding" class="nav-item"><span class="nav-icon" aria-hidden="true">🔌</span>机器人接入<span class="nav-note" id="navOnebotBadge">向导</span></button>
@@ -3115,7 +3147,7 @@ button:active:not(:disabled) {
   <div class="workspace">
     <header class="topbar">
       <div class="breadcrumb">工作空间<span>/</span><span id="breadcrumbPage">运行总览</span></div>
-      <div class="topbar-actions"><span class="status-badge" id="statusText" role="status">正在连接…</span><button id="openUpdaterBtn" class="update-pill-btn" type="button" title="检查 GitHub 在线更新与一键热升级"><span class="update-dot" id="updateBadgeDot" hidden></span><span id="updateBtnLabel">⬆ 在线更新</span></button><button id="lgTunerBtn" class="icon-button" type="button" aria-label="调节液态玻璃光学参数" title="调节液态玻璃折射与色散参数" style="font-size:16px">💧</button><button id="openExternalBrowser" class="icon-button" type="button" aria-label="在系统浏览器中全屏打开" title="在系统浏览器中免密全屏打开">🌐</button><button id="themeToggle" class="icon-button" type="button" aria-label="切换深色模式" aria-pressed="false" title="切换深色 / 浅色主题">☾</button><button id="refreshConsole" class="icon-button" aria-label="刷新控制台状态" title="刷新状态">↻</button></div>
+      <div class="topbar-actions"><span class="status-badge" id="statusText" role="status">正在连接…</span><button id="openUpdaterBtn" class="update-pill-btn" type="button" title="检查 GitHub 在线更新与一键热升级"><span class="update-dot" id="updateBadgeDot" hidden></span><span id="updateBtnLabel">⬆ v1.0</span></button><button id="lgTunerBtn" class="icon-button" type="button" aria-label="调节液态玻璃光学参数" title="调节液态玻璃折射与色散参数" style="font-size:16px">💧</button><button id="openExternalBrowser" class="icon-button" type="button" aria-label="在系统浏览器中全屏打开" title="在系统浏览器中免密全屏打开">🌐</button><button id="themeToggle" class="icon-button" type="button" aria-label="切换深色模式" aria-pressed="false" title="切换深色 / 浅色主题">☾</button><button id="refreshConsole" class="icon-button" aria-label="刷新控制台状态" title="刷新状态">↻</button></div>
     </header>
     <main id="mainContent" tabindex="-1">
       <div class="page-heading"><div><div class="eyebrow">AGY HAKIMI STUDIO · BY BILIBILI 陆嘉静</div><h1 id="pageTitle">让每一次连接，都自然发生。</h1><p id="pageDescription">掌握桥接状态，轻松管理你的 QQ 智能伙伴。</p></div>
@@ -4135,7 +4167,7 @@ button:active:not(:disabled) {
     </section>
       </div>
       <div class="overview-footnote" data-page="overview"><span id="accessSummary">正在读取访问范围…</span><button class="text-button" data-view="access">管理访问范围 →</button></div>
-      <footer class="page-footer"><span>AGY哈基米控制台 · 作者：Bilibili 陆嘉静 · 标准 OneBot v11 开源插件</span><span id="lastUpdated">等待首次同步</span></footer>
+      <footer class="page-footer"><span>AGY哈基米控制台 <b id="footerVerBadge">v1.0</b> · 作者：Bilibili 陆嘉静 · 标准 OneBot v11 开源插件</span><span id="lastUpdated">等待首次同步</span></footer>
     </main>
   </div>
       <div id="lgTunerPop" class="lg-tuner-pop" hidden>
@@ -8393,11 +8425,22 @@ document.getElementById('openExternalBrowser').addEventListener('click', async f
 
   let cachedLocal = null;
 
+  function fmtVer(ver) {
+    const clean = String(ver || '1.0.0').trim().replace(/^v/i, '');
+    const parts = clean.split('.');
+    return (parts.length === 3 && parts[2] === '0') ? (parts[0] + '.' + parts[1]) : (clean || '1.0');
+  }
+
   function renderLocalInfo(info, dataDir) {
     if (!info) return;
     cachedLocal = info;
+    const disp = info.displayVersion || fmtVer(info.version);
     const shaPart = info.shortSha ? ` · ${info.shortSha}` : '';
-    localVerEl.textContent = `v${info.version || '1.0.0'}${shaPart}`;
+    localVerEl.textContent = `v${disp}${shaPart}`;
+    const brandBadge = document.getElementById('brandVerBadge');
+    if (brandBadge) brandBadge.textContent = `v${disp}`;
+    const footerBadge = document.getElementById('footerVerBadge');
+    if (footerBadge) footerBadge.textContent = `v${disp}`;
     const msgBits = [];
     if (info.commitMessage) msgBits.push(info.commitMessage);
     if (info.commitDate) msgBits.push(new Date(info.commitDate).toLocaleString('zh-CN', { hour12: false }));
@@ -8405,15 +8448,15 @@ document.getElementById('openExternalBrowser').addEventListener('click', async f
     if (dataDir) {
       dataDirEl.textContent = `📂 独立数据目录（更新期间自动保护）：${dataDir}`;
     }
-    if (!openBtn.classList.contains('has-update') && info.shortSha) {
-      btnLabel.textContent = `⬆ v${info.version || '1.0.0'} (${info.shortSha})`;
+    if (!openBtn.classList.contains('has-update')) {
+      btnLabel.textContent = `⬆ v${disp}`;
     }
   }
 
   async function runUpdateCheck({ silent = false } = {}) {
     if (!silent) {
       checkBtn.disabled = true;
-      statusMsgEl.textContent = '⏳ 正在连接 GitHub 检查最新提交…';
+      statusMsgEl.textContent = '⏳ 正在连接 GitHub 检查最新版本…';
       statusMsgEl.className = 'meta';
     }
     try {
@@ -8421,7 +8464,9 @@ document.getElementById('openExternalBrowser').addEventListener('click', async f
       if (!r || !r.ok) throw new Error(r?.error || '检查更新失败');
       renderLocalInfo(r.local);
       const rem = r.remote || {};
-      remoteVerEl.textContent = `v${rem.version || '1.0.0'}${rem.shortSha ? ' · ' + rem.shortSha : ''}`;
+      const remDisp = rem.displayVersion || fmtVer(rem.version);
+      const locDisp = r.local?.displayVersion || fmtVer(r.local?.version);
+      remoteVerEl.textContent = `v${remDisp}${rem.shortSha ? ' · ' + rem.shortSha : ''}`;
       const remBits = [];
       if (rem.commitMessage) remBits.push(rem.commitMessage);
       if (rem.commitDate) remBits.push(new Date(rem.commitDate).toLocaleString('zh-CN', { hour12: false }));
@@ -8430,21 +8475,23 @@ document.getElementById('openExternalBrowser').addEventListener('click', async f
       if (r.hasUpdate) {
         openBtn.classList.add('has-update');
         badgeDot.hidden = false;
-        btnLabel.textContent = `⬆ 发现更新 (${rem.shortSha || 'new'})`;
-        applyBtn.textContent = '🚀 立即在线更新并热重启';
+        btnLabel.textContent = r.versionBump ? `⬆ 发现新版 v${remDisp}` : `⬆ 发现更新 v${remDisp}`;
+        applyBtn.textContent = `🚀 立即升级至 v${remDisp} 并热重启`;
         if (!silent) {
-          statusMsgEl.textContent = `🔔 发现新提交 ${rem.shortSha || ''}：${rem.commitMessage || '点击右侧按钮即可一键无损升级'}`;
+          statusMsgEl.textContent = r.versionBump
+            ? `🔔 发现新版本 v${remDisp}：${rem.commitMessage || '点击右侧按钮即可一键无损升级'}`
+            : `🔔 发现 v${remDisp} 新补丁 (${rem.shortSha || ''})：${rem.commitMessage || '点击右侧按钮即可一键无损升级'}`;
           statusMsgEl.className = 'meta ok';
         }
       } else {
         openBtn.classList.remove('has-update');
         badgeDot.hidden = true;
-        btnLabel.textContent = `⬆ v${r.local?.version || '1.0.0'}${r.local?.shortSha ? ' (' + r.local.shortSha + ')' : ''}`;
+        btnLabel.textContent = `⬆ v${locDisp}`;
         applyBtn.textContent = '🔄 强制从 GitHub 覆盖重装';
         if (!silent) {
           statusMsgEl.textContent = r.aheadOfRemote
-            ? '✨ 当前本机版本领先于 GitHub 远端（本地新提交尚未推送）'
-            : '✅ 当前已是 GitHub 最新版本！';
+            ? `✨ 当前本机版本 (v${locDisp}) 领先于 GitHub 远端（本地新提交尚未推送）`
+            : `✅ 当前 v${locDisp} 已是 GitHub 最新版本！`;
           statusMsgEl.className = 'meta ok';
         }
       }

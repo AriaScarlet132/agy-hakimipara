@@ -33,6 +33,7 @@
     "start": "node src/bridge.js",
     "console": "node scripts/open-console.mjs",
     "install:plugin": "node scripts/install-local.mjs",
+    "bump": "node scripts/bump-version.mjs",
     "update": "node scripts/update-plugin.mjs",
     "update:check": "node scripts/update-plugin.mjs --check",
     "set-datadir": "node scripts/set-datadir.mjs",
