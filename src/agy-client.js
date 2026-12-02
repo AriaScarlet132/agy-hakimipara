@@ -6,7 +6,7 @@ import { spawn as nodeSpawn, execFile as nodeExecFile } from 'node:child_process
 import { discoverClientLanguageServer, executeClientLsTurn } from './client-ls-runner.js';
 
 export const AGY_BACKEND_MODES = ['auto', 'client-ls', 'agy-cli'];
-export const AGY_EFFORT_OPTIONS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const AGY_EFFORT_OPTIONS = ['low', 'medium', 'high', 'xhigh'];
 
 const EFFORT_LABELS = {
   low: { name: '低 (Low)', description: '快速响应，轻度思考' },
