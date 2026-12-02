@@ -140,7 +140,7 @@ function startImmortalSidecarProxy() {
   }, 5000);
   watchdog.unref?.();
 
-  const PRELOAD_SHIM = `(function(){var p=new URLSearchParams(window.location.search);var b=window.__CAT_SIDECAR__||{};var tok=p.get('token')||b.sidecarToken||'';var cid=p.get('conversationId')||'';window.addEventListener('message',function(ev){if(ev&&ev.data&&ev.data.type==='theme-change'){var pl=ev.data.payload||{};if(!window.__catUserPickedTheme&&(pl.theme==='dark'||pl.theme==='light')){document.documentElement.dataset.theme=pl.theme;document.documentElement.style.colorScheme=pl.theme;}}});if(!window.sidecar){window.sidecar={conversationId:cid,fetch:function(u,o){var init=Object.assign({},o||{});var h=new Headers(init.headers||{});if(tok)h.set('X-Sidecar-Token',tok);if(b.consoleToken&&!h.has('X-Console-Token'))h.set('X-Console-Token',b.consoleToken);if(init.body&&typeof init.body==='string'&&!h.has('Content-Type'))h.set('Content-Type','application/json');init.headers=h;return window.fetch(u,init);}};}})();`;
+  const PRELOAD_SHIM = `(function(){var p=new URLSearchParams(window.location.search);var b=window.__CAT_SIDECAR__||{};var tok=p.get('token')||b.sidecarToken||'';var cid=p.get('conversationId')||'';if(!window.sidecar){window.sidecar={conversationId:cid,fetch:function(u,o){var init=Object.assign({},o||{});var h=new Headers(init.headers||{});if(tok)h.set('X-Sidecar-Token',tok);if(b.consoleToken&&!h.has('X-Console-Token'))h.set('X-Console-Token',b.consoleToken);if(init.body&&typeof init.body==='string'&&!h.has('Content-Type'))h.set('Content-Type','application/json');init.headers=h;return window.fetch(u,init);}};}})();`;
 
   const proxyServer = http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', `http://127.0.0.1:${sidecarPort}`);

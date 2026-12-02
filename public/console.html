@@ -1,18 +1,16 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="dark light">
 <title>AGY哈基米控制台 · Bilibili 陆嘉静</title>
 <script>
-// 主题引导：须在样式表之前执行，避免首屏闪一下浅色。
+// 主题引导：默认固定深色模式（仅当用户手动切换为浅色时才读取已存偏好）。
 (function () {
   var saved = null;
-  try { saved = localStorage.getItem('qq-console-theme'); } catch (error) {}
-  var prefersDark = false;
-  try { prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches; } catch (error) {}
-  var theme = saved === 'dark' || saved === 'light' ? saved : (prefersDark ? 'dark' : 'light');
+  try { saved = localStorage.getItem('agy-hakimipara-theme'); } catch (error) {}
+  var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.colorScheme = theme;
 })();
@@ -9503,32 +9501,25 @@ setInterval(() => { if (document.hidden || currentConsolePage !== 'usage') retur
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) void runPeriodicConsolePoll();
 });
-// 主题切换（纯前端，不发任何请求；选择写入 localStorage，未选择时跟随系统）
+// 主题切换（纯前端，默认深色模式；手动切换后写入 localStorage）
 (function () {
   var root = document.documentElement;
   var button = document.getElementById('themeToggle');
-  var media = window.matchMedia('(prefers-color-scheme: dark)');
-  function stored() {
-    try { return localStorage.getItem('qq-console-theme'); } catch (error) { return null; }
-  }
   function apply(theme, persist) {
     root.dataset.theme = theme;
     root.style.colorScheme = theme;
-    if (persist) { try { localStorage.setItem('qq-console-theme', theme); } catch (error) {} }
+    if (persist) { try { localStorage.setItem('agy-hakimipara-theme', theme); } catch (error) {} }
     var dark = theme === 'dark';
     button.textContent = dark ? '☀' : '☾';
     button.setAttribute('aria-pressed', String(dark));
     button.setAttribute('aria-label', dark ? '切换浅色模式' : '切换深色模式');
     button.title = dark ? '切换到浅色主题' : '切换到深色主题';
   }
-  apply(root.dataset.theme === 'dark' ? 'dark' : 'light', false);
+  apply(root.dataset.theme === 'light' ? 'light' : 'dark', false);
   button.addEventListener('click', function () {
     var nextTheme = root.dataset.theme === 'dark' ? 'light' : 'dark';
     window.__catUserPickedTheme = nextTheme;
     apply(nextTheme, true);
-  });
-  media.addEventListener('change', function (event) {
-    if (!stored()) apply(event.matches ? 'dark' : 'light', false);
   });
   if (typeof MutationObserver === 'function') {
     new MutationObserver(function () {

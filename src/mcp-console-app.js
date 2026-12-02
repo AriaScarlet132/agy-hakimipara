@@ -157,11 +157,11 @@ export function buildMcpConsoleHtml() {
   var app = new AppClass({ name: 'AGY哈基米控制台', version: '1.0.0' }, {}, { autoResize: false });
   window.__catMcpAppInstance = app;
 
-  function syncTheme(ctx) {
-    if (!ctx) return;
-    if (!window.__catUserPickedTheme && (ctx.theme === 'dark' || ctx.theme === 'light')) {
-      document.documentElement.dataset.theme = ctx.theme;
-      document.documentElement.style.colorScheme = ctx.theme;
+  function syncTheme(_ctx) {
+    // 默认保持控制台深色模式，不被浅色宿主自动覆盖；用户可通过顶栏按钮随时手动切换深浅色
+    if (!window.__catUserPickedTheme && !document.documentElement.dataset.theme) {
+      document.documentElement.dataset.theme = 'dark';
+      document.documentElement.style.colorScheme = 'dark';
     }
   }
 

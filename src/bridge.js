@@ -4039,7 +4039,7 @@ async function main() {
         res.setHeader('access-control-allow-private-network', 'true');
       }
       if (req.method === 'GET' && url.pathname === '/preload.js' && isSidecarReq) {
-        const preloadShim = `(function(){var p=new URLSearchParams(window.location.search);var b=window.__CAT_SIDECAR__||{};var tok=p.get('token')||b.sidecarToken||'';var cid=p.get('conversationId')||'';window.addEventListener('message',function(ev){if(ev&&ev.data&&ev.data.type==='theme-change'){var pl=ev.data.payload||{};if(!window.__catUserPickedTheme&&(pl.theme==='dark'||pl.theme==='light')){document.documentElement.dataset.theme=pl.theme;document.documentElement.style.colorScheme=pl.theme;}}});if(!window.sidecar){window.sidecar={conversationId:cid,fetch:function(u,o){var init=Object.assign({},o||{});var h=new Headers(init.headers||{});if(tok)h.set('X-Sidecar-Token',tok);if(b.consoleToken&&!h.has('X-Console-Token'))h.set('X-Console-Token',b.consoleToken);if(init.body&&typeof init.body==='string'&&!h.has('Content-Type'))h.set('Content-Type','application/json');init.headers=h;return window.fetch(u,init);}};}})();`;
+        const preloadShim = `(function(){var p=new URLSearchParams(window.location.search);var b=window.__CAT_SIDECAR__||{};var tok=p.get('token')||b.sidecarToken||'';var cid=p.get('conversationId')||'';if(!window.sidecar){window.sidecar={conversationId:cid,fetch:function(u,o){var init=Object.assign({},o||{});var h=new Headers(init.headers||{});if(tok)h.set('X-Sidecar-Token',tok);if(b.consoleToken&&!h.has('X-Console-Token'))h.set('X-Console-Token',b.consoleToken);if(init.body&&typeof init.body==='string'&&!h.has('Content-Type'))h.set('Content-Type','application/json');init.headers=h;return window.fetch(u,init);}};}})();`;
         res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8', ...SECURITY_HEADERS });
         res.end(preloadShim);
         return;
@@ -4334,7 +4334,7 @@ async function main() {
                 sidecarToken: sidecarExpectedToken || '',
                 bridgePort: boundBridgePort,
               }).replace(/</g, '\\u003c');
-              const bootScript = `<script>window.__CAT_SIDECAR__=${bootPayload};try{localStorage.setItem('consoleToken',window.__CAT_SIDECAR__.consoleToken);}catch(e){}window.addEventListener('message',function(ev){if(ev&&ev.data&&ev.data.type==='theme-change'){var pl=ev.data.payload||{};if(!window.__catUserPickedTheme&&(pl.theme==='dark'||pl.theme==='light')){document.documentElement.dataset.theme=pl.theme;document.documentElement.style.colorScheme=pl.theme;}}});</script>`;
+              const bootScript = `<script>window.__CAT_SIDECAR__=${bootPayload};try{localStorage.setItem('consoleToken',window.__CAT_SIDECAR__.consoleToken);}catch(e){}</script>`;
               html = html.replace('<head>', `<head>\n${bootScript}`);
             }
             res.end(html);
