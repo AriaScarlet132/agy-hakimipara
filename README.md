@@ -37,6 +37,12 @@
 
 ### 方式一：安装为 Google Antigravity 客户端插件（推荐）
 
+**选项 A：通过 AGY CLI 一行命令直接安装**
+```bash
+agy plugin install https://github.com/LeisureLake/agy-hakimipara
+```
+
+**选项 B：克隆源码本地安装（无需 AGY CLI）**
 1. 克隆仓库并安装依赖：
    ```bash
    git clone https://github.com/LeisureLake/agy-hakimipara.git
@@ -47,9 +53,10 @@
    ```bash
    npm run install:plugin
    ```
+
 3. 打开或刷新 **Google Antigravity** 客户端（提供三种永远打得开的入口，任选其一）：
-   - **左侧主栏全屏打开（最推荐）**：直接点击客户端**最左侧主导航栏**常驻的 **「QQ 猫猫控制台」** 图标，全屏铺开完整管理台；
-   - **右侧辅助面板 / 对话唤起**：点击任意对话右侧面板的 `+` 菜单选择 **「QQ 猫猫控制台」**，或对 AI 说 **「打开 QQ 猫猫面板」**；
+   - **左侧主栏全屏打开（最推荐）**：直接点击客户端**最左侧主导航栏**常驻的 **「AGY哈基米控制台」** 图标，全屏铺开完整管理台；
+   - **右侧辅助面板 / 对话唤起**：点击任意对话右侧面板的 `+` 菜单选择 **「AGY哈基米控制台」**，或对 AI 说 **「打开 AGY哈基米控制台」**；
    - **系统浏览器免密全屏**：点击控制台右上角的 `🌐` 按钮，或双击仓库内的 `打开猫猫控制台.bat`（`npm run console`）。
    - 用户配置与会话数据自动存放在 `~/.gemini/agy-hakimipara/`，重装更新插件不会丢失数据。
 
@@ -59,10 +66,10 @@
 
 ```bash
 npm start
-# Windows 用户可直接双击：一键启动猫猫.bat（停止运行双击：一键停止猫猫.bat）
+# Windows 用户可直接双击：一键启动猫猫.bat（会自动拉起桥接并免密打开浏览器；停止运行双击：一键停止猫猫.bat）
 ```
 
-启动后在浏览器打开本地控制台（默认 `http://127.0.0.1:3120`），输入首次启动自动生成的 `consoleToken`（位于数据目录 `config.json` 中）即可管理。
+启动后也可手动在浏览器打开本地控制台（默认 `http://127.0.0.1:3120`），输入首次启动自动生成的访问令牌（默认位于数据目录 `state/console-token` 文件中，或在 `config.json` 自定义 `consoleToken`）即可管理。
 
 ---
 
@@ -143,7 +150,7 @@ agy-hakimipara/
 ├── hooks.json                 # 插件级条件 PreToolUse 钩子清单（仅拦截猫猫会话，零干扰日常编程）
 ├── hooks/client-guard.mjs     # 客户端会话级沙箱守卫路由
 ├── sidecars/cat_studio/       # 客户端右侧辅助面板 Sidecar 入口
-├── skills/qq-cat/             # 客户端内唤醒面板的配套 Skill
+├── skills/hakimipara/         # 客户端内唤醒面板的配套 Skill
 ├── public/console.html        # 可视化管理控制台（含三步 OneBot 接入向导与实时思考监视器）
 ├── src/
 │   ├── bridge.js              # 桥接核心服务、状态机、安全审计与 HTTP/WS 路由

@@ -35,7 +35,8 @@ for (const fn of ['package.json', 'plugin.json']) {
 const mcpAppPath = path.join(root, 'src', 'mcp-console-app.js');
 if (fs.existsSync(mcpAppPath)) {
   let code = fs.readFileSync(mcpAppPath, 'utf8');
-  code = code.replace(/new McpServer\(\{\s*name:\s*'qq-cat-console',\s*version:\s*'[^']+'\s*\}\)/, `new McpServer({ name: 'qq-cat-console', version: '${semver}' })`);
+  code = code.replace(/(name:\s*'agy-hakimipara-console',\s*version:\s*')[^']+(')/, `$1${semver}$2`);
+  code = code.replace(/(new AppClass\(\{\s*name:\s*'AGY哈基米控制台',\s*version:\s*')[^']+(')/, `$1${semver}$2`);
   fs.writeFileSync(mcpAppPath, code, 'utf8');
 }
 
@@ -43,6 +44,7 @@ const readmePath = path.join(root, 'README.md');
 if (fs.existsSync(readmePath)) {
   let md = fs.readFileSync(readmePath, 'utf8');
   md = md.replace(/version-v[0-9.]+-blue/g, `version-v${display}-blue`);
+  md = md.replace(/当前版本：v[0-9.]+/g, `当前版本：v${display}`);
   fs.writeFileSync(readmePath, md, 'utf8');
 }
 

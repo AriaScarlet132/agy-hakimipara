@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { resolveDataDir } from '../src/runtime-paths.js';
+import { getInstalledPluginDir } from '../src/self-updater.js';
 
 const DEFAULT_CONSOLE_PORT = 3120;
 const THIS_FILE = fileURLToPath(import.meta.url);
@@ -49,7 +50,12 @@ export function isBridgeProcess(proc, root = DEFAULT_ROOT) {
   if (name !== 'node.exe' && name !== 'node') return false;
   const script = nodeScript(proc.commandLine);
   if (!/(^|[\\/])bridge\.js$/i.test(script) || !path.isAbsolute(script)) return false;
-  return samePath(script, path.join(root, 'src', 'bridge.js'));
+  if (samePath(script, path.join(root, 'src', 'bridge.js'))) return true;
+  try {
+    const installedDir = getInstalledPluginDir();
+    if (installedDir && samePath(script, path.join(installedDir, 'src', 'bridge.js'))) return true;
+  } catch {}
+  return false;
 }
 
 /** 守护窗口：cmd.exe 跑着 start.bat；传入 root 时还必须是本项目的绝对路径启动器。 */

@@ -1426,15 +1426,27 @@ export class AgyApiClient {
       turnState.child = child;
       let stdoutBuf = '';
 
-      const hardTimeoutMs = this.turnTimeoutMs + 15000;
-      const hardTimer = setTimeout(() => {
+      const idleTimeoutMs = (this.turnTimeoutMs >= 300_000 ? this.turnTimeoutMs + 45_000 : this.turnTimeoutMs) + 15_000;
+      const maxWallMs = Math.max(idleTimeoutMs, 45 * 60_000);
+      let idleTimer = null;
+      const resetIdleTimer = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          timedOut = true;
+          this._killProcess(child);
+        }, idleTimeoutMs);
+        idleTimer.unref?.();
+      };
+      resetIdleTimer();
+      const absWallTimer = setTimeout(() => {
         timedOut = true;
         this._killProcess(child);
-      }, hardTimeoutMs);
-      hardTimer.unref?.();
+      }, maxWallMs);
+      absWallTimer.unref?.();
 
       child.stdout?.setEncoding('utf8');
       child.stdout?.on('data', (chunk) => {
+        resetIdleTimer();
         stdoutBuf += chunk;
         let idx;
         while ((idx = stdoutBuf.indexOf('\n')) !== -1) {
@@ -1462,7 +1474,8 @@ export class AgyApiClient {
       const finish = (code) => {
         if (settled) return;
         settled = true;
-        clearTimeout(hardTimer);
+        if (idleTimer) clearTimeout(idleTimer);
+        clearTimeout(absWallTimer);
         if (stdoutBuf.trim()) {
           handleNdjsonLine(stdoutBuf);
           stdoutBuf = '';

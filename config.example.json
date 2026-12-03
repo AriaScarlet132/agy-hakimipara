@@ -42,7 +42,7 @@
   "ackMessage": "",
   "sendDelayMs": 300,
   "questionTimeoutMs": 300000,
-  "consolePort": 3100,
+  "consolePort": 3120,
   "consoleToken": "",
   "pricing": null,
   "security": {

@@ -798,9 +798,7 @@ export async function executeClientLsTurn({
   let baselineTrajSteps = 0;
   let rawTrajBaselineLen = 0;
   let effectiveModel = model || 'flash';
-  const retryableTurnText = convId
-    ? buildFollowUpEnvelope(promptText)
-    : buildFirstTurnSystemEnvelope(workspaceDir, promptText);
+  let wasCreatedFresh = false;
 
   // 若已有 conversationId，先读取当前 transcript 行数作为本轮增量起点，并直接沿用会话自身持久化模型续聊
   // （切勿在 CreateConversation 标准会话续聊时强行覆写 cascadeConfig，否则部分 MODEL_PLACEHOLDER_* 会在服务端触发 unknown model key）
@@ -846,6 +844,7 @@ export async function executeClientLsTurn({
 
   // 首次会话（或旧会话失效重建）
   if (!convId) {
+    wasCreatedFresh = true;
     const title = sessionKey ? `[QQ猫猫] ${sessionKey}` : '[QQ猫猫] 会话';
     const firstTurnText = buildFirstTurnSystemEnvelope(workspaceDir, promptText);
     const bootstrap = await createClientConversationWithFallback({
@@ -897,7 +896,14 @@ export async function executeClientLsTurn({
     };
   }
 
-  const deadline = Date.now() + Math.max(15_000, Number(timeoutMs) || 600_000);
+  // 滑动空闲看门狗 + 45 分钟绝对安全上限：
+  // 二代仿真下猫猫会在单回合内调用 qq_wait_for_messages（最长 600s）与群友连续多轮互动，
+  // 只要持续产出新步骤即自动顺延空闲计时，防止正常活跃热聊到第 10 分钟被固定墙钟误杀。
+  const baseTimeoutMs = Math.max(15_000, Number(timeoutMs) || 600_000);
+  const stepIdleTimeoutMs = baseTimeoutMs >= 300_000 ? baseTimeoutMs + 45_000 : baseTimeoutMs;
+  const absoluteMaxDeadline = Date.now() + Math.max(stepIdleTimeoutMs, 45 * 60_000);
+  let idleDeadline = Date.now() + stepIdleTimeoutMs;
+
   let processedIdx = baselineCount;
   let processedTrajIdx = baselineTrajSteps;
   let usingDiskTranscript = baselineCount > 0;
@@ -919,6 +925,7 @@ export async function executeClientLsTurn({
       const stepNo = Number.isFinite(Number(entry?.step_index)) ? Number(entry.step_index) : idx;
       idx += 1;
       sawRunningOrNewStep = true;
+      idleDeadline = Math.min(absoluteMaxDeadline, Date.now() + stepIdleTimeoutMs);
 
       const type = String(entry?.type || '');
       if (type === 'PLANNER_RESPONSE') {
@@ -1005,9 +1012,9 @@ export async function executeClientLsTurn({
 
   const runPollLoop = async () => {
     while (!turnState?.aborted) {
-      if (Date.now() > deadline) {
+      if (Date.now() > idleDeadline || Date.now() > absoluteMaxDeadline) {
         if (turnState?.cancelClientLs) await turnState.cancelClientLs();
-        const timeoutErr = new Error(`客户端会话回合超时 (${Math.ceil(timeoutMs / 1000)}s)`);
+        const timeoutErr = new Error(`客户端会话回合无响应超时 (${Math.ceil(baseTimeoutMs / 1000)}s)`);
         timeoutErr.timedOut = true;
         throw timeoutErr;
       }
@@ -1109,12 +1116,15 @@ export async function executeClientLsTurn({
       sawRunningOrNewStep = false;
       idlePollsAfterNewUserInput = 0;
       baselineCount = readTranscriptEntries(convId, homeDir).length;
+      const retryText = wasCreatedFresh
+        ? buildFirstTurnSystemEnvelope(workspaceDir, promptText)
+        : buildFollowUpEnvelope(promptText);
       await callClientLsRpc(
         endpoint,
         'exa.language_server_pb.LanguageServerService/SendUserCascadeMessage',
         {
           cascadeId: convId,
-          items: [{ text: retryableTurnText }],
+          items: [{ text: retryText }],
           cascadeConfig: defaultCfg.cascadeConfig,
         },
         20_000,
