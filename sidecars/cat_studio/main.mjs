@@ -22,6 +22,18 @@ import { CODE_ROOT, ensureRuntimeInitialized, resolveDataDir } from '../../src/r
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 ensureRuntimeInitialized(resolveDataDir());
 
+// 若用户直接将源码克隆至 plugins/agy-hakimipara 而未手动运行 npm install，在后台异步自动补装生产依赖
+if (!fs.existsSync(path.join(CODE_ROOT, 'node_modules', '@modelcontextprotocol', 'sdk')) && fs.existsSync(path.join(CODE_ROOT, 'package.json'))) {
+  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const installer = spawn(npmCmd, ['install', '--omit=dev', '--no-audit', '--no-fund'], {
+    cwd: CODE_ROOT,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  installer.on('error', () => {});
+  installer.unref?.();
+}
+
 const sidecarPortRaw = parseInt(
   process.env.ANTIGRAVITY_SIDECAR_WEB_PORT
     || process.env.ANTIGRAVITY_SIDECAR_PORT

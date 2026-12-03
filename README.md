@@ -37,12 +37,6 @@
 
 ### 方式一：安装为 Google Antigravity 客户端插件（推荐）
 
-**选项 A：通过 AGY CLI 一行命令直接安装**
-```bash
-agy plugin install https://github.com/LeisureLake/agy-hakimipara
-```
-
-**选项 B：克隆源码本地安装（无需 AGY CLI）**
 1. 克隆仓库并安装依赖：
    ```bash
    git clone https://github.com/LeisureLake/agy-hakimipara.git
@@ -52,8 +46,8 @@ agy plugin install https://github.com/LeisureLake/agy-hakimipara
 2. 一键安装到本机 Antigravity 插件目录（`~/.gemini/config/plugins/agy-hakimipara`）：
    ```bash
    npm run install:plugin
+   # 若本机已安装 agy CLI，也可执行：agy plugin install .
    ```
-
 3. 打开或刷新 **Google Antigravity** 客户端（提供三种永远打得开的入口，任选其一）：
    - **左侧主栏全屏打开（最推荐）**：直接点击客户端**最左侧主导航栏**常驻的 **「AGY哈基米控制台」** 图标，全屏铺开完整管理台；
    - **右侧辅助面板 / 对话唤起**：点击任意对话右侧面板的 `+` 菜单选择 **「AGY哈基米控制台」**，或对 AI 说 **「打开 AGY哈基米控制台」**；

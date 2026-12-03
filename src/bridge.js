@@ -9869,7 +9869,16 @@ async function main() {
           sent.push(msg);
         })
         .catch((error) => {
-          log(`QQ 发送失败 (${key}):`, error?.message ?? error);
+          const errMsg = String(error?.message ?? error);
+          log(`QQ 发送失败 (${key}):`, errMsg);
+          if (/已被移出该群|请重新加群|不是群成员|群不存在|result=110\b/i.test(errMsg)) {
+            const st = socialV2.conversations.get(key);
+            if (st && !st.notInGroup) {
+              st.notInGroup = true;
+              cancelProactiveCheckV2(key);
+              log(`[reserved2] 检测到机器人已不在 ${key} 内，已暂停该群主动冒泡定时器（重新入群收到消息后自动恢复）`);
+            }
+          }
           failed.push(error);
         });
       if (i < delays.length) {
@@ -11947,6 +11956,10 @@ async function main() {
     };
     st.lastUnreadSeq = msg.seq;
     st.lastIncomingAt = Date.now();
+    if (st.notInGroup) {
+      st.notInGroup = false;
+      if (currentMode === 'reserved2') scheduleProactiveCheckV2(key);
+    }
     st.preSleepWaitSatisfiedAt = 0; // 有新消息进来，之前的“沉睡前已等待/已观察”作废
     st.preSleepWaitObservedAt = 0;
     st.preSleepWaitAccumMs = 0;
@@ -12857,7 +12870,7 @@ async function main() {
     if (socialV2.paused || currentMode !== 'reserved2') return;
     if (!isSessionAllowedInCurrentMode(key)) return;
     const st = getSocialV2State(key);
-    if (st.proactiveTimer) return;
+    if (st.notInGroup || st.proactiveTimer) return;
     const p = cfg.socialV2?.proactive ?? {};
     const min = boundedTimerDelay(Number(p.checkIntervalMinMs) || 1800000, 1800000, 60000);
     const max = boundedTimerDelay(Number(p.checkIntervalMaxMs) || 5400000, 5400000, min);
