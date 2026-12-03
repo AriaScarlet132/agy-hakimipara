@@ -1130,6 +1130,83 @@ process.stdin.on('end', () => {
     assert.deepEqual(sendCall?.body?.cascadeConfig?.plannerConfig?.requestedModel, { model: 'MODEL_PLACEHOLDER_PUBLIC_PRO' });
   });
 
+  await test('client-ls follow-up: preserves session model without cascadeConfig & self-heals unpersisted trajectory executor errors', async () => {
+    const fakeHome3 = path.join(tmpDir, 'fake-home-followup');
+    const daemonDir3 = path.join(fakeHome3, '.gemini', 'antigravity', 'daemon');
+    const convId = 'existing-conv-follow-1';
+    const logDir3 = path.join(fakeHome3, '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs');
+    fs.mkdirSync(daemonDir3, { recursive: true });
+    fs.mkdirSync(logDir3, { recursive: true });
+    fs.writeFileSync(path.join(daemonDir3, 'hub_57777.json'), JSON.stringify({ pid: process.pid, httpPort: 57777, csrfToken: 'tok-3', lsVersion: '2.37.0' }), 'utf8');
+    // Existing disk transcript from earlier turns
+    const transcriptPath3 = path.join(logDir3, 'transcript_full.jsonl');
+    fs.writeFileSync(transcriptPath3, `${JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 1, content: '历史回复' })}\n`, 'utf8');
+
+    const sentBodies = [];
+    const memSteps = [{ type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', plannerResponse: { response: '历史回复' } }];
+
+    const mockFollowFetch = async (url, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : {};
+      const parts = String(url).split('/');
+      const method = `${parts[parts.length - 2].split('.').pop()}/${parts[parts.length - 1]}`;
+      const jsonRes = (obj, status = 200) => ({
+        ok: status >= 200 && status < 300,
+        status,
+        headers: new Map([['content-type', 'application/json']]),
+        text: async () => JSON.stringify(obj),
+      });
+
+      if (method === 'LanguageServerService/GetWorkspaceInfos') return jsonRes({ homeDirPath: fakeHome3 });
+      if (method === 'LanguageServerService/GetCascadeModelConfigData') {
+        return jsonRes({
+          defaultOverrideModelConfig: { modelOrAlias: { model: 'MODEL_PLACEHOLDER_SAFE_DEFAULT' } },
+          clientModelConfigs: [
+            { label: 'Gemini 4 Neon (Medium)', modelId: 'gemini-4-neon-medium', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M533_BROKEN' } },
+          ],
+        });
+      }
+      if (method === 'LanguageServerService/SendUserCascadeMessage') {
+        sentBodies.push(body);
+        if (sentBodies.length === 1) {
+          // Simulate an unconfigured StartCascade session failing in-memory only (not written to transcript_full.jsonl!)
+          memSteps.push({ type: 'CORTEX_STEP_TYPE_USER_INPUT' });
+          memSteps.push({
+            type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE',
+            errorMessage: { error: { userErrorMessage: 'Agent execution terminated due to error.', shortError: 'plan model not specified' } },
+          });
+        } else {
+          // Retry with defaultOverrideModelConfig succeeds and appends to disk transcript!
+          fs.appendFileSync(transcriptPath3, `${JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 4, content: '保底模型自愈回复成功' })}\n`, 'utf8');
+        }
+        return jsonRes({});
+      }
+      if (method === 'ConversationService/GetConversation') {
+        return jsonRes({ state: { runState: 'RUN_STATE_IDLE' } });
+      }
+      if (method === 'LanguageServerService/GetCascadeTrajectory') {
+        return jsonRes({ status: 'CASCADE_RUN_STATUS_IDLE', trajectory: { cascadeId: convId, steps: memSteps } });
+      }
+      return jsonRes({});
+    };
+
+    const res = await executeClientLsTurn({
+      workspaceDir: tmpDir,
+      stateDir: path.join(tmpDir, 'followup-state'),
+      conversationId: convId,
+      sessionKey: 'group:100002',
+      model: 'gemini-4-neon-medium',
+      promptText: '续聊测试',
+      fetchImpl: mockFollowFetch,
+      homeDir: fakeHome3,
+      pollIntervalMs: 10,
+    });
+
+    assert.equal(sentBodies.length, 2, 'Should retry once after detecting unpersisted trajectory executor error');
+    assert.equal(sentBodies[0].cascadeConfig, undefined, 'First follow-up must NOT inject cascadeConfig onto existing conversation');
+    assert.deepEqual(sentBodies[1].cascadeConfig?.plannerConfig?.requestedModel, { model: 'MODEL_PLACEHOLDER_SAFE_DEFAULT' });
+    assert.equal(res.response, '保底模型自愈回复成功');
+  });
+
   console.log(`\nAll ${passed} agy-client tests passed!`);
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });

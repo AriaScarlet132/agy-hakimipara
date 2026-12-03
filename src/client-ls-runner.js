@@ -280,12 +280,12 @@ async function fetchClientCascadeModelCatalog(endpoint, { force = false, fetchIm
  * 为底层 SendUserCascadeMessage 解析客户端合法的 CascadeConfig（包含 plannerConfig.requestedModel）。
  * 解决 StartCascade 创建的新会话因未指定 plan_model 立即报 `Agent execution terminated due to error` 的问题。
  */
-export async function buildCascadeConfigForModel(endpoint, requestedModel, { fetchImpl = fetch } = {}) {
+export async function buildCascadeConfigForModel(endpoint, requestedModel, { preferDefault = false, fetchImpl = fetch } = {}) {
   const { models, defaultModelOrAlias } = await fetchClientCascadeModelCatalog(endpoint, { force: false, fetchImpl });
   const req = String(requestedModel || '').trim().toLowerCase();
   let chosen = null;
 
-  if (models.length > 0) {
+  if (!preferDefault && models.length > 0) {
     // 1. 精确 ID 或归一化 slug 匹配
     chosen = models.find((m) => m.id.toLowerCase() === req || slugifyModelLabel(m.name) === req) || null;
 
@@ -796,28 +796,31 @@ export async function executeClientLsTurn({
   let convId = existingConvId ? String(existingConvId).trim() : '';
   let baselineCount = 0;
   let baselineTrajSteps = 0;
+  let rawTrajBaselineLen = 0;
   let effectiveModel = model || 'flash';
+  const retryableTurnText = convId
+    ? buildFollowUpEnvelope(promptText)
+    : buildFirstTurnSystemEnvelope(workspaceDir, promptText);
 
-  // 若已有 conversationId，先读取当前 transcript 行数作为本轮增量起点，并发送续聊消息（附带 cascadeConfig 确保未设模型的旧会话自愈与热切换模型即时生效）
+  // 若已有 conversationId，先读取当前 transcript 行数作为本轮增量起点，并直接沿用会话自身持久化模型续聊
+  // （切勿在 CreateConversation 标准会话续聊时强行覆写 cascadeConfig，否则部分 MODEL_PLACEHOLDER_* 会在服务端触发 unknown model key）
   if (convId) {
     registerCatClientConversation(stateDir, convId);
     baselineCount = readTranscriptEntries(convId, homeDir).length;
-    if (baselineCount === 0) {
-      try {
-        const preTraj = await callClientLsRpc(
-          endpoint,
-          'exa.language_server_pb.LanguageServerService/GetCascadeTrajectory',
-          { cascadeId: convId },
-          4000,
-          fetchImpl
-        );
-        baselineTrajSteps = convertTrajectoryStepsToEntries(preTraj?.trajectory?.steps).length;
-      } catch {}
-    }
-    const followUpCascadeCfg = await buildCascadeConfigForModel(endpoint, model, { fetchImpl });
-    if (followUpCascadeCfg?.resolvedModelId) {
-      effectiveModel = followUpCascadeCfg.resolvedModelId;
-    }
+    try {
+      const preTraj = await callClientLsRpc(
+        endpoint,
+        'exa.language_server_pb.LanguageServerService/GetCascadeTrajectory',
+        { cascadeId: convId },
+        4000,
+        fetchImpl
+      );
+      const preSteps = preTraj?.trajectory?.steps;
+      rawTrajBaselineLen = Array.isArray(preSteps) ? preSteps.length : 0;
+      if (baselineCount === 0) {
+        baselineTrajSteps = convertTrajectoryStepsToEntries(preSteps).length;
+      }
+    } catch {}
     try {
       await callClientLsRpc(
         endpoint,
@@ -825,7 +828,6 @@ export async function executeClientLsTurn({
         {
           cascadeId: convId,
           items: [{ text: buildFollowUpEnvelope(promptText) }],
-          ...(followUpCascadeCfg?.cascadeConfig ? { cascadeConfig: followUpCascadeCfg.cascadeConfig } : {}),
         },
         20_000,
         fetchImpl
@@ -999,69 +1001,127 @@ export async function executeClientLsTurn({
     return false;
   };
 
-  while (!turnState?.aborted) {
-    if (Date.now() > deadline) {
-      if (turnState?.cancelClientLs) await turnState.cancelClientLs();
-      const timeoutErr = new Error(`客户端会话回合超时 (${Math.ceil(timeoutMs / 1000)}s)`);
-      timeoutErr.timedOut = true;
-      throw timeoutErr;
-    }
+  let retriedDefaultModel = false;
 
-    consumeAvailableSteps();
+  const runPollLoop = async () => {
+    while (!turnState?.aborted) {
+      if (Date.now() > deadline) {
+        if (turnState?.cancelClientLs) await turnState.cancelClientLs();
+        const timeoutErr = new Error(`客户端会话回合超时 (${Math.ceil(timeoutMs / 1000)}s)`);
+        timeoutErr.timedOut = true;
+        throw timeoutErr;
+      }
 
-    let runState = '';
-    let latestTrajSteps = null;
-    try {
-      const st = await callClientLsRpc(
-        endpoint,
-        'product.v1.ConversationService/GetConversation',
-        { conversationId: convId },
-        6000,
-        fetchImpl
-      );
-      runState = String(st?.state?.runState || st?.conversation?.state?.runState || '');
-    } catch {
-      // ConversationService 不可用或瞬态超时时，自动回退底层 GetCascadeTrajectory
-    }
+      consumeAvailableSteps();
 
-    if (!runState || !usingDiskTranscript) {
+      let runState = '';
+      let latestTrajSteps = null;
       try {
-        const trajRes = await callClientLsRpc(
+        const st = await callClientLsRpc(
           endpoint,
-          'exa.language_server_pb.LanguageServerService/GetCascadeTrajectory',
-          { cascadeId: convId },
+          'product.v1.ConversationService/GetConversation',
+          { conversationId: convId },
           6000,
           fetchImpl
         );
-        latestTrajSteps = trajRes?.trajectory?.steps || null;
-        if (!runState) {
-          runState = mapCascadeRunStatus(trajRes?.status || trajRes?.trajectory?.status);
+        runState = String(st?.state?.runState || st?.conversation?.state?.runState || '');
+      } catch {
+        // ConversationService 不可用或瞬态超时时，自动回退底层 GetCascadeTrajectory
+      }
+
+      if (!runState || !usingDiskTranscript) {
+        try {
+          const trajRes = await callClientLsRpc(
+            endpoint,
+            'exa.language_server_pb.LanguageServerService/GetCascadeTrajectory',
+            { cascadeId: convId },
+            6000,
+            fetchImpl
+          );
+          latestTrajSteps = trajRes?.trajectory?.steps || null;
+          if (!runState) {
+            runState = mapCascadeRunStatus(trajRes?.status || trajRes?.trajectory?.status);
+          }
+        } catch {}
+      }
+
+      if (latestTrajSteps) {
+        consumeAvailableSteps(latestTrajSteps);
+      }
+
+      if (runState === 'RUN_STATE_RUNNING') {
+        sawRunningOrNewStep = true;
+        idlePollsAfterNewUserInput = 0;
+      } else if (runState === 'RUN_STATE_IDLE') {
+        if (sawRunningOrNewStep) {
+          // 再读一次落盘末尾，确保最后一个 PLANNER_RESPONSE 完整写入
+          await sleep(80);
+          consumeAvailableSteps(latestTrajSteps);
+          break;
         }
+        idlePollsAfterNewUserInput += 1;
+        const progressed = consumeAvailableSteps(latestTrajSteps);
+        if (progressed || idlePollsAfterNewUserInput >= 8) {
+          break;
+        }
+      }
+
+      await sleep(pollIntervalMs);
+    }
+
+    // 关键兜底：构造执行器早期失败（如 plan model not specified / unknown model key）只写入内存 Trajectory 而不落盘 transcript_full.jsonl！
+    if (!turnState?.aborted && !sawPlannerSuccess && !lastSystemError) {
+      try {
+        const checkTraj = await callClientLsRpc(
+          endpoint,
+          'exa.language_server_pb.LanguageServerService/GetCascadeTrajectory',
+          { cascadeId: convId },
+          5000,
+          fetchImpl
+        );
+        const allSteps = Array.isArray(checkTraj?.trajectory?.steps) ? checkTraj.trajectory.steps : [];
+        const newSteps = allSteps.slice(rawTrajBaselineLen);
+        for (const s of newSteps) {
+          if (s?.type === 'CORTEX_STEP_TYPE_ERROR_MESSAGE') {
+            const detail = formatCascadeErrorMessage(s.errorMessage?.error || s.errorMessage || s.error || {});
+            if (detail) lastSystemError = detail;
+          }
+        }
+        rawTrajBaselineLen = allSteps.length;
       } catch {}
     }
+  };
 
-    if (latestTrajSteps) {
-      consumeAvailableSteps(latestTrajSteps);
-    }
+  await runPollLoop();
 
-    if (runState === 'RUN_STATE_RUNNING') {
-      sawRunningOrNewStep = true;
+  // 自愈重试：若旧 StartCascade 会话未设模型或命中服务端失效 MODEL_PLACEHOLDER_* 键，自动改用服务端 defaultOverrideModelConfig 保底重发一次
+  if (
+    !turnState?.aborted
+    && !sawPlannerSuccess
+    && !retriedDefaultModel
+    && /plan model not specified|unknown model key/i.test(lastSystemError)
+  ) {
+    retriedDefaultModel = true;
+    const defaultCfg = await buildCascadeConfigForModel(endpoint, model, { preferDefault: true, fetchImpl });
+    if (defaultCfg?.cascadeConfig) {
+      log(`[client-ls] 检测到模型执行器错误 (${lastSystemError})，自动切换客户端默认保底模型重试…`);
+      lastSystemError = '';
+      sawRunningOrNewStep = false;
       idlePollsAfterNewUserInput = 0;
-    } else if (runState === 'RUN_STATE_IDLE') {
-      if (sawRunningOrNewStep) {
-        // 再读一次落盘末尾，确保最后一个 PLANNER_RESPONSE 完整写入
-        await sleep(80);
-        consumeAvailableSteps(latestTrajSteps);
-        break;
-      }
-      idlePollsAfterNewUserInput += 1;
-      const progressed = consumeAvailableSteps(latestTrajSteps);
-      if (progressed || idlePollsAfterNewUserInput >= 8) {
-        break;
-      }
+      baselineCount = readTranscriptEntries(convId, homeDir).length;
+      await callClientLsRpc(
+        endpoint,
+        'exa.language_server_pb.LanguageServerService/SendUserCascadeMessage',
+        {
+          cascadeId: convId,
+          items: [{ text: retryableTurnText }],
+          cascadeConfig: defaultCfg.cascadeConfig,
+        },
+        20_000,
+        fetchImpl
+      );
+      await runPollLoop();
     }
-
-    await sleep(pollIntervalMs);
   }
 
   // 把未配对完的挂起工具调用收尾，避免 live 视图残留卡住状态

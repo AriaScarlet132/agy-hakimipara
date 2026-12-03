@@ -8952,7 +8952,7 @@ async function main() {
         }
         // ── 重启桥接（Sidecar 模式下执行进程内无损热重连，避免客户端 Gateway 端口漂移断联） ──
         if (req.method === 'POST' && url.pathname === '/api/restart') {
-          if (process.env.QQ_CAT_SIDECAR_MODE) {
+          if (process.env.QQ_CAT_SIDECAR_MODE && url.searchParams.get('recycle') !== '1') {
             try { saveState(); } catch {}
             try { saveSocialV2State(); } catch {}
             try {
@@ -13578,10 +13578,15 @@ async function main() {
                   if (waiters.length === 0) learnerWaiters.delete(frame.sessionId);
                   if (waiter) {
                     clearTimeout(waiter.timer);
-                    if (learnerEnded.reason.kind === 'completed' && learnerEnded.text.trim()) {
-                      waiter.resolve(learnerEnded.text);
+                    if (learnerEnded.reason.kind === 'completed') {
+                      if (learnerEnded.text.trim()) {
+                        waiter.resolve(learnerEnded.text);
+                      } else {
+                        waiter.reject(new Error('学习会话已完成但返回空文本'));
+                      }
                     } else {
-                      waiter.reject(new Error(`学习会话 turn 未正常完成：${learnerEnded.reason.kind}`));
+                      const errDetail = learnerEnded.reason?.error?.message || learnerEnded.reason.kind;
+                      waiter.reject(new Error(`学习会话 turn 未正常完成：${errDetail}`));
                     }
                   }
                   // 旧学习会话 turn 结束后从集合移除，避免残留
