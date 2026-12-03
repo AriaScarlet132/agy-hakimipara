@@ -15,8 +15,9 @@ const targetPluginDir = getInstalledPluginDir();
 
 try {
   const status = await checkPluginUpdate({ codeRoot: targetPluginDir });
+  const remoteSuffix = status.remote.commitMessage ? ` - ${status.remote.commitMessage}` : '';
   console.log(`[update] 当前本地版本: v${status.local.version} (${status.local.shortSha || '未记录 SHA'})`);
-  console.log(`[update] 远端最新版本: v${status.remote.version} (${status.remote.shortSha}) - ${status.remote.commitMessage || ''}`);
+  console.log(`[update] 远端最新版本: v${status.remote.version} (${status.remote.shortSha})${remoteSuffix}`);
 
   if (checkOnly) {
     console.log(status.hasUpdate ? '[update] 🔔 发现新版本可用！运行 `npm run update` 即可一键升级。' : '[update] ✅ 当前已是最新版本。');

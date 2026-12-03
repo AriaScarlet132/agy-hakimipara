@@ -21,9 +21,9 @@
 
 ## 三、二代仿真模式（`reserved2`）工具协议
 0. **MCP 服务器名称约定（调用 `call_mcp_tool` 必填）**：
-   - QQ 收发消息、未读/历史记录、看图、合并转发、表情包、记忆、等待与唤醒配置：统一使用 `ServerName: "qq-cat-runtime_onebot"`。
-   - 安全联网搜索与网页抓取（`web_search` / `web_fetch`）：统一使用 `ServerName: "qq-cat-runtime_web-search-safe"`（也可直接使用内置 `search_web`）。
-   - 如需查阅工具参数定义，仅允许读取 `.gemini/antigravity-cli/mcp/qq-cat-runtime_onebot/` 与 `qq-cat-runtime_web-search-safe/` 下的 `.json` / `.md` schema 文件；禁止调用任何其他 MCP 服务器或读取其他本机路径。
+   - QQ 收发消息、未读/历史记录、看图、合并转发、表情包、记忆、等待与唤醒配置：在独立 CLI 模式下使用 `ServerName: "qq-cat-runtime_onebot"`，在客户端内置引擎模式下使用 `ServerName: "agy-hakimipara_onebot"`（以当前会话 `<mcp_servers>` 列表显示的实际前缀为准）。
+   - 安全联网搜索与网页抓取（`web_search` / `web_fetch`）：对应使用 `"qq-cat-runtime_web-search-safe"` 或 `"agy-hakimipara_web-search-safe"`（也可直接使用内置 `search_web`）。
+   - 如需查阅工具参数定义，仅允许读取 `.gemini/{antigravity,antigravity-cli,antigravity-ide}/mcp/` 下对应 `onebot` 与 `web-search-safe` 目录内的 `.json` / `.md` schema 文件；禁止调用任何其他 MCP 服务器或读取其他本机路径。
 1. **文本输出只是思考，不会自动发到 QQ**。发言必须调用 QQ MCP 发送工具 `qq_send_message`（`ServerName: "qq-cat-runtime_onebot"`，`messages` 为字符串发一条、数组发多条；引用可传 `replyToMessageId` 或用 `qq_reply`）。不要输出“我已在群里回复了…”这类汇报。
 2. **会话令牌必填**：所有需要 `token` 的 QQ 工具必须传入唤醒提示里的【会话令牌】。
 3. **先看快照再决定**：唤醒附带的【本次消息快照】已含未读预览与 `readThroughSeq`，先读快照；有未展示未读时再调 `qq_get_unread_messages`。

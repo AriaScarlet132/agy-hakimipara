@@ -212,12 +212,41 @@ export async function fetchRemoteLatestInfo({
     }
   } catch {}
 
-  // 通道 2：若 GitHub API 限流/不可达，回退使用 git ls-remote 获取最新 SHA
+  // 通道 2：若 GitHub REST API 触发匿名 IP 限流 (403)，通过免限流的 Commits Atom Feed 获取最新 SHA、标题与时间（无需本机安装 git）
   if (!commitSha) {
-    const r = spawnSync('git', ['ls-remote', `https://github.com/${slug}.git`, `refs/heads/${branch}`], {
-      encoding: 'utf8',
-      timeout: timeoutMs,
-      windowsHide: true,
+    try {
+      const atomRes = await fetchImpl(`https://github.com/${slug}/commits/${encodeURIComponent(branch)}.atom`, {
+        headers: { 'User-Agent': 'agy-hakimipara-updater' },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (atomRes && atomRes.ok) {
+        const xml = await atomRes.text();
+        const entryMatch = xml.match(/<entry>([\s\S]*?)<\/entry>/i);
+        if (entryMatch) {
+          const entry = entryMatch[1];
+          const shaMatch = entry.match(/Commit\/([0-9a-f]{40})/i);
+          const titleMatch = entry.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+          const updatedMatch = entry.match(/<updated>([^<]+)<\/updated>/i);
+          if (shaMatch) commitSha = shaMatch[1].toLowerCase();
+          if (titleMatch && !commitMessage) {
+            commitMessage = titleMatch[1]
+              .replace(/&amp;/g, '&')
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/&quot;/g, '"')
+              .replace(/&#39;/g, "'")
+              .trim();
+          }
+          if (updatedMatch && !commitDate) commitDate = updatedMatch[1].trim();
+        }
+      }
+    } catch {}
+  }
+
+  // 通道 3：异步非阻塞调用 git ls-remote 兜底（绝不使用同步 spawnSync 阻塞 bridge.js 事件循环）
+  if (!commitSha) {
+    const r = await runCommandAsync('git', ['ls-remote', `https://github.com/${slug}.git`, `refs/heads/${branch}`], {
+      timeoutMs,
     });
     if (r.status === 0 && r.stdout) {
       const m = r.stdout.trim().match(/^([0-9a-f]{40})\s+/i);
@@ -282,6 +311,8 @@ export async function checkPluginUpdate({
       ...remote,
       version: effectiveRemoteVer,
       displayVersion: formatDisplayVersion(effectiveRemoteVer),
+      commitMessage: remote.commitMessage || (sameSha ? local.commitMessage : ''),
+      commitDate: remote.commitDate || (sameSha ? local.commitDate : ''),
     },
   };
 }
