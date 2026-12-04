@@ -4,7 +4,7 @@
     "backendMode": "auto",
     "binaryPath": "",
     "workspaceDir": "cat-workspace",
-    "model": "gemini-3.8-flash-medium",
+    "model": "gemini-4-hydrogen-medium",
     "effort": "medium",
     "turnTimeoutMs": 600000,
     "contextGuard": {

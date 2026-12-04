@@ -12,7 +12,7 @@ import { GEN1_ROLE_LINE_RE, parseRoleSections, roleCharStats, roleSectionReport,
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OneBotClient, ONEBOT_PRESETS, ONEBOT_MODES, normalizeOneBotConfig, probeOneBotConnection, inspectLocalOneBotConfigFile, discoverLocalOneBotConfig, text } from './onebot-client.js';
 import { unwrap, createTurnCollector } from './turn-collector.js';
-import { AgyApiClient, AGY_EFFORT_OPTIONS, normalizeContextGuardConfig, resolveAgyBinary } from './agy-client.js';
+import { AgyApiClient, AGY_EFFORT_OPTIONS, DEFAULT_AGY_MODEL, normalizeContextGuardConfig, pickBestAvailableAgyModel, resolveAgyBinary } from './agy-client.js';
 import { CODE_ROOT, ensureRuntimeInitialized } from './runtime-paths.js';
 import { resolveCodexBinary, generateImageWithCodex } from './codex-imagegen.js';
 import { BiliAuthError, createBiliClient, normalizeBiliConfig } from './bili-client.js';
@@ -570,7 +570,7 @@ let modelSelectionEpoch = 0;
 const REASONING_EFFORT_OPTIONS = ['low', 'high', 'max'];
 const REASONING_EFFORT_DEFAULT = 'max';
 const REASONING_EFFORT_NONE = 'none';
-const AGY_DEFAULT_MODEL = 'gemini-3.8-flash-medium';
+const AGY_DEFAULT_MODEL = DEFAULT_AGY_MODEL;
 const AGY_DEFAULT_EFFORT = 'medium';
 const AGY_FALLBACK_EFFORT_OPTIONS = ['low', 'medium', 'high', 'xhigh', 'max'];
 function agyEffortOptions() {
@@ -5688,21 +5688,47 @@ async function main() {
         // ── 模型与思考强度管理 ────────────────────────────────────────────────
         if (req.method === 'GET' && (url.pathname === '/api/engine/model' || url.pathname === '/api/dsh/model')) {
           const forceRefresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
-          if (isAgyBackend) {
+            if (isAgyBackend) {
             const provider = 'antigravity';
-            const model = String(cfg.agy?.model || cfg.dsh?.model || AGY_DEFAULT_MODEL);
-            const reasoningEffort = String(cfg.agy?.effort || cfg.dsh?.reasoningEffort || AGY_DEFAULT_EFFORT);
+            let model = String(cfg.agy?.model || cfg.dsh?.model || AGY_DEFAULT_MODEL);
+            let reasoningEffort = String(cfg.agy?.effort || cfg.dsh?.reasoningEffort || AGY_DEFAULT_EFFORT);
             let models = [];
             let catalogSource = 'fallback';
+            let catalogProbed = false;
             try {
               const fetched = await api.fetchAvailableModels({ force: forceRefresh });
               if (Array.isArray(fetched?.models)) models = fetched.models;
               if (typeof fetched?.source === 'string' && fetched.source) catalogSource = fetched.source;
+              catalogProbed = fetched?.probed === true || catalogSource === 'agy-cli';
             } catch (error) {
               const reason = String(error?.message ?? error);
               if (!modelCatalogErrorLogged.has(reason)) {
                 modelCatalogErrorLogged.add(reason);
                 log(`读取 AGY CLI 模型列表失败：${reason}`);
+              }
+            }
+            const isRetiredLegacyModel = /^gemini-3\.8-flash/i.test(model) || /^gemini-4-argon-(?:low|medium|high)$/i.test(model);
+            // 当探测到当前账号真实可用模型清单（或原配置仍为已下架的 3.8 旧默认值）时，自动无缝吸附至可用模型！
+            if (models.length > 0 && (catalogProbed || isRetiredLegacyModel)) {
+              const adaptedModel = pickBestAvailableAgyModel(model, models);
+              if (adaptedModel && adaptedModel !== model) {
+                const oldModel = model;
+                model = adaptedModel;
+                const effTail = adaptedModel.match(/-(low|medium|high|xhigh|max)$/i);
+                if (effTail) reasoningEffort = effTail[1].toLowerCase();
+                cfg.agy = { ...(cfg.agy ?? {}), model, effort: reasoningEffort };
+                cfg.dsh = { ...(cfg.dsh ?? {}), model, reasoningEffort };
+                api.setDefaultModel?.({ model, effort: reasoningEffort });
+                try {
+                  const configFile = path.join(ROOT, 'config.json');
+                  if (fs.existsSync(configFile)) {
+                    const file = readConfigObject(configFile);
+                    file.agy = { ...(file.agy ?? {}), model, effort: reasoningEffort };
+                    file.dsh = { ...(file.dsh ?? {}), model, reasoningEffort };
+                    atomicWriteJson(configFile, file);
+                  }
+                } catch {}
+                log(`模型自适应：原配置模型 "${oldModel}" 不在当前账号可用列表中，已自动切换为 "${model}"`);
               }
             }
             const options = [...new Set([...agyEffortOptions(), REASONING_EFFORT_NONE])];

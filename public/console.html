@@ -6294,7 +6294,7 @@ const MS_FAMILY_DESCRIPTIONS = {
   'gemini-4-neon': '旗舰高频群聊主力 · 反应敏锐懂梗',
   'gemini-4-carbon': '全能深度均衡 · 长上下文最稳',
   'gemini-4-argon': '严谨逻辑推理 · 深度事实核查',
-  'gemini-4-hydrogen': '前沿探索旗舰 · 支持超深推演',
+  'gemini-4-hydrogen': '高性价比全能主力 · 日常挂机推荐',
   'gemini-3.8-flash': '轻量极速秒回 · 日常挂机最省',
   'claude-opus-5-5': '殿堂级细腻文笔 · 极高活人角色感',
   'claude-sonnet-5-5': '自然灵动口语 · 均衡角色扮演',
@@ -6363,13 +6363,15 @@ function buildModelFamilies(models, currentFullModel) {
     }
   }
   const curSp = splitModelAndEffort(currentFullModel, currentFullModel);
-  if (curSp.baseId && !map.has(curSp.baseId)) {
+  // 仅当后端尚未返回任何可用模型清单（离线空表）时才用当前配置模型兜底；
+  // 若已拿到当前账号真实可用模型列表，绝不把已下架或无权限的旧模型伪造成「自定义模型」卡片误导用户！
+  if (list.length === 0 && curSp.baseId && !map.has(curSp.baseId)) {
     const extraFam = {
       baseId: curSp.baseId,
       cleanName: curSp.cleanName,
       vendor: curSp.vendor,
       vendorLabel: curSp.vendorLabel,
-      desc: '当前自定义配置模型',
+      desc: '当前配置模型',
       variants: curSp.suffixEffort ? { [curSp.suffixEffort]: curSp.id } : {},
       standaloneId: curSp.suffixEffort ? '' : curSp.id,
     };
@@ -6857,7 +6859,8 @@ function populateDshModelSelect(models, currentModel, { stagger = false } = {}) 
   window.__msCatalogLoaded = true;
   msFamilies = buildModelFamilies(models, currentModel);
   const sp = splitModelAndEffort(currentModel, currentModel);
-  msSelectedBaseId = sp.baseId || (msFamilies[0]?.baseId || '');
+  const hasMatchedBase = Boolean(sp.baseId && msFamilies.some((f) => f.baseId === sp.baseId));
+  msSelectedBaseId = hasMatchedBase ? sp.baseId : (msFamilies[0]?.baseId || '');
   if (sp.suffixEffort) {
     msSelectedEffort = sp.suffixEffort;
   }

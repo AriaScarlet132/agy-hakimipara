@@ -69,34 +69,68 @@ export function classifyAgyModelGroup(id, name = '') {
   return '其他模型';
 }
 
+export const DEFAULT_AGY_MODEL = 'gemini-4-hydrogen-medium';
+
 export const FALLBACK_AGY_MODELS = [
-  { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)', group: 'Gemini 4 Neon' },
-  { id: 'gemini-4-neon-xhigh', name: 'Gemini 4 Neon (XHigh)', group: 'Gemini 4 Neon' },
-  { id: 'gemini-4-neon-medium', name: 'Gemini 4 Neon (Medium)', group: 'Gemini 4 Neon' },
-  { id: 'gemini-4-neon-low', name: 'Gemini 4 Neon (Low)', group: 'Gemini 4 Neon' },
-  { id: 'gemini-4-carbon-medium', name: 'Gemini 4 Carbon (Medium)', group: 'Gemini 4 Carbon' },
-  { id: 'gemini-4-carbon-high', name: 'Gemini 4 Carbon (High)', group: 'Gemini 4 Carbon' },
-  { id: 'gemini-4-carbon-low', name: 'Gemini 4 Carbon (Low)', group: 'Gemini 4 Carbon' },
-  { id: 'gemini-4-argon-medium', name: 'Gemini 4 Argon (Medium)', group: 'Gemini 4 Argon' },
-  { id: 'gemini-4-argon-high', name: 'Gemini 4 Argon (High)', group: 'Gemini 4 Argon' },
-  { id: 'gemini-4-argon-low', name: 'Gemini 4 Argon (Low)', group: 'Gemini 4 Argon' },
-  { id: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen (High)', group: 'Gemini 4 Hydrogen' },
-  { id: 'gemini-4-hydrogen-xhigh', name: 'Gemini 4 Hydrogen (XHigh)', group: 'Gemini 4 Hydrogen' },
   { id: 'gemini-4-hydrogen-medium', name: 'Gemini 4 Hydrogen (Medium)', group: 'Gemini 4 Hydrogen' },
   { id: 'gemini-4-hydrogen-low', name: 'Gemini 4 Hydrogen (Low)', group: 'Gemini 4 Hydrogen' },
+  { id: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen (High)', group: 'Gemini 4 Hydrogen' },
+  { id: 'gemini-4-hydrogen-xhigh', name: 'Gemini 4 Hydrogen (XHigh)', group: 'Gemini 4 Hydrogen' },
+  { id: 'gemini-4-neon-medium', name: 'Gemini 4 Neon (Medium)', group: 'Gemini 4 Neon' },
+  { id: 'gemini-4-neon-low', name: 'Gemini 4 Neon (Low)', group: 'Gemini 4 Neon' },
+  { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)', group: 'Gemini 4 Neon' },
+  { id: 'gemini-4-neon-xhigh', name: 'Gemini 4 Neon (XHigh)', group: 'Gemini 4 Neon' },
+  { id: 'gemini-4-carbon-medium', name: 'Gemini 4 Carbon (Medium)', group: 'Gemini 4 Carbon' },
+  { id: 'gemini-4-carbon-low', name: 'Gemini 4 Carbon (Low)', group: 'Gemini 4 Carbon' },
+  { id: 'gemini-4-carbon-high', name: 'Gemini 4 Carbon (High)', group: 'Gemini 4 Carbon' },
   { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)', group: 'Gemini Orchestrator' },
   { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)', group: 'Gemini Orchestrator' },
-  { id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)', group: 'Gemini 3.8 Flash' },
-  { id: 'gemini-3.8-flash-medium', name: 'Gemini 3.8 Flash (Medium)', group: 'Gemini 3.8 Flash' },
-  { id: 'gemini-3.8-flash-low', name: 'Gemini 3.8 Flash (Low)', group: 'Gemini 3.8 Flash' },
-  { id: 'claude-opus-5-5-low', name: 'Claude Opus 5.5 (Low)', group: 'Claude Opus' },
-  { id: 'claude-opus-5-5-medium', name: 'Claude Opus 5.5 (Medium)', group: 'Claude Opus' },
-  { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)', group: 'Claude Opus' },
   { id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)', group: 'Claude Sonnet' },
   { id: 'claude-sonnet-5-5-medium', name: 'Claude Sonnet 5.5 (Medium)', group: 'Claude Sonnet' },
   { id: 'claude-sonnet-5-5-high', name: 'Claude Sonnet 5.5 (High)', group: 'Claude Sonnet' },
+  { id: 'claude-opus-5-5-low', name: 'Claude Opus 5.5 (Low)', group: 'Claude Opus' },
+  { id: 'claude-opus-5-5-medium', name: 'Claude Opus 5.5 (Medium)', group: 'Claude Opus' },
+  { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)', group: 'Claude Opus' },
   { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)', group: 'GPT-OSS' },
 ];
+
+/**
+ * 从当前账号真实支持的模型列表中挑选最匹配的可用模型：
+ * - 若配置的模型在账号可用列表内，原样保留；
+ * - 若配置的模型已下架（如旧版 gemini-3.8-flash-*）或当前账号无权限（如账号仅开放 4h / Gemini 4 Hydrogen），
+ *   自动吸附到当前账号真实可用的模型（优先保持同思考档位）。
+ */
+export function pickBestAvailableAgyModel(requestedModel, availableModels = []) {
+  const req = String(requestedModel || '').trim();
+  const ids = (Array.isArray(availableModels) ? availableModels : [])
+    .map((m) => (typeof m === 'string' ? m.trim() : String(m?.id || '').trim()))
+    .filter(Boolean);
+  if (ids.length === 0) return req || DEFAULT_AGY_MODEL;
+
+  const lowerMap = new Map(ids.map((id) => [id.toLowerCase(), id]));
+  if (req && lowerMap.has(req.toLowerCase())) {
+    return lowerMap.get(req.toLowerCase());
+  }
+
+  const chatPool = ids.filter((id) => !/orchestrator/i.test(id));
+  const pool = chatPool.length > 0 ? chatPool : ids;
+  const effMatch = req.toLowerCase().match(/-(low|medium|high|xhigh|max)$/);
+  const wantEff = effMatch ? effMatch[1] : 'medium';
+
+  const findFamily = (re) => pool.find((id) => re.test(id) && id.toLowerCase().endsWith(`-${wantEff}`))
+    || pool.find((id) => re.test(id) && id.toLowerCase().endsWith('-medium'))
+    || pool.find((id) => re.test(id) && id.toLowerCase().endsWith('-low'))
+    || pool.find((id) => re.test(id));
+
+  return findFamily(/hydrogen/i)
+    || findFamily(/flash/i)
+    || findFamily(/neon/i)
+    || findFamily(/carbon/i)
+    || findFamily(/gemini/i)
+    || findFamily(/sonnet/i)
+    || pool.find((id) => id.toLowerCase().endsWith(`-${wantEff}`))
+    || pool[0];
+}
 
 export function resolveAgyBinary(configuredPath = '') {
   const explicit = String(configuredPath || '').trim();
@@ -308,7 +342,7 @@ export class AgyApiClient {
     binaryPath = '',
     workspaceDir = process.cwd(),
     stateFile = '',
-    defaultModel = 'gemini-3.8-flash-medium',
+    defaultModel = DEFAULT_AGY_MODEL,
     defaultEffort = 'medium',
     turnTimeoutMs = 600000,
     contextGuard = undefined,
@@ -327,7 +361,7 @@ export class AgyApiClient {
     this.binaryPath = resolveAgyBinary(binaryPath);
     this.workspaceDir = path.resolve(String(workspaceDir || process.cwd()));
     this.stateFile = stateFile ? path.resolve(String(stateFile)) : '';
-    this.defaultModel = String(defaultModel || 'gemini-3.8-flash-medium').trim();
+    this.defaultModel = String(defaultModel || DEFAULT_AGY_MODEL).trim();
     this.defaultEffort = normalizeEffortValue(defaultEffort, 'medium');
     this.turnTimeoutMs = Number.isFinite(Number(turnTimeoutMs)) && Number(turnTimeoutMs) > 0
       ? Number(turnTimeoutMs)
@@ -340,6 +374,7 @@ export class AgyApiClient {
     this._fetch = fetchImpl;
     this._homeDir = homeDir;
     this._hasCustomSpawn = spawnImpl !== nodeSpawn;
+    this._hasCustomExecFile = execFileImpl !== nodeExecFile;
     this._clientLsStatus = { connected: false, address: '', lsVersion: '', checkedAt: 0 };
     this._maxLiveHistory = Math.max(50, Number(maxLiveHistory) || 500);
     this._modelsCacheTtlMs = Math.max(1000, Number(modelsCacheTtlMs) || 300000);
@@ -702,11 +737,11 @@ export class AgyApiClient {
     }
 
     const run = (async () => {
-      // 纯客户端模式或本机未安装外部 agy CLI 时，优先从运行中的客户端实时探测该账号真实支持的模型清单，离线再回退内置清单
-      if (!this._hasCustomSpawn && (this.backendMode === 'client-ls' || !this._binaryExists())) {
+      // 在 auto / client-ls 模式下只要桌面客户端在线（且非单测注入的 mock CLI），优先从客户端 LS 实时探测该账号真实开放的模型列表
+      if (!this._hasCustomSpawn && !this._hasCustomExecFile && this.backendMode !== 'agy-cli') {
         const ls = await this.refreshClientLsStatus({ force });
-        let probedList = [];
         if (ls.connected) {
+          let probedList = [];
           try {
             const rawModels = await probeClientLsAvailableModels({ force, fetchImpl: this._fetch, homeDir: this._homeDir });
             probedList = rawModels.map((item) => {
@@ -715,14 +750,39 @@ export class AgyApiClient {
               return { id, name, group: classifyAgyModelGroup(id, name) };
             });
           } catch {}
+          if (probedList.length > 0) {
+            this._modelsSource = 'client-ls';
+            this._modelsProbed = true;
+            this._modelsCache = probedList;
+            this._modelsFetchedAt = Date.now();
+            return {
+              models: this._modelsCache.map((m) => ({ ...m })),
+              source: 'client-ls',
+              probed: true,
+            };
+          }
+          if (this.backendMode === 'client-ls' || !this._binaryExists()) {
+            this._modelsSource = 'client-ls';
+            this._modelsProbed = false;
+            this._modelsCache = FALLBACK_AGY_MODELS.map((m) => ({ ...m }));
+            this._modelsFetchedAt = Date.now();
+            return {
+              models: this._modelsCache.map((m) => ({ ...m })),
+              source: 'client-ls',
+              probed: false,
+            };
+          }
+        } else if (this.backendMode === 'client-ls' || !this._binaryExists()) {
+          this._modelsSource = 'fallback';
+          this._modelsProbed = false;
+          this._modelsCache = FALLBACK_AGY_MODELS.map((m) => ({ ...m }));
+          this._modelsFetchedAt = Date.now();
+          return {
+            models: this._modelsCache.map((m) => ({ ...m })),
+            source: 'fallback',
+            probed: false,
+          };
         }
-        this._modelsSource = ls.connected ? 'client-ls' : 'fallback';
-        this._modelsCache = probedList.length > 0 ? probedList : FALLBACK_AGY_MODELS.map((m) => ({ ...m }));
-        this._modelsFetchedAt = Date.now();
-        return {
-          models: this._modelsCache.map((m) => ({ ...m })),
-          source: this._modelsSource,
-        };
       }
       try {
         const stdout = await new Promise((resolve, reject) => {
@@ -747,9 +807,11 @@ export class AgyApiClient {
           this._modelsCache = parsed;
           this._modelsFetchedAt = Date.now();
           this._modelsSource = 'agy-cli';
+          this._modelsProbed = true;
           return {
             models: parsed.map((m) => ({ ...m })),
             source: 'agy-cli',
+            probed: true,
           };
         }
         throw new Error('agy models returned no parseable models');
@@ -1321,7 +1383,23 @@ export class AgyApiClient {
     const sessionId = session.sessionId;
     const turnNumber = isRetryWithoutConversation ? session.turnSeq : (session.turnSeq = (session.turnSeq || 0) + 1);
     const turnId = `t-${sessionId}-${turnNumber}-${Date.now().toString(36)}`;
-    const turnModel = session.model || this.defaultModel;
+    let turnModel = session.model || this.defaultModel;
+    if (
+      !this._modelsCache
+      && !this._hasCustomSpawn
+      && !this._hasCustomExecFile
+      && (/^gemini-3\.8-flash/i.test(turnModel) || /^gemini-4-argon-(?:low|medium|high)$/i.test(turnModel))
+    ) {
+      try { await this.fetchAvailableModels({ force: false }); } catch {}
+    }
+    if (Array.isArray(this._modelsCache) && this._modelsCache.length > 0 && this._modelsProbed) {
+      const compatModel = pickBestAvailableAgyModel(turnModel, this._modelsCache);
+      if (compatModel && compatModel !== turnModel) {
+        this.log(`[agy-client] 模型 "${turnModel}" 不在当前账号可用列表中，自动适配为 "${compatModel}"`);
+        turnModel = compatModel;
+        session.model = compatModel;
+      }
+    }
     const turnEffort = session.effort ?? this.defaultEffort;
     const startedAt = Date.now();
     const promptPreview = job.promptText.length > 240 ? `${job.promptText.slice(0, 240)}…` : job.promptText;
@@ -1672,7 +1750,29 @@ export class AgyApiClient {
     const resultStatus = String(finalResult?.status || '').toUpperCase();
     const resultErrorText = String(finalResult?.error?.message || finalResult?.error || stderrText.trim() || '');
 
-    // If a resumed conversation ID is no longer valid and no tool ran, retry once with a fresh conversation.
+    // If CLI rejected an unavailable/retired model (e.g., gemini-3.8-flash-* or tier-restricted model), probe real models & retry once.
+    if (
+      !isRetryWithoutConversation
+      && !turnState.aborted
+      && !timedOut
+      && emittedToolCalls.size === 0
+      && !emittedAnyAssistantText
+      && (exitCode !== 0 || (resultStatus && resultStatus !== 'SUCCESS'))
+      && /unknown model|invalid.*model|model.*not (?:found|available|supported)/i.test(resultErrorText)
+    ) {
+      try {
+        const fetched = await this.fetchAvailableModels({ force: true });
+        const nextModel = pickBestAvailableAgyModel(turnModel, fetched?.models || []);
+        if (nextModel && nextModel !== turnModel) {
+          this.log(`[agy-client] CLI 报告模型 "${turnModel}" 不可用，已自动切换为当前账号可用模型 "${nextModel}" 重试`);
+          this.defaultModel = nextModel;
+          session.model = nextModel;
+          session.conversationId = null;
+          this._saveState();
+          return this._runTurn(session, job, true);
+        }
+      } catch {}
+    }
     if (
       !isRetryWithoutConversation
       && !turnState.aborted

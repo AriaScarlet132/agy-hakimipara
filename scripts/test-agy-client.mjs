@@ -8,7 +8,9 @@ import {
   AgyApiClient,
   AGY_BACKEND_MODES,
   AGY_EFFORT_OPTIONS,
+  DEFAULT_AGY_MODEL,
   FALLBACK_AGY_MODELS,
+  pickBestAvailableAgyModel,
   resolveAgyBinary,
   parseAgyModelsOutput,
   normalizeAgyToolName,
@@ -974,6 +976,31 @@ process.stdin.on('end', () => {
     assert.equal(resolveCompatibleClientLsModel('gemini-3.8-flash-medium', []), 'flash');
     assert.equal(resolveCompatibleClientLsModel('gemini-3.8-flash-medium', ['gemini-3.8-flash-tiered', 'gemini-4-neon-high']), 'gemini-3.8-flash-tiered');
     assert.equal(resolveCompatibleClientLsModel('gemini-4-neon-high', ['gemini-3.1-pro-high', 'gemini-3-flash']), 'pro');
+    assert.equal(DEFAULT_AGY_MODEL, 'gemini-4-hydrogen-medium');
+    assert.equal(
+      resolveCompatibleClientLsModel('gemini-3.8-flash-medium', ['gemini-4-hydrogen-high']),
+      'gemini-4-hydrogen-high',
+    );
+    assert.equal(
+      resolveCompatibleClientLsModel('gemini-3.8-flash-low', ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-high']),
+      'gemini-4-hydrogen-low',
+    );
+    assert.equal(
+      pickBestAvailableAgyModel('gemini-3.8-flash-medium', [{ id: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen (High)' }]),
+      'gemini-4-hydrogen-high',
+    );
+    assert.equal(
+      pickBestAvailableAgyModel('gemini-4-neon-medium', [
+        { id: 'gemini-4-hydrogen-medium', name: 'Gemini 4 Hydrogen (Medium)' },
+        { id: 'gemini-4-neon-medium', name: 'Gemini 4 Neon (Medium)' },
+      ]),
+      'gemini-4-neon-medium',
+    );
+    assert.equal(
+      FALLBACK_AGY_MODELS.some((m) => m.id.includes('3.8-flash')),
+      false,
+      'Retired gemini-3.8-flash models must not appear in FALLBACK_AGY_MODELS',
+    );
     assert.deepEqual(
       parseAvailableModelsFromError('invalid_argument: unknown model "foo"; available models: gemini-3-flash, gemini-3.1-pro-high, gemini-pro-orchestrator-argon (error ID: 123)'),
       ['gemini-3-flash', 'gemini-3.1-pro-high']

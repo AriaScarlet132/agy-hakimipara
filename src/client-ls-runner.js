@@ -192,25 +192,63 @@ export function resolveCompatibleClientLsModel(requestedModel, availableIds = []
   const hasList = Array.isArray(availableIds) && availableIds.length > 0;
   const lowerMap = new Map(hasList ? availableIds.map((id) => [id.toLowerCase(), id]) : []);
 
-  if (!req) return 'flash';
-  if (req === 'flash' || req === 'pro' || req === 'flash_lite') return req;
+  if (!req) {
+    if (hasList) {
+      const nonOrch = availableIds.filter((id) => !/orchestrator/i.test(id));
+      return nonOrch[0] || availableIds[0];
+    }
+    return 'flash';
+  }
+  if (req === 'flash' || req === 'pro' || req === 'flash_lite') {
+    if (!hasList) return req;
+    if (lowerMap.has(req)) return lowerMap.get(req);
+  }
 
   if (hasList && lowerMap.has(req.toLowerCase())) {
     return lowerMap.get(req.toLowerCase());
   }
 
-  // 兼容旧版 config.example.json 默认值 gemini-3.8-flash-medium / low / high
+  // 兼容旧版 config 默认值 gemini-3.8-flash-medium / low / high
   if (/^gemini-3\.8-flash-(?:low|medium|high|xhigh)$/i.test(req)) {
-    if (hasList && lowerMap.has('gemini-3.8-flash-tiered')) return lowerMap.get('gemini-3.8-flash-tiered');
-    return 'flash';
+    if (!hasList) return 'flash';
+    if (lowerMap.has('gemini-3.8-flash-tiered')) return lowerMap.get('gemini-3.8-flash-tiered');
   }
 
   if (!hasList) return req;
 
-  // 若用户配置的模型不在当前账号可用列表中（例如公开版账号配置了内部代号模型），按档位与家族智能映射
   const lowReq = req.toLowerCase();
-  const wantHighTier = /(?:opus|sonnet|pro|neon|carbon|hydrogen|orchestrator)/i.test(lowReq) && !/flash/i.test(lowReq);
-  return wantHighTier ? 'pro' : 'flash';
+  const effMatch = lowReq.match(/-(low|medium|high|xhigh|max)$/);
+  const wantEff = effMatch ? effMatch[1] : 'medium';
+  const nonOrch = availableIds.filter((id) => !/orchestrator/i.test(id));
+  const pool = nonOrch.length > 0 ? nonOrch : availableIds;
+
+  // 若列表同时存在公开版 3.1-pro 与 3-flash 路由且请求明确是高阶/轻量家族，保持标准别名兼容
+  const hasGenericProAndFlash = pool.some((id) => /3\.1-pro/i.test(id)) && pool.some((id) => /3-flash/i.test(id));
+  if (hasGenericProAndFlash) {
+    const wantHighTier = /(?:opus|sonnet|pro|neon|carbon|hydrogen|orchestrator)/i.test(lowReq) && !/flash/i.test(lowReq);
+    return wantHighTier ? 'pro' : 'flash';
+  }
+
+  // 针对仅开放单一模型家族（例如仅开放 4h / gemini-4-hydrogen-*）或已下架 3.8 的账号：
+  // 严格从当前账号真实拥有的 pool 中挑选最匹配的真实模型 ID，绝不盲目返回不存在的 'flash' 别名！
+  const pickWithEffort = (re) => pool.find((id) => re.test(id) && id.toLowerCase().endsWith(`-${wantEff}`))
+    || pool.find((id) => re.test(id) && id.toLowerCase().endsWith('-medium'))
+    || pool.find((id) => re.test(id));
+
+  if (/flash/i.test(lowReq)) {
+    return pickWithEffort(/flash/i)
+      || pickWithEffort(/hydrogen/i)
+      || pickWithEffort(/neon/i)
+      || pickWithEffort(/carbon/i)
+      || pool[0];
+  }
+  if (/hydrogen/i.test(lowReq)) return pickWithEffort(/hydrogen/i) || pickWithEffort(/gemini/i) || pool[0];
+  if (/neon/i.test(lowReq)) return pickWithEffort(/neon/i) || pickWithEffort(/hydrogen/i) || pickWithEffort(/gemini/i) || pool[0];
+  if (/carbon/i.test(lowReq)) return pickWithEffort(/carbon/i) || pickWithEffort(/hydrogen/i) || pickWithEffort(/gemini/i) || pool[0];
+  if (/opus/i.test(lowReq)) return pickWithEffort(/opus/i) || pickWithEffort(/sonnet/i) || pool[0];
+  if (/sonnet/i.test(lowReq)) return pickWithEffort(/sonnet/i) || pickWithEffort(/opus/i) || pool[0];
+
+  return pool.find((id) => id.toLowerCase().endsWith(`-${wantEff}`)) || pool[0];
 }
 
 function slugifyModelLabel(label) {
@@ -305,7 +343,7 @@ export async function buildCascadeConfigForModel(endpoint, requestedModel, { pre
       const effMatch = req.match(/-(low|medium|high|xhigh|max)$/);
       const wantEff = effMatch ? effMatch[1] : 'medium';
       chosen = models.find((m) => m.id.toLowerCase().endsWith(`-${wantEff}`) && /gemini/i.test(m.id) && m.modelOrAlias)
-        || models.find((m) => /(?:pro|neon|carbon)/i.test(m.id) && m.modelOrAlias)
+        || models.find((m) => /(?:pro|neon|carbon|hydrogen)/i.test(m.id) && m.modelOrAlias)
         || null;
     }
   }
@@ -650,6 +688,11 @@ async function createClientConversationWithFallback({
   log = () => {},
 }) {
   let activeEndpoint = endpoint;
+  if (!cachedProbedModels || cachedProbedAddress !== activeEndpoint.address) {
+    try {
+      await fetchClientCascadeModelCatalog(activeEndpoint, { force: false, fetchImpl });
+    } catch {}
+  }
   const knownModels = (cachedProbedModels && cachedProbedAddress === activeEndpoint.address)
     ? cachedProbedModels.map((m) => (typeof m === 'string' ? m : m.id))
     : [];
@@ -697,14 +740,32 @@ async function createClientConversationWithFallback({
       const msg = String(err?.message || '');
       const discoveredIds = parseAvailableModelsFromError(msg);
       if (discoveredIds.length > 0) {
-        cachedProbedModels = discoveredIds.map((id) => ({ id, name: formatClientModelDisplayName(id) }));
+        const prevMoaMap = new Map(
+          (Array.isArray(cachedProbedModels) ? cachedProbedModels : [])
+            .filter((m) => m && m.id && m.modelOrAlias)
+            .map((m) => [m.id.toLowerCase(), m.modelOrAlias]),
+        );
+        cachedProbedModels = discoveredIds.map((id) => ({
+          id,
+          name: formatClientModelDisplayName(id),
+          modelOrAlias: prevMoaMap.get(id.toLowerCase()) || null,
+        }));
         cachedProbedAddress = activeEndpoint.address;
         cachedProbedAt = Date.now();
       }
-      // 命中 unknown model / invalid_argument 时自动降级模型重试
+      // 命中 unknown model / invalid_argument 时自动降级到当前账号真实可用模型或无参服务端默认模型重试（绝不重复传刚失败的同名 targetModel）
       if (attempt === 0 && (err?.status === 400 || /unknown model|invalid_argument/i.test(msg))) {
-        const fallbackModel = resolveCompatibleClientLsModel(requestedModel, discoveredIds.length > 0 ? discoveredIds : ['flash', 'pro']);
-        targetModel = fallbackModel !== targetModel ? fallbackModel : (targetModel === 'flash' ? '' : 'flash');
+        let nextCandidate = '';
+        if (discoveredIds.length > 0) {
+          const resolvedFromErr = resolveCompatibleClientLsModel(requestedModel, discoveredIds);
+          nextCandidate = resolvedFromErr && resolvedFromErr !== targetModel
+            ? resolvedFromErr
+            : (discoveredIds.find((id) => id !== targetModel) || '');
+        } else {
+          const otherKnown = knownModels.filter((id) => id !== targetModel && !/orchestrator/i.test(id));
+          nextCandidate = otherKnown.length > 0 ? otherKnown[0] : '';
+        }
+        targetModel = nextCandidate;
         diagNotes.push(`模型 "${requestedModel}" 不被当前客户端支持，自动切换为 "${targetModel || 'default'}"`);
         continue;
       }
