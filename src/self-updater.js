@@ -15,8 +15,11 @@ import crypto from 'node:crypto';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { CODE_ROOT } from './runtime-paths.js';
 
-export const DEFAULT_GITHUB_REPO = 'LeisureLake/agy-hakimipara';
-export const DEFAULT_BRANCH = 'main';
+export const DEFAULT_GITHUB_REPO = 'AriaScarlet132/agy-hakimipara';
+export const DEFAULT_BRANCH = 'cli-only';
+export const UPSTREAM_GITHUB_REPO = 'LeisureLake/agy-hakimipara';
+export const UPSTREAM_BASE_COMMIT = 'cfe9cc39a6704f2b05219e41c7468c44f7bfcc02';
+export const AUTO_UPDATE_DISABLED = true;
 export const INSTALL_META_FILE = '.install-meta.json';
 
 /** 将 1.0.0 规范化展示为清爽的 1.0（保留非零修订号如 1.0.1） */
@@ -272,51 +275,25 @@ export async function fetchRemoteLatestInfo({
   };
 }
 
-/** 在线检查是否有可用更新 */
+/** 在线检查更新（CLI-only 分支固定版本与分支，禁用自动拉取上游） */
 export async function checkPluginUpdate({
   codeRoot = CODE_ROOT,
-  repo = '',
   branch = DEFAULT_BRANCH,
-  fetchImpl = fetch,
 } = {}) {
   const local = getLocalVersionInfo(codeRoot);
-  const remote = await fetchRemoteLatestInfo({
-    repo: repo || local.repo,
-    branch,
-    fetchImpl,
-  });
-
-  const effectiveRemoteVer = remote.version || local.version;
-  const verCmp = compareVersions(effectiveRemoteVer, local.version);
-  const localTs = local.commitDate ? Date.parse(local.commitDate) : NaN;
-  const remoteTs = remote.commitDate ? Date.parse(remote.commitDate) : NaN;
-  const sameSha = Boolean(local.commitSha) && local.commitSha.toLowerCase() === remote.commitSha.toLowerCase();
-
-  let aheadOfRemote = false;
-  let hasUpdate = false;
-  if (verCmp > 0) {
-    hasUpdate = true;
-  } else if (verCmp < 0) {
-    aheadOfRemote = true;
-  } else {
-    aheadOfRemote = !sameSha && Number.isFinite(localTs) && Number.isFinite(remoteTs) && localTs > remoteTs;
-    hasUpdate = !local.commitSha ? false : (!sameSha && !aheadOfRemote);
-  }
-
   return {
     ok: true,
-    hasUpdate,
-    versionBump: verCmp > 0,
-    aheadOfRemote,
+    disabled: true,
+    hasUpdate: false,
+    versionBump: false,
+    aheadOfRemote: false,
+    pinnedBranch: String(branch || DEFAULT_BRANCH),
+    upstreamRepo: UPSTREAM_GITHUB_REPO,
+    upstreamBaseCommit: UPSTREAM_BASE_COMMIT,
     checkedAt: new Date().toISOString(),
     local,
-    remote: {
-      ...remote,
-      version: effectiveRemoteVer,
-      displayVersion: formatDisplayVersion(effectiveRemoteVer),
-      commitMessage: remote.commitMessage || (sameSha ? local.commitMessage : ''),
-      commitDate: remote.commitDate || (sameSha ? local.commitDate : ''),
-    },
+    remote: null,
+    message: '当前为 CLI-only 合规改造分支，已禁用未经审核的上游自动更新。如需同步上游，请通过 Git 手动合并、执行静态/运行时合规审计并通过全套回归测试。',
   };
 }
 
@@ -473,126 +450,8 @@ async function downloadSourceToStaging({ slug, branch, tmpBase, fetchImpl = fetc
 }
 
 /**
- * 执行一键在线无损更新：
- * 异步拉取最新源码 -> 校验完整性 -> 按需异步补装新增依赖 -> 安全覆盖已安装插件目录 -> 写入 .install-meta.json
+ * 在线自动更新已禁用（CLI-only 分支硬性保护，避免改造代码被原版覆盖）。
  */
-export async function performOnlineUpdate({
-  codeRoot = CODE_ROOT,
-  targetPluginDir = '',
-  repo = '',
-  branch = DEFAULT_BRANCH,
-  fetchImpl = fetch,
-  sourceTarballDir = '', // 仅供离线单元测试注入本地模拟上游目录
-} = {}) {
-  const dstDir = targetPluginDir ? path.resolve(targetPluginDir) : getInstalledPluginDir();
-
-  // 安全保护：若当前直接在带有 .git 的本地开发仓库运行且目标也是该开发仓库，检查是否有未提交改动
-  if (path.resolve(codeRoot) === dstDir && fs.existsSync(path.join(dstDir, '.git'))) {
-    const dirty = spawnSync('git', ['status', '--porcelain'], { cwd: dstDir, encoding: 'utf8', windowsHide: true });
-    if (dirty.status === 0 && dirty.stdout.trim()) {
-      throw new Error('当前处于 Git 开发仓库且存在未提交的本地修改，已拒绝覆盖以保护你的代码');
-    }
-  }
-
-  assertSufficientDiskSpace(path.dirname(dstDir), 150);
-
-  const localBefore = getLocalVersionInfo(dstDir);
-  const slug = resolveRepoSlug(codeRoot, repo || localBefore.repo);
-  let remoteInfo = null;
-
-  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimipara-online-update-'));
-  let stagingDir = path.join(tmpBase, 'staging-mock');
-
-  try {
-    let method = 'local-mock';
-    if (sourceTarballDir && fs.existsSync(sourceTarballDir)) {
-      copyTreeSafeSync(sourceTarballDir, stagingDir);
-      const pkg = JSON.parse(fs.readFileSync(path.join(stagingDir, 'package.json'), 'utf8'));
-      remoteInfo = {
-        repo: slug,
-        branch,
-        version: String(pkg.version || '1.0.0'),
-        commitSha: 'ffffffffffffffffffffffffffffffffffffffff',
-        shortSha: 'fffffff',
-        commitDate: new Date().toISOString(),
-        commitMessage: 'offline test update',
-      };
-    } else {
-      remoteInfo = await fetchRemoteLatestInfo({ repo: slug, branch, fetchImpl });
-      const dl = await downloadSourceToStaging({ slug, branch, tmpBase, fetchImpl });
-      method = dl.method;
-      stagingDir = dl.stagingDir;
-      const gitHead = readGitHeadMeta(stagingDir);
-      if (gitHead?.commitSha) {
-        remoteInfo.commitSha = gitHead.commitSha;
-        remoteInfo.shortSha = gitHead.commitSha.slice(0, 7);
-        remoteInfo.commitDate = gitHead.commitDate || remoteInfo.commitDate;
-        remoteInfo.commitMessage = gitHead.commitMessage || remoteInfo.commitMessage;
-      }
-    }
-
-    verifyStagingIntegrity(stagingDir);
-
-    fs.mkdirSync(dstDir, { recursive: true });
-    const depsUnchanged = fs.existsSync(path.join(dstDir, 'node_modules', '@modelcontextprotocol', 'sdk'))
-      && sameDependencies(path.join(dstDir, 'package.json'), path.join(stagingDir, 'package.json'));
-
-    for (const rel of ITEMS_TO_SYNC) {
-      const srcItem = path.join(stagingDir, rel);
-      if (!fs.existsSync(srcItem)) continue;
-      copyTreeSafeSync(srcItem, path.join(dstDir, rel), {
-        filter: (p) => !p.includes('node_modules') && !p.endsWith('.tmp') && !p.endsWith('.bak'),
-      });
-    }
-    try { fs.rmSync(path.join(dstDir, 'roles', '小鲸鱼.md'), { force: true }); } catch {}
-
-    if (!depsUnchanged) {
-      const npmArgs = ['install', '--omit=dev', '--no-audit', '--no-fund'];
-      const npmRes = process.platform === 'win32'
-        ? await runCommandAsync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"npm.cmd ${npmArgs.join(' ')}"`], {
-            cwd: dstDir,
-            timeoutMs: 180_000,
-            windowsVerbatimArguments: true,
-          })
-        : await runCommandAsync('npm', npmArgs, {
-            cwd: dstDir,
-            timeoutMs: 180_000,
-          });
-      if (npmRes.status !== 0) {
-        throw new Error(`安装更新后的 npm 依赖失败：${(npmRes.stderr || npmRes.stdout || '').slice(0, 300)}`);
-      }
-    }
-
-    let finalVersion = remoteInfo.version || localBefore.version || '1.0.0';
-    try {
-      const newPkg = JSON.parse(fs.readFileSync(path.join(dstDir, 'package.json'), 'utf8'));
-      if (newPkg?.version) finalVersion = String(newPkg.version);
-    } catch {}
-
-    const metaPayload = {
-      version: finalVersion,
-      commitSha: remoteInfo.commitSha,
-      commitDate: remoteInfo.commitDate,
-      commitMessage: remoteInfo.commitMessage,
-      installedAt: new Date().toISOString(),
-      repo: slug,
-      branch,
-      method,
-    };
-    fs.writeFileSync(path.join(dstDir, INSTALL_META_FILE), `${JSON.stringify(metaPayload, null, 2)}\n`, 'utf8');
-
-    verifyStagingIntegrity(dstDir);
-
-    return {
-      ok: true,
-      updated: localBefore.commitSha.toLowerCase() !== remoteInfo.commitSha.toLowerCase(),
-      method,
-      depsReinstalled: !depsUnchanged,
-      targetDir: dstDir,
-      previous: localBefore,
-      current: getLocalVersionInfo(dstDir),
-    };
-  } finally {
-    try { fs.rmSync(tmpBase, { recursive: true, force: true }); } catch {}
-  }
+export async function performOnlineUpdate() {
+  throw new Error('CLI-only 分支已禁用未经审核的在线自动更新，避免改造代码被上游原版覆盖；请使用 Git 手动审查合并并重跑合规与回归测试。');
 }

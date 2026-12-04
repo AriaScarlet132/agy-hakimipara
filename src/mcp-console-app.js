@@ -401,7 +401,7 @@ export function createConsoleMcpServer() {
     ...(avatarIcons ? { icons: avatarIcons } : {}),
   });
 
-  // 1. 注册恒定不变的主入口 URI 与兼容固定 URI（确保热更新 RefreshMcpServers 后客户端缓存的 URI 永远有效）
+  // 1. 注册恒定不变的主入口 URI 与兼容固定 URI
   for (const [resName, resUri] of [
     ['qq-cat-console-ui', CONSOLE_APP_URI],
     ['hakimipara-console-ui', STABLE_HAKIMI_APP_URI],
@@ -491,9 +491,9 @@ export function createConsoleMcpServer() {
         page: resolvedPage,
         onebotConnected: Boolean(st.onebot?.connected),
         bilibiliLoggedIn: Boolean(st.bilibili?.loggedIn),
-        mode: st.mode || 'reserved2',
+        mode: st.mode || 'closed-agent',
         role: st.role || '默认人格',
-        engine: st.agy?.backend || 'client-ls',
+        engine: st.agy?.backend || 'agy-cli',
       };
       return {
         content: [

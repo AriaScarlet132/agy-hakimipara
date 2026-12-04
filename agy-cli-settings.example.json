@@ -1,0 +1,28 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/settings.json",
+  "agentMode": "",
+  "toolPermission": "request-review",
+  "enableTerminalSandbox": true,
+  "allowNonWorkspaceAccess": false,
+  "useG1Credits": false,
+  "disableSlashCommands": true,
+  "permissions": {
+    "allow": [
+      "mcp(onebot/*)",
+      "mcp(onebot-host/*)",
+      "mcp(web-search-safe/*)",
+      "mcp(qq-cat-runtime_onebot/*)",
+      "mcp(qq-cat-runtime_onebot-host/*)",
+      "mcp(qq-cat-runtime_web-search-safe/*)"
+    ],
+    "deny": [
+      "command(*)",
+      "write_file(*)",
+      "execute_url(*)",
+      "read_url(*)",
+      "mcp(console/*)",
+      "mcp(agy-hakimipara_console/*)"
+    ],
+    "ask": []
+  }
+}

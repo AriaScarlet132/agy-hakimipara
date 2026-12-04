@@ -102,14 +102,14 @@ export function ensureRuntimeInitialized(dataDir = resolveDataDir()) {
     }
   }
 
-  // 首次初始化时若未选择角色，默认启用「小猫」人格卡；默认运行模式设为 reserved2（二代仿真）
+  // 首次初始化时若未选择角色，默认启用「小猫」人格卡；默认运行模式设为 closed-agent（仅主人私聊，最安全首启默认）
   const roleStatePath = path.join(dataDir, 'state', 'current-role.json');
   if (!fs.existsSync(roleStatePath) && fs.existsSync(path.join(dstRolesDir, '小猫.md'))) {
     fs.writeFileSync(roleStatePath, `${JSON.stringify({ role: '小猫', mode: 'active' }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
   }
   const modeStatePath = path.join(dataDir, 'state', 'mode.json');
   if (!fs.existsSync(modeStatePath)) {
-    fs.writeFileSync(modeStatePath, `${JSON.stringify({ mode: 'reserved2' }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    fs.writeFileSync(modeStatePath, `${JSON.stringify({ mode: 'closed-agent' }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
   }
 
   // 3. 初始化/同步隔离沙箱工作区 cat-workspace（同步系统协议 AGENTS.md，绝不触碰 roles/ 用户角色卡）

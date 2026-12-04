@@ -3,17 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn as nodeSpawn, execFile as nodeExecFile } from 'node:child_process';
-import {
-  archiveClientConversationQuietly,
-  discoverClientLanguageServer,
-  executeClientLsTurn,
-  formatClientModelDisplayName,
-  probeClientLsAvailableModels,
-  probeTranscriptLastPromptTokens,
-} from './client-ls-runner.js';
 
-export const AGY_BACKEND_MODES = ['auto', 'client-ls', 'agy-cli'];
+export const AGY_BACKEND_MODES = ['agy-cli'];
 export const AGY_EFFORT_OPTIONS = ['low', 'medium', 'high', 'xhigh'];
+export const AGY_CLI_PERMISSION_MODES = ['default', 'accept-edits', 'auto', 'plan'];
 
 export const DEFAULT_CONTEXT_GUARD = Object.freeze({
   enabled: true,
@@ -51,6 +44,34 @@ const EFFORT_LABELS = {
 const SENSITIVE_ARG_KEY_RE = /(?:^|[_-])(token|secret|password|passwd|apikey|api_key|authorization|cookie|credential)$/i;
 const MODEL_HAS_EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/i;
 
+export function classifyCliError(errorText = '', { spawnError = null, timedOut = false, exitCode = 0 } = {}) {
+  const msg = String(errorText || spawnError?.message || '').trim();
+  const code = String(spawnError?.code || '').toUpperCase();
+  if (code === 'ENOENT' || /enoent|not recognized as an internal|command not found|未检测到 agy cli/i.test(msg)) {
+    return 'cli_missing';
+  }
+  if (timedOut || /timed?\s*out|deadline exceeded/i.test(msg)) {
+    return 'timeout';
+  }
+  if (/authentication required|not authenticated|not logged in|login required|please sign in|unauthorized|invalid_grant|re-?authenticate|token expired|unauthenticated/i.test(msg)) {
+    return 'auth_required';
+  }
+  if (/quota|rate\s*limit|too many requests|resource_exhausted|\b429\b|credits?\s*exhausted|limit\s*(?:reached|exceeded)|out of credits/i.test(msg)) {
+    return 'quota_exhausted';
+  }
+  if (spawnError || exitCode !== 0 || msg) {
+    return 'cli_error';
+  }
+  return '';
+}
+
+export function normalizeCliPermissionMode(rawMode = '') {
+  const s = String(rawMode || '').trim().toLowerCase();
+  if (!s || s === 'default') return '';
+  if (AGY_CLI_PERMISSION_MODES.includes(s)) return s;
+  return '';
+}
+
 export function classifyAgyModelGroup(id, name = '') {
   const s = String(id || '').toLowerCase();
   const n = String(name || '').toLowerCase();
@@ -68,35 +89,6 @@ export function classifyAgyModelGroup(id, name = '') {
   if (s.startsWith('gpt')) return 'GPT';
   return '其他模型';
 }
-
-export const FALLBACK_AGY_MODELS = [
-  { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)', group: 'Gemini 4 Neon' },
-  { id: 'gemini-4-neon-xhigh', name: 'Gemini 4 Neon (XHigh)', group: 'Gemini 4 Neon' },
-  { id: 'gemini-4-neon-medium', name: 'Gemini 4 Neon (Medium)', group: 'Gemini 4 Neon' },
-  { id: 'gemini-4-neon-low', name: 'Gemini 4 Neon (Low)', group: 'Gemini 4 Neon' },
-  { id: 'gemini-4-carbon-medium', name: 'Gemini 4 Carbon (Medium)', group: 'Gemini 4 Carbon' },
-  { id: 'gemini-4-carbon-high', name: 'Gemini 4 Carbon (High)', group: 'Gemini 4 Carbon' },
-  { id: 'gemini-4-carbon-low', name: 'Gemini 4 Carbon (Low)', group: 'Gemini 4 Carbon' },
-  { id: 'gemini-4-argon-medium', name: 'Gemini 4 Argon (Medium)', group: 'Gemini 4 Argon' },
-  { id: 'gemini-4-argon-high', name: 'Gemini 4 Argon (High)', group: 'Gemini 4 Argon' },
-  { id: 'gemini-4-argon-low', name: 'Gemini 4 Argon (Low)', group: 'Gemini 4 Argon' },
-  { id: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen (High)', group: 'Gemini 4 Hydrogen' },
-  { id: 'gemini-4-hydrogen-xhigh', name: 'Gemini 4 Hydrogen (XHigh)', group: 'Gemini 4 Hydrogen' },
-  { id: 'gemini-4-hydrogen-medium', name: 'Gemini 4 Hydrogen (Medium)', group: 'Gemini 4 Hydrogen' },
-  { id: 'gemini-4-hydrogen-low', name: 'Gemini 4 Hydrogen (Low)', group: 'Gemini 4 Hydrogen' },
-  { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)', group: 'Gemini Orchestrator' },
-  { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)', group: 'Gemini Orchestrator' },
-  { id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)', group: 'Gemini 3.8 Flash' },
-  { id: 'gemini-3.8-flash-medium', name: 'Gemini 3.8 Flash (Medium)', group: 'Gemini 3.8 Flash' },
-  { id: 'gemini-3.8-flash-low', name: 'Gemini 3.8 Flash (Low)', group: 'Gemini 3.8 Flash' },
-  { id: 'claude-opus-5-5-low', name: 'Claude Opus 5.5 (Low)', group: 'Claude Opus' },
-  { id: 'claude-opus-5-5-medium', name: 'Claude Opus 5.5 (Medium)', group: 'Claude Opus' },
-  { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)', group: 'Claude Opus' },
-  { id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)', group: 'Claude Sonnet' },
-  { id: 'claude-sonnet-5-5-medium', name: 'Claude Sonnet 5.5 (Medium)', group: 'Claude Sonnet' },
-  { id: 'claude-sonnet-5-5-high', name: 'Claude Sonnet 5.5 (High)', group: 'Claude Sonnet' },
-  { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)', group: 'GPT-OSS' },
-];
 
 export function resolveAgyBinary(configuredPath = '') {
   const explicit = String(configuredPath || '').trim();
@@ -145,10 +137,19 @@ export function parseAgyModelsOutput(stdout) {
   const models = [];
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (!line || !line.includes('\t')) continue;
-    const tabIdx = line.indexOf('\t');
-    const id = line.slice(0, tabIdx).trim();
-    const name = line.slice(tabIdx + 1).trim();
+    if (!line) continue;
+    let id = '';
+    let name = '';
+    if (line.includes('\t')) {
+      const tabIdx = line.indexOf('\t');
+      id = line.slice(0, tabIdx).trim();
+      name = line.slice(tabIdx + 1).trim();
+    } else {
+      const multiSpace = line.match(/^([A-Za-z0-9._:/-]+)\s{2,}(.+)$/);
+      if (!multiSpace) continue;
+      id = multiSpace[1].trim();
+      name = multiSpace[2].trim();
+    }
     if (!id || !/^[A-Za-z0-9._:/-]+$/.test(id)) continue;
     if (id.toLowerCase() === 'gemini-pro-orchestrator-argon') continue;
     if (seen.has(id)) continue;
@@ -226,12 +227,46 @@ function sanitizeForLive(value, depth = 0) {
 
 function normalizeAgyUsage(raw, model) {
   if (!raw || typeof raw !== 'object') return undefined;
-  const inputRaw = Number(raw.input_tokens ?? raw.inputTokens ?? 0) || 0;
-  const cacheRead = Number(raw.cache_read_tokens ?? raw.cacheReadTokens ?? 0) || 0;
-  const cacheWrite = Number(raw.cache_write_tokens ?? raw.cache_creation_tokens ?? raw.cacheWriteTokens ?? 0) || 0;
-  const output = Number(raw.output_tokens ?? raw.outputTokens ?? 0) || 0;
-  const thinking = Number(raw.thinking_tokens ?? raw.reasoning_tokens ?? raw.reasoningTokens ?? 0) || 0;
-  const total = Number(raw.total_tokens ?? raw.totalTokens ?? 0) || 0;
+  const hasAnyNumericField = [
+    raw.input_tokens,
+    raw.inputTokens,
+    raw.cache_read_tokens,
+    raw.cacheReadTokens,
+    raw.cache_write_tokens,
+    raw.cache_creation_tokens,
+    raw.cacheWriteTokens,
+    raw.output_tokens,
+    raw.outputTokens,
+    raw.thinking_tokens,
+    raw.reasoning_tokens,
+    raw.reasoningTokens,
+    raw.total_tokens,
+    raw.totalTokens,
+  ].some((v) => v !== undefined && v !== null && Number.isFinite(Number(v)));
+  if (!hasAnyNumericField) return undefined;
+
+  const pickOptional = (...vals) => {
+    for (const v of vals) {
+      if (v !== undefined && v !== null && Number.isFinite(Number(v))) {
+        return Math.max(0, Math.round(Number(v)));
+      }
+    }
+    return null;
+  };
+
+  const inputRawOpt = pickOptional(raw.input_tokens, raw.inputTokens);
+  const cacheReadOpt = pickOptional(raw.cache_read_tokens, raw.cacheReadTokens);
+  const cacheWriteOpt = pickOptional(raw.cache_write_tokens, raw.cache_creation_tokens, raw.cacheWriteTokens);
+  const outputOpt = pickOptional(raw.output_tokens, raw.outputTokens);
+  const thinkingOpt = pickOptional(raw.thinking_tokens, raw.reasoning_tokens, raw.reasoningTokens);
+  const totalOpt = pickOptional(raw.total_tokens, raw.totalTokens);
+
+  const inputRaw = inputRawOpt ?? 0;
+  const cacheRead = cacheReadOpt ?? 0;
+  const cacheWrite = cacheWriteOpt ?? 0;
+  const output = outputOpt ?? 0;
+  const thinking = thinkingOpt ?? 0;
+  const total = totalOpt ?? 0;
 
   let uncachedInput = inputRaw;
   if (cacheRead > 0 && inputRaw >= cacheRead && total > 0) {
@@ -242,19 +277,27 @@ function normalizeAgyUsage(raw, model) {
     }
   }
 
+  const unknownFields = [];
+  if (inputRawOpt === null) unknownFields.push('input_tokens');
+  if (outputOpt === null) unknownFields.push('output_tokens');
+  if (cacheReadOpt === null) unknownFields.push('cache_read_tokens');
+  if (thinkingOpt === null) unknownFields.push('thinking_tokens');
+
   return {
     model: model || undefined,
+    source: 'agy-cli',
+    unknownFields,
     inputTokens: Math.max(0, Math.round(uncachedInput)),
     cacheReadTokens: Math.max(0, Math.round(cacheRead)),
     cacheWriteTokens: Math.max(0, Math.round(cacheWrite)),
     outputTokens: Math.max(0, Math.round(output)),
     reasoningTokens: Math.max(0, Math.round(thinking)),
     // Keep snake_case mirrors for live viewer convenience
-    input_tokens: Math.max(0, Math.round(inputRaw)),
-    cache_read_tokens: Math.max(0, Math.round(cacheRead)),
-    output_tokens: Math.max(0, Math.round(output)),
-    thinking_tokens: Math.max(0, Math.round(thinking)),
-    total_tokens: Math.max(0, Math.round(total || (uncachedInput + cacheRead + cacheWrite + output))),
+    input_tokens: inputRawOpt,
+    cache_read_tokens: cacheReadOpt,
+    output_tokens: outputOpt,
+    thinking_tokens: thinkingOpt,
+    total_tokens: totalOpt ?? Math.max(0, Math.round(uncachedInput + cacheRead + cacheWrite + output)),
   };
 }
 
@@ -304,43 +347,43 @@ function readJsonSafe(filePath) {
 
 export class AgyApiClient {
   constructor({
-    backendMode = 'auto',
+    backendMode = 'agy-cli',
     binaryPath = '',
     workspaceDir = process.cwd(),
     stateFile = '',
-    defaultModel = 'gemini-3.8-flash-medium',
+    defaultModel = '',
     defaultEffort = 'medium',
+    permissionMode = '',
     turnTimeoutMs = 600000,
     contextGuard = undefined,
     log = () => {},
     resolveKey = () => '',
     spawnImpl = nodeSpawn,
     execFileImpl = nodeExecFile,
-    fetchImpl = fetch,
-    homeDir = os.homedir(),
     maxLiveHistory = 500,
     modelsCacheTtlMs = 5 * 60 * 1000,
   } = {}) {
-    this.backendMode = AGY_BACKEND_MODES.includes(String(backendMode || '').trim())
-      ? String(backendMode).trim()
-      : 'auto';
+    this.log = typeof log === 'function' ? log : () => {};
+    const requestedMode = String(backendMode || 'agy-cli').trim();
+    if (requestedMode && requestedMode !== 'agy-cli') {
+      this.log(`[agy-client] 已忽略旧引擎配置 "${requestedMode}"，当前分支仅允许官方 agy-cli 模式`);
+    }
+    this.backendMode = 'agy-cli';
     this.binaryPath = resolveAgyBinary(binaryPath);
     this.workspaceDir = path.resolve(String(workspaceDir || process.cwd()));
     this.stateFile = stateFile ? path.resolve(String(stateFile)) : '';
-    this.defaultModel = String(defaultModel || 'gemini-3.8-flash-medium').trim();
+    this.defaultModel = String(defaultModel || '').trim();
     this.defaultEffort = normalizeEffortValue(defaultEffort, 'medium');
+    this.permissionMode = normalizeCliPermissionMode(permissionMode);
     this.turnTimeoutMs = Number.isFinite(Number(turnTimeoutMs)) && Number(turnTimeoutMs) > 0
       ? Number(turnTimeoutMs)
       : 600000;
     this.contextGuard = normalizeContextGuardConfig(contextGuard);
-    this.log = typeof log === 'function' ? log : () => {};
     this.resolveKey = typeof resolveKey === 'function' ? resolveKey : () => '';
     this._spawn = spawnImpl;
     this._execFile = execFileImpl;
-    this._fetch = fetchImpl;
-    this._homeDir = homeDir;
     this._hasCustomSpawn = spawnImpl !== nodeSpawn;
-    this._clientLsStatus = { connected: false, address: '', lsVersion: '', checkedAt: 0 };
+    this._hasCustomExecFile = execFileImpl !== nodeExecFile;
     this._maxLiveHistory = Math.max(50, Number(maxLiveHistory) || 500);
     this._modelsCacheTtlMs = Math.max(1000, Number(modelsCacheTtlMs) || 300000);
 
@@ -355,10 +398,16 @@ export class AgyApiClient {
     this._workspacesByPath = new Map();
     this._sessions = new Map();
     this._settings = new Map();
-    this._modelsCache = null;
+    this._modelsCache = [];
     this._modelsFetchedAt = 0;
-    this._modelsSource = 'fallback';
+    this._modelsAvailable = false;
+    this._modelsSource = 'unavailable';
+    this._modelsError = '';
+    this._modelsErrorCode = '';
     this._modelsInFlight = null;
+    this._lastCliError = '';
+    this._lastCliErrorCode = '';
+    this._lastTurnStatus = null;
 
     this._loadState();
   }
@@ -374,6 +423,16 @@ export class AgyApiClient {
 
   _err(code, message) {
     return { rpcId: this._nextRpcId(), result: { ok: false, error: { code: String(code), message: String(message) } } };
+  }
+
+  _resolveCommand(args, isCustomImpl = false) {
+    if (!isCustomImpl && process.platform === 'win32' && /\.(cmd|bat)$/i.test(String(this.binaryPath || ''))) {
+      return {
+        cmd: process.env.ComSpec || 'cmd.exe',
+        args: ['/d', '/c', this.binaryPath, ...args],
+      };
+    }
+    return { cmd: this.binaryPath, args };
   }
 
   _binaryExists() {
@@ -401,17 +460,20 @@ export class AgyApiClient {
     for (const [sessionId, rec] of Object.entries(data.sessions)) {
       if (!sessionId || !rec || typeof rec !== 'object') continue;
       const convId = typeof rec.conversationId === 'string' && rec.conversationId ? rec.conversationId : null;
-      let restoredPromptTokens = Number.isFinite(Number(rec.lastPromptTokens)) ? Number(rec.lastPromptTokens) : 0;
-      if (convId && restoredPromptTokens <= 0 && !this._hasCustomSpawn) {
-        restoredPromptTokens = probeTranscriptLastPromptTokens(convId, this._homeDir);
-      }
+      const rawPromptTokens = rec.lastPromptTokens;
+      const restoredPromptTokens = (rawPromptTokens !== null && rawPromptTokens !== undefined && Number.isFinite(Number(rawPromptTokens)) && Number(rawPromptTokens) > 0)
+        ? Math.round(Number(rawPromptTokens))
+        : null;
+      const lastBackend = typeof rec.lastBackend === 'string' ? rec.lastBackend : '';
+      // Legacy sessions created by removed backends cannot be safely resumed via CLI.
+      const safeConvId = (lastBackend && lastBackend !== 'agy-cli') ? null : convId;
       this._sessions.set(sessionId, {
         sessionId,
         workspaceId: String(rec.workspaceId || 'ws-default'),
         cwd: String(rec.cwd || this.workspaceDir),
         agentPreset: String(rec.agentPreset || 'qq-chat-v2'),
-        conversationId: convId,
-        lastBackend: typeof rec.lastBackend === 'string' ? rec.lastBackend : '',
+        conversationId: safeConvId,
+        lastBackend: 'agy-cli',
         model: typeof rec.model === 'string' && rec.model ? rec.model : this.defaultModel,
         effort: normalizeEffortValue(rec.effort, this.defaultEffort),
         queue: [],
@@ -419,8 +481,9 @@ export class AgyApiClient {
         activeTurn: null,
         currentTool: null,
         turnSeq: Number.isFinite(Number(rec.turnSeq)) ? Number(rec.turnSeq) : 0,
-        convTurns: Number.isFinite(Number(rec.convTurns)) ? Number(rec.convTurns) : 0,
-        lastPromptTokens: restoredPromptTokens,
+        convTurns: safeConvId && Number.isFinite(Number(rec.convTurns)) ? Number(rec.convTurns) : 0,
+        lastPromptTokens: safeConvId ? restoredPromptTokens : null,
+        usageStatus: safeConvId && restoredPromptTokens !== null ? 'known' : 'unknown',
         lastTurnEndedAt: Number.isFinite(Number(rec.lastTurnEndedAt)) ? Number(rec.lastTurnEndedAt) : 0,
         rotationCount: Number.isFinite(Number(rec.rotationCount)) ? Number(rec.rotationCount) : 0,
         lastRotationReason: typeof rec.lastRotationReason === 'string' ? rec.lastRotationReason : '',
@@ -437,7 +500,7 @@ export class AgyApiClient {
     for (const [sessionId, s] of this._sessions.entries()) {
       sessions[sessionId] = {
         conversationId: s.conversationId || null,
-        lastBackend: s.lastBackend || '',
+        lastBackend: 'agy-cli',
         model: s.model || this.defaultModel,
         effort: s.effort ?? this.defaultEffort,
         workspaceId: s.workspaceId || 'ws-default',
@@ -445,7 +508,8 @@ export class AgyApiClient {
         agentPreset: s.agentPreset || 'qq-chat-v2',
         turnSeq: s.turnSeq || 0,
         convTurns: s.convTurns || 0,
-        lastPromptTokens: s.lastPromptTokens || 0,
+        lastPromptTokens: s.lastPromptTokens ?? null,
+        usageStatus: s.usageStatus || (s.lastPromptTokens != null ? 'known' : 'unknown'),
         lastTurnEndedAt: s.lastTurnEndedAt || 0,
         rotationCount: s.rotationCount || 0,
         lastRotationReason: s.lastRotationReason || '',
@@ -477,6 +541,7 @@ export class AgyApiClient {
         cwd: String(overrides.cwd || this.workspaceDir),
         agentPreset: String(overrides.agentPreset || 'qq-chat-v2'),
         conversationId: null,
+        lastBackend: 'agy-cli',
         model: String(overrides.model || this.defaultModel),
         effort: normalizeEffortValue(overrides.effort, this.defaultEffort),
         queue: [],
@@ -485,7 +550,8 @@ export class AgyApiClient {
         currentTool: null,
         turnSeq: 0,
         convTurns: 0,
-        lastPromptTokens: 0,
+        lastPromptTokens: null,
+        usageStatus: 'unknown',
         lastTurnEndedAt: 0,
         rotationCount: 0,
         lastRotationReason: '',
@@ -543,23 +609,23 @@ export class AgyApiClient {
         exists: false,
         conversationId: null,
         convTurns: 0,
-        lastPromptTokens: 0,
+        lastPromptTokens: null,
+        usageStatus: 'unknown',
         lastTurnEndedAt: 0,
         rotationCount: 0,
         lastRotationReason: '',
         running: false,
       };
     }
-    let promptTokens = Number(s.lastPromptTokens) || 0;
-    if (s.conversationId && promptTokens <= 0 && !this._hasCustomSpawn) {
-      promptTokens = probeTranscriptLastPromptTokens(s.conversationId, this._homeDir);
-      if (promptTokens > 0) s.lastPromptTokens = promptTokens;
-    }
+    const promptTokens = (s.lastPromptTokens !== null && s.lastPromptTokens !== undefined && Number.isFinite(Number(s.lastPromptTokens)) && Number(s.lastPromptTokens) > 0)
+      ? Math.round(Number(s.lastPromptTokens))
+      : null;
     return {
       exists: true,
       conversationId: s.conversationId || null,
       convTurns: Number(s.convTurns) || 0,
       lastPromptTokens: promptTokens,
+      usageStatus: promptTokens !== null ? 'known' : 'unknown',
       lastTurnEndedAt: Number(s.lastTurnEndedAt) || 0,
       rotationCount: Number(s.rotationCount) || 0,
       lastRotationReason: s.lastRotationReason || '',
@@ -572,25 +638,21 @@ export class AgyApiClient {
     if (!s) return { rotated: false, reason: 'session_not_found' };
     if (s.running) return { rotated: false, reason: 'session_busy' };
     const oldConvId = s.conversationId || null;
-    if (!oldConvId && !s.convTurns && !s.lastPromptTokens) {
+    if (!oldConvId && !s.convTurns && !(Number(s.lastPromptTokens) > 0)) {
       return { rotated: false, reason: 'already_clean' };
     }
-    const prevTokens = Number(s.lastPromptTokens) || 0;
+    const prevTokens = Number.isFinite(Number(s.lastPromptTokens)) && Number(s.lastPromptTokens) > 0
+      ? Math.round(Number(s.lastPromptTokens))
+      : null;
     const prevTurns = Number(s.convTurns) || 0;
     s.conversationId = null;
     s.convTurns = 0;
-    s.lastPromptTokens = 0;
+    s.lastPromptTokens = null;
+    s.usageStatus = 'unknown';
     s.rotationCount = (Number(s.rotationCount) || 0) + 1;
     s.lastRotationReason = String(reason || 'manual_compact');
     s.updatedAt = Date.now();
     this._saveState();
-
-    if (oldConvId && !this._hasCustomSpawn) {
-      void archiveClientConversationQuietly(oldConvId, {
-        fetchImpl: this._fetch,
-        homeDir: this._homeDir,
-      });
-    }
 
     return {
       rotated: true,
@@ -608,22 +670,20 @@ export class AgyApiClient {
     const s = this._sessions.get(String(sessionId || ''));
     if (!s || s.running || !s.conversationId) return { rotated: false };
 
-    let promptTokens = Number(s.lastPromptTokens) || 0;
-    if (promptTokens <= 0 && !this._hasCustomSpawn) {
-      promptTokens = probeTranscriptLastPromptTokens(s.conversationId, this._homeDir);
-      if (promptTokens > 0) s.lastPromptTokens = promptTokens;
-    }
+    const promptTokens = Number.isFinite(Number(s.lastPromptTokens)) && Number(s.lastPromptTokens) > 0
+      ? Math.round(Number(s.lastPromptTokens))
+      : null;
     const turns = Number(s.convTurns) || 0;
     const lastEnd = Number(s.lastTurnEndedAt) || Number(s.updatedAt) || 0;
     const idleMin = lastEnd > 0 ? Math.max(0, (nowMs - lastEnd) / 60_000) : 0;
 
-    if (cg.maxContextTokens > 0 && promptTokens >= cg.maxContextTokens) {
+    if (cg.maxContextTokens > 0 && promptTokens !== null && promptTokens >= cg.maxContextTokens) {
       return this.rotateSessionConversation(sessionId, `上下文达 ${(promptTokens / 1000).toFixed(1)}k ≥ 上限 ${(cg.maxContextTokens / 1000).toFixed(0)}k`);
     }
     if (cg.maxTurnsPerConv > 0 && turns >= cg.maxTurnsPerConv) {
       return this.rotateSessionConversation(sessionId, `连续对话达 ${turns} 轮 ≥ 上限 ${cg.maxTurnsPerConv} 轮`);
     }
-    if (cg.idleResetMinutes > 0 && idleMin >= cg.idleResetMinutes && promptTokens >= cg.idleMinTokens) {
+    if (cg.idleResetMinutes > 0 && idleMin >= cg.idleResetMinutes && promptTokens !== null && promptTokens >= cg.idleMinTokens) {
       return this.rotateSessionConversation(sessionId, `空闲 ${Math.round(idleMin)} 分钟防缓存过期全价重算 (${(promptTokens / 1000).toFixed(1)}k)`);
     }
     return { rotated: false };
@@ -649,9 +709,6 @@ export class AgyApiClient {
       active.aborted = true;
       stopped = true;
       this._killProcess(active.child);
-      if (typeof active.cancelClientLs === 'function') {
-        void active.cancelClientLs().catch(() => {});
-      }
       if (active.donePromise) {
         try {
           await Promise.race([
@@ -674,15 +731,23 @@ export class AgyApiClient {
     } catch {
       // ignore
     }
-    const timer = setTimeout(() => {
+    const forceKill = () => {
       try {
         if (child.exitCode === null && child.signalCode === null) {
-          child.kill('SIGKILL');
+          if (process.platform === 'win32' && child.pid) {
+            nodeSpawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+              stdio: 'ignore',
+              windowsHide: true,
+            }).unref?.();
+          } else {
+            child.kill('SIGKILL');
+          }
         }
       } catch {
         // ignore
       }
-    }, 1500);
+    };
+    const timer = setTimeout(forceKill, process.platform === 'win32' ? 300 : 1500);
     timer.unref?.();
   }
 
@@ -690,10 +755,13 @@ export class AgyApiClient {
 
   async fetchAvailableModels({ force = false } = {}) {
     const now = Date.now();
-    if (!force && Array.isArray(this._modelsCache) && this._modelsCache.length > 0 && (now - this._modelsFetchedAt) < this._modelsCacheTtlMs) {
+    if (!force && this._modelsAvailable && Array.isArray(this._modelsCache) && this._modelsCache.length > 0 && (now - this._modelsFetchedAt) < this._modelsCacheTtlMs) {
       return {
         models: this._modelsCache.map((m) => ({ ...m })),
-        source: this._modelsSource,
+        source: 'agy-cli',
+        available: true,
+        error: '',
+        errorCode: '',
       };
     }
 
@@ -702,33 +770,32 @@ export class AgyApiClient {
     }
 
     const run = (async () => {
-      // 纯客户端模式或本机未安装外部 agy CLI 时，优先从运行中的客户端实时探测该账号真实支持的模型清单，离线再回退内置清单
-      if (!this._hasCustomSpawn && (this.backendMode === 'client-ls' || !this._binaryExists())) {
-        const ls = await this.refreshClientLsStatus({ force });
-        let probedList = [];
-        if (ls.connected) {
-          try {
-            const rawModels = await probeClientLsAvailableModels({ force, fetchImpl: this._fetch, homeDir: this._homeDir });
-            probedList = rawModels.map((item) => {
-              const id = typeof item === 'string' ? item : item.id;
-              const name = (typeof item === 'object' && item?.name) ? item.name : formatClientModelDisplayName(id);
-              return { id, name, group: classifyAgyModelGroup(id, name) };
-            });
-          } catch {}
-        }
-        this._modelsSource = ls.connected ? 'client-ls' : 'fallback';
-        this._modelsCache = probedList.length > 0 ? probedList : FALLBACK_AGY_MODELS.map((m) => ({ ...m }));
-        this._modelsFetchedAt = Date.now();
+      if (!this._hasCustomExecFile && !this._binaryExists()) {
+        const errMsg = `未检测到官方 agy CLI 可执行文件 (${this.binaryPath || 'agy'})，模型列表不可用`;
+        this._modelsCache = [];
+        this._modelsFetchedAt = 0;
+        this._modelsAvailable = false;
+        this._modelsSource = 'unavailable';
+        this._modelsError = errMsg;
+        this._modelsErrorCode = 'cli_missing';
+        this._lastCliError = errMsg;
+        this._lastCliErrorCode = 'cli_missing';
+        this.log(`[agy-client] ${errMsg}`);
         return {
-          models: this._modelsCache.map((m) => ({ ...m })),
-          source: this._modelsSource,
+          models: [],
+          source: 'unavailable',
+          available: false,
+          error: errMsg,
+          errorCode: 'cli_missing',
         };
       }
+
       try {
+        const execTarget = this._resolveCommand(['models'], this._hasCustomExecFile);
         const stdout = await new Promise((resolve, reject) => {
           this._execFile(
-            this.binaryPath,
-            ['models'],
+            execTarget.cmd,
+            execTarget.args,
             {
               cwd: this.workspaceDir,
               timeout: 15000,
@@ -736,8 +803,13 @@ export class AgyApiClient {
               windowsHide: true,
               encoding: 'utf8',
             },
-            (err, out) => {
-              if (err) return reject(err);
+            (err, out, errOut) => {
+              if (err) {
+                const detail = String(errOut || out || err.message || err).trim();
+                const wrapped = new Error(detail || 'agy models failed');
+                wrapped.code = err.code;
+                return reject(wrapped);
+              }
               resolve(String(out ?? ''));
             }
           );
@@ -746,23 +818,46 @@ export class AgyApiClient {
         if (parsed.length > 0) {
           this._modelsCache = parsed;
           this._modelsFetchedAt = Date.now();
+          this._modelsAvailable = true;
           this._modelsSource = 'agy-cli';
+          this._modelsError = '';
+          this._modelsErrorCode = '';
+          if (this._lastCliErrorCode === 'cli_missing' || this._lastCliErrorCode === 'auth_required') {
+            this._lastCliError = '';
+            this._lastCliErrorCode = '';
+          }
           return {
             models: parsed.map((m) => ({ ...m })),
             source: 'agy-cli',
+            available: true,
+            error: '',
+            errorCode: '',
           };
         }
-        throw new Error('agy models returned no parseable models');
+        throw new Error('agy models 未返回可解析的模型列表（请检查 CLI 登录状态与账号订阅权限）');
       } catch (error) {
-        this.log(`[agy-client] 拉取 agy models 失败，使用内置清单: ${error?.message ?? error}`);
-        this._modelsSource = 'fallback';
-        if (!this._modelsCache || force) {
-          this._modelsCache = FALLBACK_AGY_MODELS.map((m) => ({ ...m }));
-          this._modelsFetchedAt = Date.now();
-        }
+        const rawErr = String(error?.message ?? error).trim();
+        const errCode = classifyCliError(rawErr, { spawnError: error, exitCode: 1 });
+        const errMsg = errCode === 'auth_required'
+          ? `agy CLI 未登录或登录已失效：${rawErr}`
+          : (errCode === 'quota_exhausted'
+            ? `agy CLI 额度已耗尽或触发限流：${rawErr}`
+            : `agy models 获取失败（不可用）：${rawErr}`);
+        this.log(`[agy-client] ${errMsg}`);
+        this._modelsCache = [];
+        this._modelsFetchedAt = 0;
+        this._modelsAvailable = false;
+        this._modelsSource = 'unavailable';
+        this._modelsError = errMsg;
+        this._modelsErrorCode = errCode || 'cli_error';
+        this._lastCliError = errMsg;
+        this._lastCliErrorCode = errCode || 'cli_error';
         return {
-          models: this._modelsCache.map((m) => ({ ...m })),
-          source: 'fallback',
+          models: [],
+          source: 'unavailable',
+          available: false,
+          error: errMsg,
+          errorCode: this._modelsErrorCode,
         };
       }
     })();
@@ -820,42 +915,16 @@ export class AgyApiClient {
 
   setBackendMode(mode) {
     const m = String(mode || '').trim();
-    if (AGY_BACKEND_MODES.includes(m)) {
-      this.backendMode = m;
+    if (m !== 'agy-cli') {
+      throw new Error(`仅允许使用官方 agy-cli 引擎（已拒绝 "${m || '<empty>'}"）`);
     }
+    this.backendMode = 'agy-cli';
     return this.backendMode;
   }
 
-  async refreshClientLsStatus({ force = false } = {}) {
-    try {
-      const ep = await discoverClientLanguageServer({
-        force,
-        fetchImpl: this._fetch,
-        homeDir: this._homeDir,
-      });
-      this._clientLsStatus = ep
-        ? { connected: true, address: ep.address, lsVersion: ep.lsVersion || '', checkedAt: Date.now() }
-        : { connected: false, address: '', lsVersion: '', checkedAt: Date.now() };
-    } catch {
-      this._clientLsStatus = { connected: false, address: '', lsVersion: '', checkedAt: Date.now() };
-    }
-    return this._clientLsStatus;
-  }
-
-  async _selectTurnBackend() {
-    if (this.backendMode === 'client-ls') return 'client-ls';
-    if (this.backendMode === 'agy-cli') return 'agy-cli';
-    // 测试注入了自定义 spawnMock 时保持走 CLI 路径，避免离线单测误连本机真实客户端
-    if (this._hasCustomSpawn) return 'agy-cli';
-
-    // auto 模式：优先探测本机正在运行的 Antigravity 客户端内置引擎（免装 CLI 开箱即用）；
-    // 若客户端未打开且本机安装了 agy CLI，则无缝回退到 agy CLI。
-    const ls = await this.refreshClientLsStatus({ force: false });
-    if (ls.connected) return 'client-ls';
-    if (this._binaryExists()) return 'agy-cli';
-    const retryLs = await this.refreshClientLsStatus({ force: true });
-    if (retryLs.connected) return 'client-ls';
-    return 'client-ls';
+  setPermissionMode(mode) {
+    this.permissionMode = normalizeCliPermissionMode(mode);
+    return this.permissionMode || 'default';
   }
 
   getLiveStatus() {
@@ -867,33 +936,37 @@ export class AgyApiClient {
         sessionId: s.sessionId,
         key: this._resolveSessionKey(s.sessionId),
         conversationId: s.conversationId || null,
-        lastBackend: s.lastBackend || null,
+        lastBackend: 'agy-cli',
         model: s.model || this.defaultModel,
         effort: s.effort ?? this.defaultEffort,
         running: Boolean(s.running),
         queued: s.queue.length,
         currentTool: s.currentTool || null,
+        lastPromptTokens: s.lastPromptTokens ?? null,
+        usageStatus: s.usageStatus || (s.lastPromptTokens != null ? 'known' : 'unknown'),
         updatedAt: s.updatedAt,
       });
     }
     sessions.sort((a, b) => b.updatedAt - a.updatedAt);
-    const cliOk = this._binaryExists();
-    const lsOk = Boolean(this._clientLsStatus?.connected);
-    const activeBackend = this.backendMode === 'client-ls'
-      ? 'client-ls'
-      : (this.backendMode === 'agy-cli' ? 'agy-cli' : (lsOk || !cliOk ? 'client-ls' : 'agy-cli'));
+    const cliOk = this._hasCustomSpawn || this._binaryExists();
+    const blockingAuthOrQuota = this._lastCliErrorCode === 'auth_required' || this._lastCliErrorCode === 'quota_exhausted';
     return {
-      backend: this._hasCustomSpawn ? 'agy-cli' : activeBackend,
-      backendMode: this.backendMode,
-      clientLsConnected: lsOk,
-      clientLsAddress: this._clientLsStatus?.address || '',
-      clientLsVersion: this._clientLsStatus?.lsVersion || '',
+      backend: 'agy-cli',
+      backendMode: 'agy-cli',
       binaryPath: this.binaryPath,
       binaryExists: cliOk,
+      cliAvailable: cliOk && !blockingAuthOrQuota,
+      permissionMode: this.permissionMode || 'default',
       workspaceDir: this.workspaceDir,
       defaultModel: this.defaultModel,
       defaultEffort: this.defaultEffort,
+      modelsAvailable: this._modelsAvailable,
       modelsSource: this._modelsSource,
+      modelsError: this._modelsError,
+      modelsErrorCode: this._modelsErrorCode,
+      lastCliError: this._lastCliError,
+      lastCliErrorCode: this._lastCliErrorCode,
+      lastTurnStatus: this._lastTurnStatus,
       activeTurns,
       sessions,
     };
@@ -930,18 +1003,22 @@ export class AgyApiClient {
     const endpoint = String(method || '').replace(/\./g, '/');
 
     if (endpoint === 'session/modelCatalog' || endpoint === 'session/models') {
-      const { models } = await this.fetchAvailableModels();
+      const fetched = await this.fetchAvailableModels();
       const efforts = AGY_EFFORT_OPTIONS.map((id) => ({
         id,
         name: EFFORT_LABELS[id]?.name || id,
         description: EFFORT_LABELS[id]?.description || '',
       }));
       return this._ok({
+        available: fetched.available,
+        source: fetched.source,
+        error: fetched.error || undefined,
+        errorCode: fetched.errorCode || undefined,
         groups: [
           {
             id: 'antigravity',
-            name: 'Antigravity CLI (Ultra)',
-            models: models.map((m) => ({
+            name: 'Antigravity CLI',
+            models: fetched.models.map((m) => ({
               id: m.id,
               name: m.name,
               group: m.group,
@@ -1001,9 +1078,9 @@ export class AgyApiClient {
   agentPresets = {
     list: async () => this._ok({
       presets: [
-        { id: 'qq-chat-v2', name: 'QQ 二代仿真猫猫 (AGY)', isDefault: false },
-        { id: 'qq-chat', name: 'QQ 聊天猫猫 (AGY)', isDefault: false },
-        { id: 'standard', name: '标准模式 (AGY)', isDefault: true },
+        { id: 'qq-chat-v2', name: 'QQ 二代仿真猫猫 (AGY CLI)', isDefault: false },
+        { id: 'qq-chat', name: 'QQ 聊天猫猫 (AGY CLI)', isDefault: false },
+        { id: 'standard', name: '标准模式 (AGY CLI)', isDefault: true },
       ],
     }),
   };
@@ -1066,13 +1143,6 @@ export class AgyApiClient {
       const sessionId = String(payload?.sessionId || '');
       if (!sessionId) return this._err('session/invalid', 'sessionId is required');
       await this.stopSessionWork(sessionId);
-      const prev = this._sessions.get(sessionId);
-      if (prev?.conversationId && !this._hasCustomSpawn) {
-        void archiveClientConversationQuietly(prev.conversationId, {
-          fetchImpl: this._fetch,
-          homeDir: this._homeDir,
-        });
-      }
       this._desiredFollows.delete(sessionId);
       this._sessions.delete(sessionId);
       this._saveState();
@@ -1303,56 +1373,19 @@ export class AgyApiClient {
     if (!isRetryWithoutConversation) {
       const autoRot = this.checkAndRotateIfNeeded(session.sessionId);
       if (autoRot.rotated) {
-        this.log(`[context-guard] 🧹 会话 ${this._resolveSessionKey(session.sessionId) || session.sessionId} 自动换新归档旧上下文 (${autoRot.reason})`);
+        this.log(`[context-guard] 🧹 会话 ${this._resolveSessionKey(session.sessionId) || session.sessionId} 自动轮换会话 (${autoRot.reason})`);
       }
     }
-    const chosenBackend = await this._selectTurnBackend();
-    if (session.lastBackend && session.lastBackend !== chosenBackend && session.conversationId) {
-      this.log(`[agy-client] 会话 ${session.sessionId} 推理引擎从 ${session.lastBackend} 切换至 ${chosenBackend}，已重置会话绑定`);
-      session.conversationId = null;
-      this._saveState();
-    }
-    session.lastBackend = chosenBackend;
 
-    if (chosenBackend === 'client-ls') {
-      return this._runTurnViaClientLs(session, job);
-    }
-
+    session.lastBackend = 'agy-cli';
     const sessionId = session.sessionId;
     const turnNumber = isRetryWithoutConversation ? session.turnSeq : (session.turnSeq = (session.turnSeq || 0) + 1);
     const turnId = `t-${sessionId}-${turnNumber}-${Date.now().toString(36)}`;
-    const turnModel = session.model || this.defaultModel;
+    const turnModel = String(session.model || this.defaultModel || '').trim();
     const turnEffort = session.effort ?? this.defaultEffort;
     const startedAt = Date.now();
     const promptPreview = job.promptText.length > 240 ? `${job.promptText.slice(0, 240)}…` : job.promptText;
     const usedConversationId = session.conversationId || null;
-
-    const MAX_CLI_PROMPT_CHARS = 24000;
-    const promptForCli = job.promptText.length > MAX_CLI_PROMPT_CHARS
-      ? `${job.promptText.slice(0, MAX_CLI_PROMPT_CHARS)}\n\n[提示：上下文过长已截断，未读消息请调用 qq_get_unread_messages 读取]`
-      : job.promptText;
-
-    const cliArgs = [
-      '--output-format', 'stream-json',
-      '--model', turnModel,
-    ];
-    // 模型 ID 已携带强度后缀（如 -low/-medium/-high/-xhigh/-max）时不重复传 --effort，避免 agy.exe 冲突报错
-    if (!MODEL_HAS_EFFORT_SUFFIX_RE.test(turnModel) && turnEffort && AGY_EFFORT_OPTIONS.includes(turnEffort)) {
-      cliArgs.push('--effort', turnEffort);
-    }
-    if (usedConversationId) {
-      cliArgs.push('--conversation', usedConversationId);
-    }
-    cliArgs.push(
-      '--dangerously-skip-permissions',
-      '--disable-slash-commands',
-    );
-    if (Number.isFinite(this.turnTimeoutMs) && this.turnTimeoutMs > 0) {
-      const secs = Math.max(10, Math.ceil(this.turnTimeoutMs / 1000));
-      cliArgs.push('--print-timeout', `${secs}s`);
-    }
-    // agy.exe 的 --print/-p 必须显式绑定值且不消费 stdin，使用 --print=<text> 传递多行提示词
-    cliArgs.push(`--print=${promptForCli}`);
 
     const turnState = {
       turnNumber,
@@ -1382,13 +1415,65 @@ export class AgyApiClient {
       });
     }
 
+    if (!this._hasCustomSpawn && !this._binaryExists()) {
+      const errMsg = `未检测到官方 agy CLI 可执行文件 (${this.binaryPath || 'agy'})，已安全停止，不回退其他路径`;
+      turnState.finished = true;
+      this._lastCliError = errMsg;
+      this._lastCliErrorCode = 'cli_missing';
+      this._lastTurnStatus = { status: 'ERROR', errorCode: 'cli_missing', error: errMsg, at: Date.now() };
+      this._emitLive({
+        type: 'turn_error',
+        sessionId,
+        turnId,
+        model: turnModel,
+        effort: turnEffort,
+        conversationId: session.conversationId,
+        status: 'ERROR',
+        errorCode: 'cli_missing',
+        durationSeconds: 0,
+        error: errMsg,
+      });
+      this._emitSessionEvent(sessionId, 'turn/end', {
+        turn: turnNumber,
+        reason: { kind: 'error', code: 'cli_missing', message: errMsg, error: { code: 'cli_missing', message: errMsg } },
+      });
+      return;
+    }
+
+    const MAX_CLI_PROMPT_CHARS = 24000;
+    const promptForCli = job.promptText.length > MAX_CLI_PROMPT_CHARS
+      ? `${job.promptText.slice(0, MAX_CLI_PROMPT_CHARS)}\n\n[提示：上下文过长已截断，未读消息请调用 qq_get_unread_messages 读取]`
+      : job.promptText;
+
+    const cliArgs = ['--output-format', 'stream-json'];
+    if (turnModel) {
+      cliArgs.push('--model', turnModel);
+    }
+    // 模型 ID 已携带强度后缀（如 -low/-medium/-high/-xhigh/-max）时不重复传 --effort，避免 agy.exe 冲突报错
+    if ((!turnModel || !MODEL_HAS_EFFORT_SUFFIX_RE.test(turnModel)) && turnEffort && AGY_EFFORT_OPTIONS.includes(turnEffort)) {
+      cliArgs.push('--effort', turnEffort);
+    }
+    if (this.permissionMode && ['accept-edits', 'auto', 'plan'].includes(this.permissionMode)) {
+      cliArgs.push('--mode', this.permissionMode);
+    }
+    if (usedConversationId) {
+      cliArgs.push('--conversation', usedConversationId);
+    }
+    cliArgs.push('--disable-slash-commands');
+    if (Number.isFinite(this.turnTimeoutMs) && this.turnTimeoutMs > 0) {
+      const secs = Math.max(10, Math.ceil(this.turnTimeoutMs / 1000));
+      cliArgs.push('--print-timeout', `${secs}s`);
+    }
+    // agy 的 --print/-p 显式绑定提示词参数，使用 --print=<text> 传递多行提示词
+    cliArgs.push(`--print=${promptForCli}`);
+
     const stepTextByIndex = new Map();
     const emittedAssistantSteps = new Set();
     const emittedToolCalls = new Map(); // stepIndex -> { callId, toolName }
     const emittedToolResults = new Set();
     let emittedAnyAssistantText = false;
     let emittedAnyUsage = false;
-    let lastCliPromptTokens = 0;
+    let lastCliPromptTokens = null;
     let finalResult = null;
     let stderrText = '';
     let spawnError = null;
@@ -1581,7 +1666,8 @@ export class AgyApiClient {
       let child;
       try {
         const boundKey = this._resolveSessionKey(sessionId);
-        child = this._spawn(this.binaryPath, cliArgs, {
+        const spawnTarget = this._resolveCommand(cliArgs, this._hasCustomSpawn);
+        child = this._spawn(spawnTarget.cmd, spawnTarget.args, {
           cwd: this.workspaceDir,
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true,
@@ -1671,8 +1757,9 @@ export class AgyApiClient {
 
     const resultStatus = String(finalResult?.status || '').toUpperCase();
     const resultErrorText = String(finalResult?.error?.message || finalResult?.error || stderrText.trim() || '');
+    const classifiedErrCode = classifyCliError(resultErrorText, { spawnError, timedOut, exitCode });
 
-    // If a resumed conversation ID is no longer valid and no tool ran, retry once with a fresh conversation.
+    // If a resumed conversation ID is no longer valid and no tool ran (and not an auth/quota/missing error), retry once with a fresh conversation.
     if (
       !isRetryWithoutConversation
       && !turnState.aborted
@@ -1680,11 +1767,14 @@ export class AgyApiClient {
       && usedConversationId
       && emittedToolCalls.size === 0
       && !emittedAnyAssistantText
+      && !['cli_missing', 'auth_required', 'quota_exhausted'].includes(classifiedErrCode)
       && (exitCode !== 0 || (resultStatus && resultStatus !== 'SUCCESS'))
       && /conversation.*not found|invalid conversation|unknown conversation/i.test(resultErrorText)
     ) {
       this.log(`[agy-client] 会话 ${sessionId} 的 conversationId (${usedConversationId}) 已失效，自动新建对话重试`);
       session.conversationId = null;
+      session.lastPromptTokens = null;
+      session.usageStatus = 'unknown';
       this._saveState();
       return this._runTurn(session, job, true);
     }
@@ -1692,6 +1782,7 @@ export class AgyApiClient {
     turnState.finished = true;
 
     if (turnState.aborted) {
+      this._lastTurnStatus = { status: 'ABORTED', errorCode: '', error: '', at: Date.now() };
       this._emitLive({
         type: 'turn_aborted',
         sessionId,
@@ -1734,11 +1825,27 @@ export class AgyApiClient {
     const succeeded = !spawnError && !timedOut && exitCode === 0 && (!resultStatus || resultStatus === 'SUCCESS');
 
     if (succeeded) {
-      const finalCtx = lastCliPromptTokens
-        || ((Number(normFinalUsage?.inputTokens) || 0) + (Number(normFinalUsage?.cacheReadTokens) || 0));
-      if (finalCtx > 0) session.lastPromptTokens = finalCtx;
+      const finalCtxCandidate = lastCliPromptTokens
+        ?? (normFinalUsage ? ((Number(normFinalUsage.inputTokens) || 0) + (Number(normFinalUsage.cacheReadTokens) || 0)) : 0);
+      if (finalCtxCandidate > 0) {
+        session.lastPromptTokens = finalCtxCandidate;
+        session.usageStatus = 'known';
+      } else {
+        session.lastPromptTokens = null;
+        session.usageStatus = 'unknown';
+      }
       session.convTurns = (Number(session.convTurns) || 0) + 1;
       session.lastTurnEndedAt = Date.now();
+      this._lastCliError = '';
+      this._lastCliErrorCode = '';
+      this._lastTurnStatus = {
+        status: resultStatus || 'SUCCESS',
+        errorCode: '',
+        error: '',
+        durationSeconds,
+        usageStatus: session.usageStatus,
+        at: Date.now(),
+      };
       this._saveState();
       this._emitLive({
         type: 'turn_end',
@@ -1751,6 +1858,7 @@ export class AgyApiClient {
         durationSeconds,
         response: resultResponse || [...stepTextByIndex.values()].join(''),
         usage: normFinalUsage || undefined,
+        usageStatus: session.usageStatus,
       });
       this._emitSessionEvent(sessionId, 'turn/end', {
         turn: turnNumber,
@@ -1762,6 +1870,16 @@ export class AgyApiClient {
         : timedOut
           ? `agy 回合超时 (${Math.ceil(this.turnTimeoutMs / 1000)}s)`
           : (resultErrorText || `agy 进程异常退出 (exit=${exitCode}, status=${resultStatus || 'ERROR'})`);
+      const finalErrCode = classifiedErrCode || (timedOut ? 'timeout' : 'cli_error');
+      this._lastCliError = errMsg;
+      this._lastCliErrorCode = finalErrCode;
+      this._lastTurnStatus = {
+        status: resultStatus || (timedOut ? 'TIMEOUT' : 'ERROR'),
+        errorCode: finalErrCode,
+        error: errMsg,
+        durationSeconds,
+        at: Date.now(),
+      };
       this._emitLive({
         type: 'turn_error',
         sessionId,
@@ -1770,266 +1888,18 @@ export class AgyApiClient {
         effort: turnEffort,
         conversationId: session.conversationId,
         status: resultStatus || (timedOut ? 'TIMEOUT' : 'ERROR'),
+        errorCode: finalErrCode,
         durationSeconds,
         error: errMsg,
       });
       this._emitSessionEvent(sessionId, 'turn/end', {
         turn: turnNumber,
-        reason: { kind: 'error', message: errMsg, error: { message: errMsg } },
-      });
-    }
-  }
-
-  async _runTurnViaClientLs(session, job) {
-    const sessionId = session.sessionId;
-    const turnNumber = (session.turnSeq = (session.turnSeq || 0) + 1);
-    const turnId = `t-${sessionId}-${turnNumber}-${Date.now().toString(36)}`;
-    const turnModel = session.model || this.defaultModel;
-    const turnEffort = session.effort ?? this.defaultEffort;
-    const startedAt = Date.now();
-    const promptPreview = job.promptText.length > 240 ? `${job.promptText.slice(0, 240)}…` : job.promptText;
-    const MAX_PROMPT_CHARS = 28000;
-    const promptForLs = job.promptText.length > MAX_PROMPT_CHARS
-      ? `${job.promptText.slice(0, MAX_PROMPT_CHARS)}\n\n[提示：上下文过长已截断，未读消息请调用 qq_get_unread_messages 读取]`
-      : job.promptText;
-
-    const turnState = {
-      turnNumber,
-      turnId,
-      child: null,
-      cancelClientLs: null,
-      aborted: false,
-      finished: false,
-      donePromise: null,
-    };
-    session.activeTurn = turnState;
-
-    this._emitSessionEvent(sessionId, 'model/selection', {
-      provider: 'antigravity',
-      model: turnModel,
-      reasoningEffort: turnEffort === 'none' ? undefined : turnEffort,
-    });
-    this._emitSessionEvent(sessionId, 'turn/start', { turn: turnNumber });
-    this._emitLive({
-      type: 'turn_start',
-      sessionId,
-      turnId,
-      model: turnModel,
-      effort: turnEffort,
-      conversationId: session.conversationId || null,
-      promptPreview,
-    });
-
-    const emittedToolCalls = new Map();
-    const emittedToolResults = new Set();
-    let emittedAnyAssistantText = false;
-    let emittedAnyUsage = false;
-
-    const maybeUpdateConvId = (cid) => {
-      if (typeof cid === 'string' && cid.trim() && session.conversationId !== cid.trim()) {
-        session.conversationId = cid.trim();
-        session.updatedAt = Date.now();
-        this._saveState();
-      }
-    };
-
-    try {
-      const stateDir = this.stateFile ? path.dirname(this.stateFile) : '';
-      const result = await executeClientLsTurn({
-        workspaceDir: this.workspaceDir,
-        stateDir,
-        conversationId: session.conversationId,
-        sessionKey: this._resolveSessionKey(sessionId),
-        model: turnModel,
-        promptText: promptForLs,
-        timeoutMs: this.turnTimeoutMs,
-        turnState,
-        fetchImpl: this._fetch,
-        homeDir: this._homeDir,
-        log: this.log,
-        onConversationId: maybeUpdateConvId,
-        onInit: ({ conversationId, model: initModel }) => {
-          this._emitLive({
-            type: 'init',
-            sessionId,
-            turnId,
-            model: initModel || turnModel,
-            effort: turnEffort,
-            conversationId,
-          });
+        reason: {
+          kind: 'error',
+          code: finalErrCode,
+          message: errMsg,
+          error: { code: finalErrCode, message: errMsg },
         },
-        onThinking: (thinkingText) => {
-          this._emitLive({
-            type: 'thinking_delta',
-            sessionId,
-            turnId,
-            model: turnModel,
-            delta: thinkingText,
-          });
-        },
-        onToolCall: (stepIndex, rawToolName, toolInfo) => {
-          const normalizedToolName = normalizeAgyToolName(rawToolName, toolInfo);
-          const callId = `${turnId}-s${stepIndex}`;
-          const rawArgs = extractToolArgs(rawToolName, toolInfo);
-          emittedToolCalls.set(stepIndex, { callId, toolName: normalizedToolName });
-          session.currentTool = normalizedToolName;
-          session.updatedAt = Date.now();
-
-          this._emitSessionEvent(sessionId, 'tool/call', {
-            turn: turnNumber,
-            step: stepIndex,
-            callId,
-            name: normalizedToolName,
-            arguments: rawArgs,
-          });
-          this._emitLive({
-            type: 'tool_call',
-            sessionId,
-            turnId,
-            model: turnModel,
-            toolName: normalizedToolName,
-            args: sanitizeForLive(rawArgs),
-          });
-        },
-        onToolResult: (stepIndex, rawToolName, toolInfo, isError) => {
-          if (emittedToolResults.has(stepIndex)) return;
-          emittedToolResults.add(stepIndex);
-          const rec = emittedToolCalls.get(stepIndex) || {
-            callId: `${turnId}-s${stepIndex}`,
-            toolName: normalizeAgyToolName(rawToolName, toolInfo),
-          };
-          if (session.currentTool === rec.toolName) session.currentTool = null;
-          session.updatedAt = Date.now();
-
-          const displayOutput = String(toolInfo?.output ?? toolInfo?.error ?? '');
-          this._emitSessionEvent(sessionId, 'tool/result', {
-            turn: turnNumber,
-            step: stepIndex,
-            message: {
-              source: { callId: rec.callId },
-              isError: Boolean(isError),
-              error: isError ? (toolInfo?.error || displayOutput || 'tool failed') : undefined,
-              content: [{ type: 'text', text: displayOutput, isError: Boolean(isError) }],
-            },
-          });
-          this._emitLive({
-            type: 'tool_result',
-            sessionId,
-            turnId,
-            model: turnModel,
-            toolName: rec.toolName,
-            output: sanitizeForLive(displayOutput),
-            isError: Boolean(isError),
-            error: isError ? (toolInfo?.error || displayOutput) : undefined,
-          });
-        },
-        onAssistantStep: ({ stepIndex, text, model: stepModel, usage }) => {
-          if (text) {
-            emittedAnyAssistantText = true;
-            this._emitLive({
-              type: 'text_delta',
-              sessionId,
-              turnId,
-              model: stepModel || turnModel,
-              delta: text,
-            });
-          }
-          const normUsage = normalizeAgyUsage(usage, stepModel || turnModel);
-          if (normUsage) emittedAnyUsage = true;
-          if (text || normUsage) {
-            this._emitSessionEvent(sessionId, 'assistant/message', {
-              turn: turnNumber,
-              step: stepIndex,
-              model: stepModel || turnModel,
-              provider: 'antigravity',
-              usage: normUsage,
-              message: {
-                role: 'assistant',
-                content: text ? [{ type: 'text', text }] : [],
-              },
-            });
-          }
-        },
-      });
-
-      turnState.finished = true;
-      const durationSeconds = Number(((Date.now() - startedAt) / 1000).toFixed(3));
-
-      if (turnState.aborted) {
-        this._emitLive({
-          type: 'turn_aborted',
-          sessionId,
-          turnId,
-          model: turnModel,
-          effort: turnEffort,
-          conversationId: session.conversationId,
-          status: 'ABORTED',
-          durationSeconds,
-        });
-        this._emitSessionEvent(sessionId, 'turn/end', {
-          turn: turnNumber,
-          reason: { kind: 'aborted', message: 'turn aborted by user or session reset' },
-        });
-        return;
-      }
-
-      const normFinalUsage = normalizeAgyUsage(result?.usage, result?.model || turnModel);
-      let stepCtx = Number(result?.lastStepPromptTokens) || 0;
-      if (stepCtx <= 0 && session.conversationId && !this._hasCustomSpawn) {
-        stepCtx = probeTranscriptLastPromptTokens(session.conversationId, this._homeDir);
-      }
-      if (stepCtx > 0) session.lastPromptTokens = stepCtx;
-      session.convTurns = (Number(session.convTurns) || 0) + 1;
-      session.lastTurnEndedAt = Date.now();
-      this._saveState();
-      if ((result?.response && !emittedAnyAssistantText) || (normFinalUsage && !emittedAnyUsage)) {
-        this._emitSessionEvent(sessionId, 'assistant/message', {
-          turn: turnNumber,
-          step: 99,
-          model: result?.model || turnModel,
-          provider: 'antigravity',
-          usage: !emittedAnyUsage ? normFinalUsage : undefined,
-          message: {
-            role: 'assistant',
-            content: (result?.response && !emittedAnyAssistantText) ? [{ type: 'text', text: result.response }] : [],
-          },
-        });
-      }
-
-      this._emitLive({
-        type: 'turn_end',
-        sessionId,
-        turnId,
-        model: result?.model || turnModel,
-        effort: turnEffort,
-        conversationId: session.conversationId,
-        status: 'SUCCESS',
-        durationSeconds,
-        response: result?.response || '',
-        usage: normFinalUsage || undefined,
-      });
-      this._emitSessionEvent(sessionId, 'turn/end', {
-        turn: turnNumber,
-        reason: { kind: 'completed' },
-      });
-    } catch (error) {
-      turnState.finished = true;
-      const durationSeconds = Number(((Date.now() - startedAt) / 1000).toFixed(3));
-      const errMsg = error?.message || String(error);
-      this._emitLive({
-        type: 'turn_error',
-        sessionId,
-        turnId,
-        model: turnModel,
-        effort: turnEffort,
-        conversationId: session.conversationId,
-        status: error?.timedOut ? 'TIMEOUT' : 'ERROR',
-        durationSeconds,
-        error: errMsg,
-      });
-      this._emitSessionEvent(sessionId, 'turn/end', {
-        turn: turnNumber,
-        reason: { kind: 'error', message: errMsg, error: { message: errMsg } },
       });
     }
   }

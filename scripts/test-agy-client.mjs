@@ -8,22 +8,11 @@ import {
   AgyApiClient,
   AGY_BACKEND_MODES,
   AGY_EFFORT_OPTIONS,
-  FALLBACK_AGY_MODELS,
   resolveAgyBinary,
   parseAgyModelsOutput,
   normalizeAgyToolName,
 } from '../src/agy-client.js';
 import { evaluateClientHook, SANDBOX_PROMPT_MARKER } from '../hooks/client-guard.mjs';
-import {
-  discoverClientLanguageServer,
-  executeClientLsTurn,
-  extractConversationId,
-  formatCascadeErrorMessage,
-  parseAvailableModelsFromError,
-  probeTranscriptLastPromptTokens,
-  registerCatClientConversation,
-  resolveCompatibleClientLsModel,
-} from '../src/client-ls-runner.js';
 import { createTurnCollector, unwrap } from '../src/turn-collector.js';
 import { generateImageWithCodex, resolveCodexBinary } from '../src/codex-imagegen.js';
 
@@ -222,7 +211,6 @@ try {
 
   await test('exports & parseAgyModelsOutput', async () => {
     assert.deepEqual(AGY_EFFORT_OPTIONS, ['low', 'medium', 'high', 'xhigh']);
-    assert.ok(FALLBACK_AGY_MODELS.length >= 20);
     assert.equal(resolveAgyBinary('C:\\custom\\agy.exe'), 'C:\\custom\\agy.exe');
     assert.ok(resolveAgyBinary('').length > 0);
 
@@ -243,7 +231,7 @@ try {
   });
 
   await test('normalizeAgyToolName strips qq-cat-runtime_ and agy-hakimipara_ prefixes for bridge send detection', async () => {
-    assert.deepEqual(AGY_BACKEND_MODES, ['auto', 'client-ls', 'agy-cli']);
+    assert.deepEqual(AGY_BACKEND_MODES, ['agy-cli']);
     assert.equal(
       normalizeAgyToolName('call_mcp_tool', {
         parameters: { ServerName: 'qq-cat-runtime_onebot', ToolName: 'qq_send_message' },
@@ -432,6 +420,7 @@ try {
     const capturedLines = fs.readFileSync(argCaptureFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     assert.equal(capturedLines.length, 2);
     assert.equal(capturedLines[0].args.includes('-p'), false);
+    assert.equal(capturedLines[0].args.includes('--dangerously-skip-permissions'), false, 'must NOT pass --dangerously-skip-permissions');
     assert.ok(capturedLines[0].args.some((a) => a.startsWith('--print=')), 'must pass --print=<prompt>');
     assert.equal(capturedLines[0].promptText, '在吗小猫');
     assert.equal(capturedLines[0].args.includes('--effort'), false, 'model with effort suffix must omit --effort');
@@ -611,7 +600,7 @@ try {
       [{ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'console', ToolName: 'open_qq_cat_console' } } }, 'deny'],
       [{ toolCall: { name: 'read_file', args: { Path: path.join(clientMcpBase, 'agy-hakimipara_onebot', 'qq_send_message.json') } } }, 'allow'],
       [{ toolCall: { name: 'read_file', args: { Path: path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convUuid, 'cat_gen.png') } } }, 'allow'],
-      [{ toolCall: { name: 'read_file', args: { Path: path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convUuid, '.system_generated', 'logs', 'transcript_full.jsonl') } } }, 'deny'],
+      [{ toolCall: { name: 'read_file', args: { Path: path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convUuid, '.system_generated', 'logs', 'transcript.jsonl') } } }, 'deny'],
     ];
     for (const [payload, expected] of clientCases) {
       const out = await runGuardHook(JSON.stringify(payload));
@@ -621,7 +610,12 @@ try {
 
   await test('hooks/client-guard.mjs isolates QQ cat conversations without affecting normal coding sessions', async () => {
     const mockDataDir = path.join(tmpDir, 'cat-data');
-    registerCatClientConversation(path.join(mockDataDir, 'state'), 'cat-conv-uuid-1');
+    fs.mkdirSync(path.join(mockDataDir, 'state'), { recursive: true });
+    fs.writeFileSync(
+      path.join(mockDataDir, 'state', 'agy-sessions.json'),
+      JSON.stringify({ version: 1, sessions: { 'qqb-g-1': { conversationId: 'cat-conv-uuid-1' } } }),
+      'utf8',
+    );
 
     // 1. User's normal coding session in client -> returns valid PreToolUse decision (never empty `{}`!)
     const normalRead = evaluateClientHook({
@@ -673,199 +667,6 @@ try {
       },
     }, [mockDataDir]);
     assert.equal(catMcp.decision, 'allow');
-  });
-
-  await test('CLI-free pure client mode (client-ls) multi-turn conversation, auto-archive & transcript streaming', async () => {
-    const fakeHome = path.join(tmpDir, 'fake-home');
-    const daemonDir = path.join(fakeHome, '.gemini', 'antigravity', 'daemon');
-    fs.mkdirSync(daemonDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(daemonDir, 'hub_51234.json'),
-      JSON.stringify({
-        pid: process.pid,
-        httpPort: 51234,
-        csrfToken: 'mock-csrf-token-xyz',
-        lsVersion: '1.99.0',
-      }),
-      'utf8'
-    );
-
-    const clientStateFile = path.join(tmpDir, 'client-state', 'agy-sessions.json');
-    const rpcCalls = [];
-    let currentConvId = '';
-    let getConvCallsThisTurn = 0;
-
-    const writeTranscriptLines = (convId, lines) => {
-      const logDir = path.join(fakeHome, '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs');
-      fs.mkdirSync(logDir, { recursive: true });
-      const file = path.join(logDir, 'transcript_full.jsonl');
-      const content = lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
-      fs.appendFileSync(file, content, 'utf8');
-    };
-
-    const mockFetch = async (url, init = {}) => {
-      const body = init.body ? JSON.parse(init.body) : {};
-      const parts = String(url).split('/');
-      const method = `${parts[parts.length - 2].split('.').pop()}/${parts[parts.length - 1]}`;
-      rpcCalls.push({ url: String(url), method, headers: init.headers, body });
-
-      const jsonRes = (obj, status = 200) => ({
-        ok: status >= 200 && status < 300,
-        status,
-        text: async () => JSON.stringify(obj),
-      });
-
-      if (method === 'LanguageServerService/GetWorkspaceInfos') {
-        return jsonRes({ workspaceInfos: [] });
-      }
-      if (method === 'ConversationService/CreateConversation') {
-        currentConvId = 'client-conv-0001';
-        getConvCallsThisTurn = 0;
-        writeTranscriptLines(currentConvId, [
-          { type: 'USER_INPUT', step_index: 0, content: body.prompt?.[0]?.text || '' },
-          {
-            type: 'PLANNER_RESPONSE',
-            step_index: 2,
-            model: body.model || 'gemini-3.8-flash-medium',
-            thinking: '用客户端内置引擎回复群友',
-            tool_calls: [
-              {
-                id: 'tc-1',
-                name: 'call_mcp_tool',
-                args: {
-                  ServerName: 'agy-hakimipara_onebot',
-                  ToolName: 'qq_send_message',
-                  Arguments: { key: 'group:100001', messages: '纯客户端免CLI喵！' },
-                },
-              },
-            ],
-            input_tokens: 900,
-            cache_read_tokens: 300,
-            output_tokens: 35,
-          },
-          { type: 'GENERIC', step_index: 3, status: 'DONE', content: '{"ok":true}' },
-          {
-            type: 'PLANNER_RESPONSE',
-            step_index: 4,
-            model: body.model || 'gemini-3.8-flash-medium',
-            content: '第一轮客户端回复完成',
-            input_tokens: 950,
-            cache_read_tokens: 900,
-            output_tokens: 20,
-          },
-        ]);
-        return jsonRes({ conversation: { id: currentConvId } });
-      }
-      if (method === 'ConversationService/UpdateConversation') {
-        return jsonRes({ conversation: { id: body.conversationId, annotations: body.annotations } });
-      }
-      if (method === 'LanguageServerService/SendUserCascadeMessage') {
-        getConvCallsThisTurn = 0;
-        writeTranscriptLines(body.cascadeId, [
-          { type: 'USER_INPUT', step_index: 5, content: body.items?.[0]?.text || '' },
-          {
-            type: 'PLANNER_RESPONSE',
-            step_index: 6,
-            model: 'gemini-3.8-flash-medium',
-            content: '第二轮续聊也成功啦',
-            input_tokens: 1100,
-            cache_read_tokens: 950,
-            output_tokens: 18,
-          },
-        ]);
-        return jsonRes({});
-      }
-      if (method === 'ConversationService/GetConversation') {
-        getConvCallsThisTurn += 1;
-        return jsonRes({
-          state: { runState: getConvCallsThisTurn === 1 ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE' },
-        });
-      }
-      return jsonRes({ error: `unexpected ${method}` }, 404);
-    };
-
-    const clientApi = new AgyApiClient({
-      backendMode: 'auto',
-      binaryPath: path.join(tmpDir, 'nonexistent-agy-binary.exe'),
-      workspaceDir: path.join(ROOT, 'cat-workspace'),
-      stateFile: clientStateFile,
-      defaultModel: 'gemini-3.8-flash-medium',
-      resolveKey: () => 'group:100001',
-      fetchImpl: mockFetch,
-      homeDir: fakeHome,
-    });
-
-    const lsInfo = await clientApi.refreshClientLsStatus({ force: true });
-    assert.equal(lsInfo.connected, true);
-    assert.equal(lsInfo.address, '127.0.0.1:51234');
-    assert.equal(clientApi.getLiveStatus().backend, 'client-ls');
-    assert.equal(clientApi.getLiveStatus().binaryExists, false);
-
-    const modelRes = await clientApi.fetchAvailableModels({ force: true });
-    assert.equal(modelRes.source, 'client-ls');
-    assert.ok(modelRes.models.length >= 20);
-
-    const sid = 'qq-group-client-1';
-    unwrap(await clientApi.sessions.create({ sessionId: sid }), 'client sessions.create');
-    clientApi.events.follow(sid);
-
-    // Turn 1: CreateConversation + auto archive + tool_call normalization
-    const turn1Collector = createTurnCollector();
-    let turn1End = null;
-    const liveCaptured = [];
-    const unsubLive = clientApi.subscribeLive((ev) => liveCaptured.push(ev));
-    const abort1 = new AbortController();
-    const waitTurn1 = (async () => {
-      for await (const env of clientApi.events.mux({}, abort1.signal)) {
-        if (env.payload?.sessionId === sid && env.payload?.type === 'session/event') {
-          const r = turn1Collector.push(env.payload.event);
-          if (r) {
-            turn1End = r;
-            abort1.abort();
-            break;
-          }
-        }
-      }
-    })();
-
-    unwrap(await clientApi.sessions.prompt({
-      sessionId: sid,
-      content: [{ type: 'text', text: '测试免CLI第一轮' }],
-    }), 'client prompt 1');
-    await waitTurn1;
-
-    assert.equal(turn1End?.reason?.kind, 'completed');
-    assert.equal(turn1End?.text, '第一轮客户端回复完成');
-    assert.ok(liveCaptured.some((e) => e.type === 'tool_call' && e.toolName === 'mcp__onebot__qq_send_message'));
-    assert.ok(rpcCalls.some((c) => c.method === 'ConversationService/UpdateConversation' && c.body?.annotations?.archived === true));
-
-    // Turn 2: Reuses existing conversation via SendUserCascadeMessage
-    const turn2Collector = createTurnCollector();
-    let turn2End = null;
-    const abort2 = new AbortController();
-    const waitTurn2 = (async () => {
-      for await (const env of clientApi.events.mux({}, abort2.signal)) {
-        if (env.payload?.sessionId === sid && env.payload?.type === 'session/event') {
-          const r = turn2Collector.push(env.payload.event);
-          if (r) {
-            turn2End = r;
-            abort2.abort();
-            break;
-          }
-        }
-      }
-    })();
-
-    unwrap(await clientApi.sessions.prompt({
-      sessionId: sid,
-      content: [{ type: 'text', text: '测试免CLI第二轮续聊' }],
-    }), 'client prompt 2');
-    await waitTurn2;
-    unsubLive();
-
-    assert.equal(turn2End?.reason?.kind, 'completed');
-    assert.equal(turn2End?.text, '第二轮续聊也成功啦');
-    assert.ok(rpcCalls.some((c) => c.method === 'LanguageServerService/SendUserCascadeMessage' && c.body?.cascadeId === 'client-conv-0001'));
   });
 
   await test('codex-imagegen runs strictly under -s read-only, passes reference images, validates PNG magic bytes & guard-hook allows qq_codex_generate_image', async () => {
@@ -964,272 +765,15 @@ process.stdin.on('end', () => {
     }
   });
 
-  await test('client-ls resilience: fake HTTP-200 port filtering, empty CreateConversation -> StartCascade fallback & unknown-model self-heal', async () => {
-    // 1. Unit checks for heterogenous ID extraction & model normalization
-    assert.equal(extractConversationId({ conversation: { id: 'c-1' } }), 'c-1');
-    assert.equal(extractConversationId({ id: 'c-top' }), 'c-top');
-    assert.equal(extractConversationId({ conversationId: 'c-alt' }), 'c-alt');
-    assert.equal(extractConversationId({ cascadeId: 'c-cas' }), 'c-cas');
-    assert.equal(extractConversationId({}), '');
-    assert.equal(resolveCompatibleClientLsModel('gemini-3.8-flash-medium', []), 'flash');
-    assert.equal(resolveCompatibleClientLsModel('gemini-3.8-flash-medium', ['gemini-3.8-flash-tiered', 'gemini-4-neon-high']), 'gemini-3.8-flash-tiered');
-    assert.equal(resolveCompatibleClientLsModel('gemini-4-neon-high', ['gemini-3.1-pro-high', 'gemini-3-flash']), 'pro');
-    assert.deepEqual(
-      parseAvailableModelsFromError('invalid_argument: unknown model "foo"; available models: gemini-3-flash, gemini-3.1-pro-high, gemini-pro-orchestrator-argon (error ID: 123)'),
-      ['gemini-3-flash', 'gemini-3.1-pro-high']
-    );
-    assert.equal(
-      formatCascadeErrorMessage({
-        userErrorMessage: 'Agent execution terminated due to error.',
-        shortError: 'failed to construct executor: plan model not specified',
-        errorCode: 2,
-      }),
-      'Agent execution terminated due to error. (failed to construct executor: plan model not specified) [code=2]'
-    );
-
-    // 2. End-to-end resilience: fake port 59999 returns HTTP 200 HTML; real port 58888 returns HTTP 200 {} on CreateConversation -> falls back to StartCascade + GetCascadeTrajectory!
-    const fakeHome2 = path.join(tmpDir, 'fake-home-resilience');
-    const daemonDir2 = path.join(fakeHome2, '.gemini', 'antigravity', 'daemon');
-    fs.mkdirSync(daemonDir2, { recursive: true });
-
-    const oldFile = path.join(daemonDir2, 'hub_58888.json');
-    const fakeNewerFile = path.join(daemonDir2, 'hub_59999.json');
-    fs.writeFileSync(oldFile, JSON.stringify({ pid: process.pid, httpPort: 58888, csrfToken: 'real-tok', lsVersion: '2.29.0' }), 'utf8');
-    fs.writeFileSync(fakeNewerFile, JSON.stringify({ pid: process.pid, httpPort: 59999, csrfToken: 'fake-tok', lsVersion: '2.29.0' }), 'utf8');
-    const nowSec = Date.now() / 1000;
-    fs.utimesSync(oldFile, nowSec - 10, nowSec - 10);
-    fs.utimesSync(fakeNewerFile, nowSec, nowSec);
-
-    let trajPollCount = 0;
-    const calledMethods = [];
-    const mockResilientFetch = async (url, init = {}) => {
-      const u = String(url);
-      // Port 59999 simulates a hijacked/reused port serving SPA HTML 200 OK for every route
-      if (u.includes(':59999/')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: new Map([['content-type', 'text/html']]),
-          text: async () => '<!doctype html><html><body>SPA Fallback</body></html>',
-        };
-      }
-
-      const body = init.body ? JSON.parse(init.body) : {};
-      const parts = u.split('/');
-      const method = `${parts[parts.length - 2].split('.').pop()}/${parts[parts.length - 1]}`;
-      calledMethods.push({ method, body });
-
-      const jsonRes = (obj, status = 200) => ({
-        ok: status >= 200 && status < 300,
-        status,
-        headers: new Map([['content-type', 'application/json']]),
-        text: async () => JSON.stringify(obj),
-      });
-
-      if (method === 'LanguageServerService/GetWorkspaceInfos') {
-        return jsonRes({ homeDirPath: fakeHome2 });
-      }
-      if (method === 'LanguageServerService/GetCascadeModelConfigData') {
-        return jsonRes({
-          defaultOverrideModelConfig: { modelOrAlias: { model: 'MODEL_PLACEHOLDER_PUBLIC_DEFAULT' } },
-          clientModelConfigs: [
-            { label: 'Gemini 3.1 Pro (Medium)', modelId: 'gemini-3.1-pro-medium', modelOrAlias: { model: 'MODEL_PLACEHOLDER_PUBLIC_PRO' } },
-            { label: 'Gemini 3 Flash', modelId: 'gemini-3-flash', modelOrAlias: { model: 'MODEL_PLACEHOLDER_PUBLIC_FLASH' } },
-          ],
-        });
-      }
-      if (method === 'ConversationService/CreateConversation') {
-        // Exact reproduction of user bug report: HTTP 200 OK with empty object (no conversation.id)!
-        return jsonRes({});
-      }
-      if (method === 'LanguageServerService/StartCascade') {
-        return jsonRes({ cascadeId: 'fallback-cascade-777' });
-      }
-      if (method === 'LanguageServerService/SendUserCascadeMessage') {
-        if (!body?.cascadeConfig?.plannerConfig?.requestedModel?.model) {
-          throw new Error('SendUserCascadeMessage MUST pass cascadeConfig.plannerConfig.requestedModel on StartCascade!');
-        }
-        trajPollCount = 0;
-        return jsonRes({});
-      }
-      if (method === 'ConversationService/GetConversation') {
-        return jsonRes({ error: 'unimplemented' }, 501);
-      }
-      if (method === 'LanguageServerService/GetCascadeTrajectory') {
-        trajPollCount += 1;
-        return jsonRes({
-          status: trajPollCount === 1 ? 'CASCADE_RUN_STATUS_RUNNING' : 'CASCADE_RUN_STATUS_IDLE',
-          trajectory: {
-            cascadeId: 'fallback-cascade-777',
-            steps: [
-              { type: 'CORTEX_STEP_TYPE_USER_INPUT' },
-              {
-                type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
-                metadata: {
-                  generatorModel: 'gemini-3-flash',
-                  modelUsage: { inputTokens: 500, cacheReadInputTokens: 100, outputTokens: 25 },
-                },
-                plannerResponse: {
-                  thinking: '正在走 StartCascade 兜底通道回复',
-                  toolCalls: [
-                    {
-                      id: 'tc-fb-1',
-                      name: 'call_mcp_tool',
-                      argumentsJson: JSON.stringify({
-                        ServerName: 'agy-hakimipara_onebot',
-                        ToolName: 'qq_send_message',
-                        Arguments: { key: 'private:12345', messages: '兜底成功喵！' },
-                      }),
-                    },
-                  ],
-                },
-              },
-              { type: 'CORTEX_STEP_TYPE_MCP_TOOL', status: 'CORTEX_STEP_STATUS_DONE' },
-              {
-                type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
-                metadata: {
-                  generatorModel: 'gemini-3-flash',
-                  modelUsage: { inputTokens: 550, cacheReadInputTokens: 500, outputTokens: 15 },
-                },
-                plannerResponse: {
-                  response: 'StartCascade 全程无感自愈完成',
-                },
-              },
-            ],
-          },
-        });
-      }
-      return jsonRes({}, 200);
-    };
-
-    const ep = await discoverClientLanguageServer({ force: true, fetchImpl: mockResilientFetch, homeDir: fakeHome2 });
-    assert.equal(ep?.address, '127.0.0.1:58888', 'Must reject HTTP-200 HTML fake port 59999 and select real LS 58888');
-
-    const seenCalls = [];
-    const diagLogs = [];
-    const turnOut = await executeClientLsTurn({
-      workspaceDir: tmpDir,
-      stateDir: path.join(tmpDir, 'resilience-state'),
-      sessionKey: 'private:12345',
-      model: 'gemini-4-hydrogen-medium',
-      promptText: '111',
-      fetchImpl: mockResilientFetch,
-      homeDir: fakeHome2,
-      pollIntervalMs: 20,
-      log: (m) => diagLogs.push(m),
-      onToolCall: (_step, name, info) => seenCalls.push({ name, info }),
-    });
-
-    assert.equal(turnOut.conversationId, 'fallback-cascade-777');
-    assert.equal(turnOut.response, 'StartCascade 全程无感自愈完成');
-    assert.equal(seenCalls.length, 1);
-    assert.equal(seenCalls[0].info.parameters.ToolName, 'qq_send_message');
-    assert.equal(turnOut.usage.input_tokens, 1050);
-    assert.equal(turnOut.usage.output_tokens, 40);
-    assert.ok(diagLogs.some((l) => l.includes('StartCascade')), 'Must log Stage 1 -> Stage 2 fallback diagnostics to bridge.log');
-    const sendCall = calledMethods.find((c) => c.method === 'LanguageServerService/SendUserCascadeMessage');
-    assert.deepEqual(sendCall?.body?.cascadeConfig?.plannerConfig?.requestedModel, { model: 'MODEL_PLACEHOLDER_PUBLIC_PRO' });
-  });
-
-  await test('client-ls follow-up: preserves session model without cascadeConfig & self-heals unpersisted trajectory executor errors', async () => {
-    const fakeHome3 = path.join(tmpDir, 'fake-home-followup');
-    const daemonDir3 = path.join(fakeHome3, '.gemini', 'antigravity', 'daemon');
-    const convId = 'existing-conv-follow-1';
-    const logDir3 = path.join(fakeHome3, '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs');
-    fs.mkdirSync(daemonDir3, { recursive: true });
-    fs.mkdirSync(logDir3, { recursive: true });
-    fs.writeFileSync(path.join(daemonDir3, 'hub_57777.json'), JSON.stringify({ pid: process.pid, httpPort: 57777, csrfToken: 'tok-3', lsVersion: '2.37.0' }), 'utf8');
-    // Existing disk transcript from earlier turns
-    const transcriptPath3 = path.join(logDir3, 'transcript_full.jsonl');
-    fs.writeFileSync(transcriptPath3, `${JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 1, content: '历史回复' })}\n`, 'utf8');
-
-    const sentBodies = [];
-    const memSteps = [{ type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', plannerResponse: { response: '历史回复' } }];
-
-    const mockFollowFetch = async (url, init = {}) => {
-      const body = init.body ? JSON.parse(init.body) : {};
-      const parts = String(url).split('/');
-      const method = `${parts[parts.length - 2].split('.').pop()}/${parts[parts.length - 1]}`;
-      const jsonRes = (obj, status = 200) => ({
-        ok: status >= 200 && status < 300,
-        status,
-        headers: new Map([['content-type', 'application/json']]),
-        text: async () => JSON.stringify(obj),
-      });
-
-      if (method === 'LanguageServerService/GetWorkspaceInfos') return jsonRes({ homeDirPath: fakeHome3 });
-      if (method === 'LanguageServerService/GetCascadeModelConfigData') {
-        return jsonRes({
-          defaultOverrideModelConfig: { modelOrAlias: { model: 'MODEL_PLACEHOLDER_SAFE_DEFAULT' } },
-          clientModelConfigs: [
-            { label: 'Gemini 4 Neon (Medium)', modelId: 'gemini-4-neon-medium', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M533_BROKEN' } },
-          ],
-        });
-      }
-      if (method === 'LanguageServerService/SendUserCascadeMessage') {
-        sentBodies.push(body);
-        if (sentBodies.length === 1) {
-          // Simulate an unconfigured StartCascade session failing in-memory only (not written to transcript_full.jsonl!)
-          memSteps.push({ type: 'CORTEX_STEP_TYPE_USER_INPUT' });
-          memSteps.push({
-            type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE',
-            errorMessage: { error: { userErrorMessage: 'Agent execution terminated due to error.', shortError: 'plan model not specified' } },
-          });
-        } else {
-          // Retry with defaultOverrideModelConfig succeeds and appends to disk transcript!
-          fs.appendFileSync(transcriptPath3, `${JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 4, content: '保底模型自愈回复成功' })}\n`, 'utf8');
-        }
-        return jsonRes({});
-      }
-      if (method === 'ConversationService/GetConversation') {
-        return jsonRes({ state: { runState: 'RUN_STATE_IDLE' } });
-      }
-      if (method === 'LanguageServerService/GetCascadeTrajectory') {
-        return jsonRes({ status: 'CASCADE_RUN_STATUS_IDLE', trajectory: { cascadeId: convId, steps: memSteps } });
-      }
-      return jsonRes({});
-    };
-
-    const res = await executeClientLsTurn({
-      workspaceDir: tmpDir,
-      stateDir: path.join(tmpDir, 'followup-state'),
-      conversationId: convId,
-      sessionKey: 'group:100002',
-      model: 'gemini-4-neon-medium',
-      promptText: '续聊测试',
-      fetchImpl: mockFollowFetch,
-      homeDir: fakeHome3,
-      pollIntervalMs: 10,
-    });
-
-    assert.equal(sentBodies.length, 2, 'Should retry once after detecting unpersisted trajectory executor error');
-    assert.equal(sentBodies[0].cascadeConfig, undefined, 'First follow-up must NOT inject cascadeConfig onto existing conversation');
-    assert.deepEqual(sentBodies[1].cascadeConfig?.plannerConfig?.requestedModel, { model: 'MODEL_PLACEHOLDER_SAFE_DEFAULT' });
-    assert.equal(res.response, '保底模型自愈回复成功');
-  });
-
-  await test('AstrBot-style context guard: transcript token probe, maxContextTokens, maxTurnsPerConv & idle cache-miss protection', async () => {
-    const fakeHomeCg = path.join(tmpDir, 'fake-home-cg');
-    const convBig = '11111111-2222-3333-4444-555555555555';
-    const logDir = path.join(fakeHomeCg, '.gemini', 'antigravity', 'brain', convBig, '.system_generated', 'logs');
-    fs.mkdirSync(logDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(logDir, 'transcript.jsonl'),
-      [
-        JSON.stringify({ type: 'USER_INPUT', step_index: 1, content: 'hi' }),
-        JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 2, input_tokens: 2201, cache_read_tokens: 453104, output_tokens: 132 }),
-      ].join('\n') + '\n',
-      'utf8',
-    );
-    assert.equal(probeTranscriptLastPromptTokens(convBig, fakeHomeCg), 455305, 'Should accurately probe latest step input+cache_read tokens from transcript tail');
-
+  await test('AstrBot-style context guard (CLI-only): maxContextTokens, maxTurnsPerConv, idle cache-miss & unknown usage handling', async () => {
     const cgStateFile = path.join(tmpDir, 'cg-sessions.json');
     fs.writeFileSync(
       cgStateFile,
       JSON.stringify({
         version: 1,
         sessions: {
-          'qqb-g-1': { conversationId: convBig, convTurns: 12, lastPromptTokens: 0, lastTurnEndedAt: Date.now() },
+          'qqb-g-1': { conversationId: 'conv-cli-big', lastBackend: 'agy-cli', convTurns: 12, lastPromptTokens: 120000, lastTurnEndedAt: Date.now() },
+          'qqb-g-unknown': { conversationId: 'conv-cli-unknown', lastBackend: 'agy-cli', convTurns: 25, lastPromptTokens: null, lastTurnEndedAt: Date.now() },
         },
       }),
       'utf8',
@@ -1238,8 +782,6 @@ process.stdin.on('end', () => {
     const client = new AgyApiClient({
       workspaceDir: tmpDir,
       stateFile: cgStateFile,
-      homeDir: fakeHomeCg,
-      fetchImpl: async () => ({ ok: true, status: 200, text: async () => '{}' }),
       contextGuard: {
         enabled: true,
         maxContextTokens: 80000,
@@ -1250,28 +792,30 @@ process.stdin.on('end', () => {
       },
     });
 
-    // 1. Probed 455,305 tokens >= 80,000 -> auto-rotates immediately!
+    // 1. CLI-reported 120,000 tokens >= 80,000 -> auto-rotates cleanly (clears own conversationId only, no LS RPC)
     const stats0 = client.getSessionContextStats('qqb-g-1');
-    assert.equal(stats0.lastPromptTokens, 455305);
+    assert.equal(stats0.lastPromptTokens, 120000);
+    assert.equal(stats0.usageStatus, 'known');
     const r1 = client.checkAndRotateIfNeeded('qqb-g-1');
     assert.equal(r1.rotated, true);
-    assert.equal(r1.prevTokens, 455305);
+    assert.equal(r1.prevTokens, 120000);
     assert.equal(client.getSessionContextStats('qqb-g-1').conversationId, null);
+    assert.equal(client.getSessionContextStats('qqb-g-1').usageStatus, 'unknown');
     assert.equal(client.getSessionContextStats('qqb-g-1').rotationCount, 1);
 
-    // 2. maxTurnsPerConv gate (25 turns)
-    const s = client._sessions.get('qqb-g-1');
-    s.conversationId = 'conv-turns-test';
-    s.lastPromptTokens = 18000;
-    s.convTurns = 25;
-    s.lastTurnEndedAt = Date.now();
-    const r2 = client.checkAndRotateIfNeeded('qqb-g-1');
+    // 2. Unknown token usage stays marked unknown & still rotates on maxTurnsPerConv gate (25 turns)
+    const statsUnknown = client.getSessionContextStats('qqb-g-unknown');
+    assert.equal(statsUnknown.lastPromptTokens, null);
+    assert.equal(statsUnknown.usageStatus, 'unknown');
+    const r2 = client.checkAndRotateIfNeeded('qqb-g-unknown');
     assert.equal(r2.rotated, true);
     assert.ok(r2.reason.includes('25 轮'));
 
     // 3. Idle cache-miss gate: idle 60 mins with 35k tokens -> rotates; with 8k tokens -> keeps
+    const s = client._sessions.get('qqb-g-1');
     s.conversationId = 'conv-idle-small';
     s.lastPromptTokens = 8000;
+    s.usageStatus = 'known';
     s.convTurns = 3;
     s.lastTurnEndedAt = Date.now() - 65 * 60_000;
     assert.equal(client.checkAndRotateIfNeeded('qqb-g-1').rotated, false, 'Small context (<25k) should not rotate on idle');

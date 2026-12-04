@@ -1,18 +1,18 @@
 {
   "name": "agy-hakimipara",
-  "version": "1.0.0",
+  "version": "1.0.0-cli-only.1",
   "author": "Bilibili 陆嘉静",
   "private": false,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "homepage": "https://github.com/LeisureLake/agy-hakimipara",
+  "homepage": "https://github.com/AriaScarlet132/agy-hakimipara",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LeisureLake/agy-hakimipara.git"
+    "url": "git+https://github.com/AriaScarlet132/agy-hakimipara.git"
   },
   "bugs": {
-    "url": "https://github.com/LeisureLake/agy-hakimipara/issues"
+    "url": "https://github.com/AriaScarlet132/agy-hakimipara/issues"
   },
-  "description": "AGY哈基米控制台 (HAKIMI☆PARA)：在 Google Antigravity 客户端里养一只会看图、斗图、画图、潜水的哈基米伙伴 —— 原生免 CLI 内嵌面板，支持接入 NapCat / OpenQQ / SnowLuma / LLOneBot / Lagrange 等任意标准 OneBot v11 机器人。",
+  "description": "HAKIMI☆PARA CLI-only 分支：仅通过官方未修改的 agy CLI headless 模式接入完整 Antigravity Harness，以独立 Web 控制台运行，彻底移除内部 LS RPC、CSRF 提取与自动上游覆写更新。",
   "keywords": [
     "antigravity",
     "antigravity-plugin",
@@ -39,9 +39,10 @@
     "update": "node scripts/update-plugin.mjs",
     "update:check": "node scripts/update-plugin.mjs --check",
     "set-datadir": "node scripts/set-datadir.mjs",
-    "test": "node scripts/test-onebot-client.mjs && node scripts/test-agy-client.mjs && node scripts/test-md-to-plain.mjs && node scripts/test-v2-wait.mjs && node scripts/test-qq-model-view.mjs && node scripts/test-forward.mjs && node scripts/test-role-card.mjs && node scripts/test-token-usage.mjs && node scripts/test-bili-client.mjs && node scripts/test-shared-memory.mjs",
+    "test": "node scripts/test-onebot-client.mjs && node scripts/test-agy-client.mjs && node scripts/test-cli-only.mjs && node scripts/test-md-to-plain.mjs && node scripts/test-v2-wait.mjs && node scripts/test-qq-model-view.mjs && node scripts/test-forward.mjs && node scripts/test-role-card.mjs && node scripts/test-token-usage.mjs && node scripts/test-bili-client.mjs && node scripts/test-shared-memory.mjs",
     "test:onebot": "node scripts/test-onebot-client.mjs",
     "test:agy": "node scripts/test-agy-client.mjs",
+    "test:cli-only": "node scripts/test-cli-only.mjs",
     "privacy-scan": "node scripts/privacy-scan.mjs",
     "privacy-scan:history": "node scripts/privacy-scan.mjs --tracked-only --history",
     "harden-acl": "node scripts/harden-state-acl.mjs"

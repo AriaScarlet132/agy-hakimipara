@@ -12,13 +12,12 @@ import { GEN1_ROLE_LINE_RE, parseRoleSections, roleCharStats, roleSectionReport,
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OneBotClient, ONEBOT_PRESETS, ONEBOT_MODES, normalizeOneBotConfig, probeOneBotConnection, inspectLocalOneBotConfigFile, discoverLocalOneBotConfig, text } from './onebot-client.js';
 import { unwrap, createTurnCollector } from './turn-collector.js';
-import { AgyApiClient, AGY_EFFORT_OPTIONS, normalizeContextGuardConfig, resolveAgyBinary } from './agy-client.js';
+import { AgyApiClient, AGY_EFFORT_OPTIONS, AGY_CLI_PERMISSION_MODES, normalizeCliPermissionMode, normalizeContextGuardConfig, resolveAgyBinary } from './agy-client.js';
 import { CODE_ROOT, ensureRuntimeInitialized } from './runtime-paths.js';
 import { resolveCodexBinary, generateImageWithCodex } from './codex-imagegen.js';
 import { BiliAuthError, createBiliClient, normalizeBiliConfig } from './bili-client.js';
 import { createSharedMemoryStore, normalizeSharedMemoryConfig } from './shared-memory.js';
-import { checkPluginUpdate, getInstalledPluginDir, getLocalVersionInfo, performOnlineUpdate } from './self-updater.js';
-import { callClientLsRpc, discoverClientLanguageServer } from './client-ls-runner.js';
+import { checkPluginUpdate, getInstalledPluginDir, getLocalVersionInfo } from './self-updater.js';
 import { mdToPlain, splitForQQ, truncateText, truncateTextTail } from './md-to-plain.js';
 import { SENSITIVE_RE } from './sensitive.js';
 import { looksLikeUnfinished } from './v2-wait.js';
@@ -570,7 +569,7 @@ let modelSelectionEpoch = 0;
 const REASONING_EFFORT_OPTIONS = ['low', 'high', 'max'];
 const REASONING_EFFORT_DEFAULT = 'max';
 const REASONING_EFFORT_NONE = 'none';
-const AGY_DEFAULT_MODEL = 'gemini-3.8-flash-medium';
+const AGY_DEFAULT_MODEL = '';
 const AGY_DEFAULT_EFFORT = 'medium';
 const AGY_FALLBACK_EFFORT_OPTIONS = ['low', 'medium', 'high', 'xhigh', 'max'];
 function agyEffortOptions() {
@@ -719,14 +718,18 @@ function loadConfig() {
       ...(file.dsh ?? {})
     },
     agy: {
+      backendMode: 'agy-cli',
       binaryPath: safeResolveAgyBinary(file.agy?.binaryPath),
+      configuredBinaryPath: String(file.agy?.binaryPath ?? '').trim(),
+      permissionMode: normalizeCliPermissionMode(file.agy?.permissionMode ?? ''),
       workspaceDir: file.agy?.workspaceDir ? path.resolve(ROOT, String(file.agy.workspaceDir)) : path.join(ROOT, 'cat-workspace'),
-      model: String(file.agy?.model || AGY_DEFAULT_MODEL).trim() || AGY_DEFAULT_MODEL,
+      model: String(file.agy?.model ?? AGY_DEFAULT_MODEL).trim(),
       effort: String(file.agy?.effort || AGY_DEFAULT_EFFORT).trim() || AGY_DEFAULT_EFFORT,
       turnTimeoutMs: (() => {
         const n = Number(file.agy?.turnTimeoutMs);
         return Number.isFinite(n) && n >= 10_000 ? Math.round(n) : 600_000;
       })(),
+      contextGuard: file.agy?.contextGuard,
     },
     onebot: normalizeOneBotConfig(file.onebot ?? {}),
     // 空 => 每个会话在 state/agents/<key> 下建独立工作目录
@@ -1036,6 +1039,28 @@ function loadConfig() {
     cfg.socialV2.initialPromptMaxChars = Number.isFinite(raw) && raw > 0
       ? Math.min(8000, Math.max(100, Math.round(raw)))
       : 2000;
+  }
+
+  // 强制迁移旧配置：仅允许纯官方 agy-cli 后端，彻底清除历史非 CLI/回退配置
+  {
+    const legacyBackend = file.backend !== undefined && String(file.backend).trim() !== 'agy-cli';
+    const legacyAgyMode = file.agy?.backendMode !== undefined && String(file.agy.backendMode).trim() !== 'agy-cli';
+    if (legacyBackend || legacyAgyMode) {
+      log(`⚠️ 检测到旧推理引擎配置 (backend=${file.backend ?? 'default'}, agy.backendMode=${file.agy?.backendMode ?? 'default'})，已强制迁移为纯官方 agy-cli 模式（不保留回退路径）`);
+      try {
+        const migrated = {
+          ...file,
+          backend: 'agy-cli',
+          agy: {
+            ...(file.agy && typeof file.agy === 'object' ? file.agy : {}),
+            backendMode: 'agy-cli',
+          },
+        };
+        atomicWriteJson(p, migrated);
+      } catch (err) {
+        log(`⚠️ 写回迁移后的 config.json 失败（内存仍强制 agy-cli）: ${err?.message ?? err}`);
+      }
+    }
   }
 
   if (cfg.backend === 'agy-cli') {
@@ -2817,8 +2842,8 @@ async function main() {
     log('ℹ️  socialV2.voice.allowAbsolutePath=true 已不再放宽 AI 通道：AI 发的语音始终只允许来自语音库（库外文件请用语音工具/CLI 发送）');
   }
 
-  // 模型后端：支持 Antigravity 双模引擎（客户端内置 Language Server + agy CLI）
-  const isAgyBackend = cfg.backend !== 'dsh';
+  // 模型后端：仅允许官方 agy CLI 引擎（CLI-only 分支已移除所有内部 LS RPC 路径）
+  const isAgyBackend = true;
   const reverse = new Map(); // sessionId -> conv key
   for (const [key, sessionId] of Object.entries(state.sessions)) reverse.set(sessionId, key);
   if (isAgyBackend) {
@@ -2829,8 +2854,9 @@ async function main() {
   cfg.agy.contextGuard = normalizeContextGuardConfig(cfg.agy?.contextGuard);
   const pendingCarryoverReasons = new Map();
   const api = new AgyApiClient({
-    backendMode: cfg.agy?.backendMode || 'auto',
+    backendMode: 'agy-cli',
     binaryPath: cfg.agy.binaryPath,
+    permissionMode: cfg.agy.permissionMode,
     workspaceDir: cfg.agy.workspaceDir,
     stateFile: path.join(STATE_DIR, 'agy-sessions.json'),
     defaultModel: cfg.agy.model,
@@ -2840,7 +2866,6 @@ async function main() {
     log,
     resolveKey: (sid) => reverse.get(sid) || (String(sid || '').startsWith('bili-') ? String(sid) : ''),
   });
-  void api.refreshClientLsStatus({ force: true }).catch(() => {});
   // DSH 的模型目录 RPC：0.1.5 是 `session/modelCatalog`。**不能走基类门面**
   // `api.sessions.modelCatalog` —— 桥接钉住的 `@deepseek-ai/dsh-host-apiproxy@0.1.1-rc.2`
   // 的 sessions 门面里根本没有这个方法（只有 `models` → 已下线的 `session/models`），
@@ -3956,16 +3981,12 @@ async function main() {
   const rediscoverDshBase = async () => false;
   const isAgyEngineReady = (live) => {
     if (!live) return false;
-    const m = live.backendMode || 'auto';
-    if (m === 'client-ls') return Boolean(live.clientLsConnected);
-    if (m === 'agy-cli') return Boolean(live.binaryExists);
-    return Boolean(live.clientLsConnected || live.binaryExists);
+    return Boolean(live.binaryExists && live.cliAvailable !== false);
   };
   const checkDsh = async () => {
     let ok = false;
     let agyLive = null;
     if (isAgyBackend) {
-      try { await api.refreshClientLsStatus?.({ force: false }); } catch {}
       agyLive = api.getLiveStatus?.() ?? null;
       ok = isAgyEngineReady(agyLive);
     } else {
@@ -3973,7 +3994,6 @@ async function main() {
         await api.settings.describe({});
         ok = true;
       } catch {}
-      // 配置里的地址探不通时，先试着找出「真正在跑的那个 DSH」，再下不可用的结论。
       if (!ok && await rediscoverDshBase()) {
         try {
           await api.settings.describe({});
@@ -3992,10 +4012,7 @@ async function main() {
         dshReady = true;
         lastMode = currentMode;
         if (isAgyBackend) {
-          const engDesc = agyLive?.backend === 'client-ls'
-            ? `客户端内置引擎 (${agyLive.clientLsAddress || '本地连接'})`
-            : 'AGY CLI';
-          log(`Antigravity 后端已就绪（引擎: ${engDesc}，模型: ${cfg.agy.model}，思考强度: ${cfg.agy.effort}，模式: ${currentMode}）`);
+          log(`Antigravity CLI 后端已就绪（引擎: AGY CLI，路径: ${agyLive?.binaryPath || cfg.agy.binaryPath}，模型: ${cfg.agy.model || 'CLI默认'}，思考强度: ${cfg.agy.effort}，模式: ${currentMode}）`);
         } else {
           log(`DSH 已就绪（模式: ${currentMode}）`);
         }
@@ -4679,9 +4696,6 @@ async function main() {
             });
             return;
           }
-          if (isAgyBackend) {
-            try { await api.refreshClientLsStatus?.({ force: false }); } catch {}
-          }
           const agyStatus = isAgyBackend ? (api.getLiveStatus?.() ?? null) : null;
           const agyReady = isAgyBackend ? isAgyEngineReady(agyStatus) : false;
           if (agyStatus) agyStatus.engineReady = agyReady;
@@ -4744,18 +4758,20 @@ async function main() {
             health: onebotHealthSnapshot(),
             self: bot?.selfInfo || (selfUserId ? { user_id: selfUserId, nickname: selfDisplayName } : null),
             implementation: bot?.peerImplementation || null,
-            agy: await (async () => {
-              const ls = await api.refreshClientLsStatus({ force: false });
+            agy: (() => {
               const live = api.getLiveStatus?.() || {};
               return {
-                backendMode: api.backendMode || cfg.agy?.backendMode || 'auto',
-                activeBackend: live.backend || 'client-ls',
-                clientLsConnected: Boolean(ls.connected),
-                clientLsAddress: ls.address || '',
-                binaryPath: cfg.agy?.binaryPath || '',
+                backendMode: 'agy-cli',
+                activeBackend: 'agy-cli',
+                binaryPath: cfg.agy?.configuredBinaryPath ?? '',
                 resolvedBinaryPath: live.binaryPath || '',
                 binaryExists: Boolean(live.binaryExists),
-                model: cfg.agy?.model || AGY_DEFAULT_MODEL,
+                cliAvailable: Boolean(live.cliAvailable),
+                permissionMode: live.permissionMode || 'default',
+                lastCliError: live.lastCliError || '',
+                lastCliErrorCode: live.lastCliErrorCode || '',
+                lastTurnStatus: live.lastTurnStatus || null,
+                model: cfg.agy?.model || '',
                 effort: cfg.agy?.effort || AGY_DEFAULT_EFFORT,
               };
             })(),
@@ -4956,37 +4972,57 @@ async function main() {
         }
         if (req.method === 'POST' && url.pathname === '/api/agy/config') {
           const body = await readBody();
-          const rawBin = body.binaryPath !== undefined ? String(body.binaryPath ?? '').trim() : String(cfg.agy?.binaryPath ?? '').trim();
+          const rawBin = body.binaryPath !== undefined ? String(body.binaryPath ?? '').trim() : String(cfg.agy?.configuredBinaryPath ?? '').trim();
           if (rawBin.includes('\0') || rawBin.length > 512) {
             sendJson({ ok: false, error: 'binaryPath 格式无效' }, 400);
             return;
           }
-          const validModes = ['auto', 'client-ls', 'agy-cli'];
-          const nextBackendMode = validModes.includes(String(body.backendMode || '').trim())
-            ? String(body.backendMode).trim()
-            : (api.backendMode || cfg.agy?.backendMode || 'auto');
+          if (body.backendMode !== undefined && String(body.backendMode).trim() !== 'agy-cli') {
+            sendJson({ ok: false, error: '当前 CLI-only 分支仅支持官方 agy-cli 引擎，不允许切换其他后端' }, 400);
+            return;
+          }
+          let nextPermissionMode = cfg.agy?.permissionMode || '';
+          if (body.permissionMode !== undefined) {
+            const rawPerm = String(body.permissionMode ?? '').trim().toLowerCase();
+            if (rawPerm && !AGY_CLI_PERMISSION_MODES.includes(rawPerm)) {
+              sendJson({ ok: false, error: `permissionMode 必须是 ${AGY_CLI_PERMISSION_MODES.join(' / ')}` }, 400);
+              return;
+            }
+            nextPermissionMode = normalizeCliPermissionMode(rawPerm);
+          }
           const resolvedBin = safeResolveAgyBinary(rawBin);
           const configFile = path.join(ROOT, 'config.json');
           const file = readConfigObject(configFile);
-          file.agy = { ...(file.agy ?? {}), backendMode: nextBackendMode, binaryPath: rawBin };
+          file.backend = 'agy-cli';
+          file.agy = {
+            ...(file.agy ?? {}),
+            backendMode: 'agy-cli',
+            binaryPath: rawBin,
+            permissionMode: nextPermissionMode || 'default',
+          };
           atomicWriteJson(configFile, file);
-          cfg.agy.backendMode = nextBackendMode;
+          cfg.backend = 'agy-cli';
+          cfg.agy.backendMode = 'agy-cli';
+          cfg.agy.configuredBinaryPath = rawBin;
           cfg.agy.binaryPath = resolvedBin;
-          api.setBackendMode(nextBackendMode);
+          cfg.agy.permissionMode = nextPermissionMode;
+          api.setBackendMode('agy-cli');
+          api.setPermissionMode(nextPermissionMode);
           api.binaryPath = resolvedBin;
-          const ls = await api.refreshClientLsStatus({ force: true });
           await checkDsh();
           const live = api.getLiveStatus?.() || {};
-          log(`控制台：已更新 AI 推理引擎 -> mode=${nextBackendMode}, active=${live.backend}, clientLs=${ls.connected ? ls.address : 'offline'}, cli=${live.binaryExists ? 'ready' : 'missing'}`);
+          log(`控制台：已更新 AGY CLI 配置 -> mode=agy-cli, permissionMode=${live.permissionMode || 'default'}, cli=${live.binaryExists ? 'ready' : 'missing'} (${resolvedBin})`);
           sendJson({
             ok: true,
-            backendMode: nextBackendMode,
-            activeBackend: live.backend,
-            clientLsConnected: Boolean(ls.connected),
-            clientLsAddress: ls.address || '',
+            backendMode: 'agy-cli',
+            activeBackend: 'agy-cli',
+            permissionMode: live.permissionMode || 'default',
             binaryPath: resolvedBin,
             configuredPath: rawBin,
             binaryExists: Boolean(live.binaryExists),
+            cliAvailable: Boolean(live.cliAvailable),
+            lastCliError: live.lastCliError || '',
+            lastCliErrorCode: live.lastCliErrorCode || '',
           });
           return;
         }
@@ -5690,16 +5726,24 @@ async function main() {
           const forceRefresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
           if (isAgyBackend) {
             const provider = 'antigravity';
-            const model = String(cfg.agy?.model || cfg.dsh?.model || AGY_DEFAULT_MODEL);
-            const reasoningEffort = String(cfg.agy?.effort || cfg.dsh?.reasoningEffort || AGY_DEFAULT_EFFORT);
+            const model = String(cfg.agy?.model || '');
+            const reasoningEffort = String(cfg.agy?.effort || AGY_DEFAULT_EFFORT);
             let models = [];
-            let catalogSource = 'fallback';
+            let catalogSource = 'unavailable';
+            let modelsAvailable = false;
+            let modelsError = '';
+            let modelsErrorCode = '';
             try {
               const fetched = await api.fetchAvailableModels({ force: forceRefresh });
               if (Array.isArray(fetched?.models)) models = fetched.models;
               if (typeof fetched?.source === 'string' && fetched.source) catalogSource = fetched.source;
+              modelsAvailable = Boolean(fetched?.available && models.length > 0);
+              modelsError = String(fetched?.error || '');
+              modelsErrorCode = String(fetched?.errorCode || '');
             } catch (error) {
               const reason = String(error?.message ?? error);
+              modelsError = reason;
+              modelsErrorCode = 'cli_error';
               if (!modelCatalogErrorLogged.has(reason)) {
                 modelCatalogErrorLogged.add(reason);
                 log(`读取 AGY CLI 模型列表失败：${reason}`);
@@ -5712,6 +5756,9 @@ async function main() {
               model,
               reasoningEffort,
               models,
+              modelsAvailable,
+              modelsError,
+              modelsErrorCode,
               options,
               labels: {
                 low: { name: '低 (low)', description: '快速响应' },
@@ -8163,13 +8210,7 @@ async function main() {
           const minMs = Math.max(100, Number(waitCfg.minMs) || 5000);
           const maxMs = Math.max(minMs, Number(waitCfg.maxMs) || 600000);
           const requestedTimeoutMs = Math.min(maxMs, Math.max(minMs, Math.round(Number(body.timeoutMs) || defaultMs)));
-          // Google Antigravity 客户端对单次 MCP 工具调用设有 180s (3m0s) 硬超时：
-          // 在 client-ls 模式下将实际阻塞时长钳制在 150s (2.5m) 安全窗口内提前返回，避免触发 context deadline exceeded。
-          const isClientLsMode = isAgyBackend && api.getLiveStatus?.()?.backend === 'client-ls';
-          const CLIENT_MCP_SAFE_WAIT_MS = 150_000;
-          const timeoutMs = (!replyWait && isClientLsMode && requestedTimeoutMs > CLIENT_MCP_SAFE_WAIT_MS)
-            ? CLIENT_MCP_SAFE_WAIT_MS
-            : requestedTimeoutMs;
+          const timeoutMs = requestedTimeoutMs;
           const st = getSocialV2State(key);
           // 同一会话只允许一个长轮询等待，避免并发挂起耗尽 HTTP handler。
           // 租约按**归一后的** key 记账：`group:0123` 与 `group:123` 是同一个会话，
@@ -8267,9 +8308,7 @@ async function main() {
             return;
           }
           const rawPreSleepWaitMs = Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000);
-          const preSleepWaitMs = isClientLsMode
-            ? Math.min(rawPreSleepWaitMs, CLIENT_MCP_SAFE_WAIT_MS)
-            : rawPreSleepWaitMs;
+          const preSleepWaitMs = rawPreSleepWaitMs;
           const preSleepCountsAsObservation = !replyWait && requestedTimeoutMs >= preSleepWaitMs;
           const quiet = (replyWait || (arrived && quietMs > 0)) && (Date.now() - lastNewAt >= quietMs);
           const preSleepAttempt = !replyWait && requestedTimeoutMs >= preSleepWaitMs;
@@ -9839,11 +9878,10 @@ async function main() {
           }
           if (req.method === 'GET' && url.pathname === '/api/system/update-check') {
             try {
-              const targetRoot = fs.existsSync(getInstalledPluginDir()) ? getInstalledPluginDir() : CODE_ROOT;
               const checkRes = await checkPluginUpdate({
-                codeRoot: targetRoot,
+                codeRoot: CODE_ROOT,
                 repo: String(cfg?.updater?.repo || ''),
-                branch: String(cfg?.updater?.branch || 'main'),
+                branch: String(cfg?.updater?.branch || 'cli-only'),
               });
               sendJson(checkRes);
             } catch (err) {
@@ -9852,75 +9890,12 @@ async function main() {
             return;
           }
           if (req.method === 'POST' && url.pathname === '/api/system/update-apply') {
-            if (globalThis.__qqCatUpdateBusy) {
-              sendJson({ ok: false, error: '正在执行在线更新，请勿重复点击' }, 409, { safeError: true });
-              return;
-            }
-            globalThis.__qqCatUpdateBusy = true;
-            try {
-              const body = await readBody();
-              const targetPluginDir = getInstalledPluginDir();
-              log('[updater] 管理员触发在线更新...');
-              const res = await performOnlineUpdate({
-                codeRoot: CODE_ROOT,
-                targetPluginDir,
-                repo: String(body?.repo || cfg?.updater?.repo || ''),
-                branch: String(body?.branch || cfg?.updater?.branch || 'main'),
-              });
-
-              // 通知正在运行的 Antigravity 客户端热刷新 4 个 MCP 服务
-              try {
-                const ep = await discoverClientLanguageServer({ force: true });
-                if (ep) {
-                  for (const sName of [
-                    'agy-hakimipara_console',
-                    'agy-hakimipara_onebot',
-                    'agy-hakimipara_onebot-host',
-                    'agy-hakimipara_web-search-safe',
-                  ]) {
-                    await callClientLsRpc(ep, 'exa.language_server_pb.LanguageServerService/RefreshMcpServers', { serverName: sName });
-                  }
-                }
-              } catch {}
-
-              appendActivity(`插件已在线更新至 v${res.current.version} (${res.current.shortSha})`);
-              const shouldRecycle = body?.restart !== false;
-              sendJson({
-                ...res,
-                restarting: shouldRecycle,
-                message: shouldRecycle
-                  ? `已成功更新至 v${res.current.version} (${res.current.shortSha})，桥接正在热重启生效…`
-                  : `已成功更新至 v${res.current.version} (${res.current.shortSha})`,
-              });
-
-              if (shouldRecycle) {
-                setTimeout(() => {
-                  log('[updater] 在线更新完成，正在平滑退出子进程以便守护器加载新版代码…');
-                  try { saveState(); } catch {}
-                  try { saveSocialV2State(); } catch {}
-                  releaseLock();
-                  if (!process.env.QQ_CAT_SIDECAR_MODE) {
-                    try {
-                      const nextBridge = path.join(fs.existsSync(targetPluginDir) ? targetPluginDir : CODE_ROOT, 'src', 'bridge.js');
-                      const bootExpr = `setTimeout(() => { import(${JSON.stringify(pathToFileURL(nextBridge).href)}).catch(() => {}); }, 450);`;
-                      spawnDetached(process.execPath, ['-e', bootExpr], {
-                        cwd: ROOT,
-                        env: { ...process.env, QQ_CAT_DATA_DIR: ROOT },
-                        detached: true,
-                        stdio: 'ignore',
-                        windowsHide: true,
-                      }).unref();
-                    } catch {}
-                  }
-                  process.exit(0);
-                }, 900);
-              }
-            } catch (err) {
-              log('[updater] 在线更新失败:', err?.message ?? err);
-              sendJson({ ok: false, error: err?.message ?? String(err) }, 500, { safeError: true });
-            } finally {
-              globalThis.__qqCatUpdateBusy = false;
-            }
+            log('[updater] 已拒绝在线自动更新请求：当前 CLI-only 分支禁用未经审核的上游覆盖更新');
+            sendJson({
+              ok: false,
+              disabled: true,
+              error: '当前 CLI-only 分支已禁用在线自动更新，避免改造后的代码被上游原版覆盖。请通过 Git 手动拉取上游、完成合规检查与回归测试后再部署。',
+            }, 403, { safeError: true });
             return;
           }
         }

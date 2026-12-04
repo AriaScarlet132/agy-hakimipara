@@ -794,75 +794,32 @@ await test('MCP Global/Aux-Pane App single-file HTML bundle & stateless Sidecar 
   assert.ok(mcpSrv._registeredTools.qq_cat_api_proxy, 'Must register app-only qq_cat_api_proxy tool');
 });
 
-await test('Self-updater offline checkPluginUpdate & performOnlineUpdate staging sync', async () => {
-  assert.equal(resolveRepoSlug(ROOT), 'LeisureLake/agy-hakimipara');
+await test('Self-updater disabled on CLI-only fork (checkPluginUpdate pinned & performOnlineUpdate blocked)', async () => {
+  assert.equal(resolveRepoSlug(ROOT), 'AriaScarlet132/agy-hakimipara');
 
   const tmpUpd = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-cat-updater-test-'));
   try {
     const installedDir = path.join(tmpUpd, 'installed-plugin');
-    const upstreamDir = path.join(tmpUpd, 'mock-upstream');
     fs.mkdirSync(installedDir, { recursive: true });
-    fs.mkdirSync(upstreamDir, { recursive: true });
-
-    // Seed old installed version
-    fs.writeFileSync(path.join(installedDir, 'package.json'), JSON.stringify({ name: 'agy-hakimipara', version: '1.0.0', dependencies: { zod: '^4.6.7' } }), 'utf8');
-    fs.mkdirSync(path.join(installedDir, 'node_modules', '@modelcontextprotocol', 'sdk'), { recursive: true });
+    fs.writeFileSync(path.join(installedDir, 'package.json'), JSON.stringify({ name: 'agy-hakimipara', version: '1.0.0-cli-only.1' }), 'utf8');
     fs.writeFileSync(
       path.join(installedDir, INSTALL_META_FILE),
-      JSON.stringify({ version: '1.0.0', commitSha: '1111111111111111111111111111111111111111', repo: 'LeisureLake/agy-hakimipara' }),
+      JSON.stringify({ version: '1.0.0-cli-only.1', commitSha: '1111111111111111111111111111111111111111', repo: 'AriaScarlet132/agy-hakimipara' }),
       'utf8',
     );
 
-    // Mock GitHub API fetch
-    const mockFetch = async (url) => {
-      const u = String(url);
-      if (u.includes('/commits/')) {
-        return {
-          ok: true,
-          json: async () => ({
-            sha: '2222222222222222222222222222222222222222',
-            commit: { message: 'feat: shiny online update', committer: { date: '2026-12-02T00:00:00Z' } },
-          }),
-        };
-      }
-      return {
-        ok: true,
-        json: async () => ({ version: '1.1.0' }),
-      };
-    };
-
-    const chk = await checkPluginUpdate({ codeRoot: installedDir, fetchImpl: mockFetch });
-    assert.equal(chk.hasUpdate, true);
+    const chk = await checkPluginUpdate({ codeRoot: installedDir });
+    assert.equal(chk.ok, true);
+    assert.equal(chk.disabled, true);
+    assert.equal(chk.hasUpdate, false);
+    assert.equal(chk.pinnedBranch, 'cli-only');
     assert.equal(chk.local.shortSha, '1111111');
-    assert.equal(chk.remote.shortSha, '2222222');
-    assert.equal(chk.remote.version, '1.1.0');
+    assert.equal(chk.remote, null);
 
-    // Prepare mock upstream source with required core files and same dependencies (reuses node_modules)
-    fs.writeFileSync(path.join(upstreamDir, 'package.json'), JSON.stringify({ name: 'agy-hakimipara', version: '1.1.0', dependencies: { zod: '^4.6.7' } }), 'utf8');
-    for (const rel of [
-      ['src', 'bridge.js'],
-      ['src', 'self-updater.js'],
-      ['src', 'codex-imagegen.js'],
-      ['src', 'mcp-onebot-safe.js'],
-      ['src', 'mcp-console-app.js'],
-      ['sidecars', 'cat_studio', 'main.mjs'],
-      ['public', 'console.html'],
-    ]) {
-      const f = path.join(upstreamDir, ...rel);
-      fs.mkdirSync(path.dirname(f), { recursive: true });
-      fs.writeFileSync(f, '// updated content v1.1.0\n', 'utf8');
-    }
-
-    const upd = await performOnlineUpdate({
-      codeRoot: installedDir,
-      targetPluginDir: installedDir,
-      sourceTarballDir: upstreamDir,
-    });
-    assert.equal(upd.ok, true);
-    assert.equal(upd.updated, true);
-    assert.equal(upd.depsReinstalled, false);
-    assert.equal(upd.current.version, '1.1.0');
-    assert.equal(getLocalVersionInfo(installedDir).shortSha, 'fffffff');
+    await assert.rejects(
+      () => performOnlineUpdate({ codeRoot: installedDir, targetPluginDir: installedDir }),
+      /禁用|CLI-only/i
+    );
   } finally {
     fs.rmSync(tmpUpd, { recursive: true, force: true });
   }

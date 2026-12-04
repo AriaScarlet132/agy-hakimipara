@@ -3,7 +3,7 @@
  * Antigravity 客户端插件级条件安全守卫 (hooks/client-guard.mjs)
  *
  * 作用范围（零干扰用户的普通编程会话）：
- * - 仅当当前对话属于 QQ 猫猫会话（conversationId 登记在 state/client-ls-registry.json 或 state/agy-sessions.json，
+ * - 仅当当前对话属于 QQ 猫猫会话（conversationId 登记在 state/agy-sessions.json，
  *   或本轮输入携带 <!-- qq-cat-sandbox --> 标记，或工作目录位于 cat-workspace）时，
  *   强制执行严格的 PreToolUse 白名单沙箱（拦截 run_command、本机文件读写、外部 MCP 等一切越权调用）；
  * - 对用户自己在客户端里的任何其他日常对话，立即输出 `{}` 放手，100% 保持客户端原有权限策略。
@@ -62,14 +62,6 @@ export function isRegisteredCatConversation(conversationId, extraDataDirs = []) 
   if (!cid) return false;
   const dirs = [...extraDataDirs, ...getCandidateDataDirs()];
   for (const dir of dirs) {
-    const regFile = path.join(dir, 'state', 'client-ls-registry.json');
-    try {
-      if (fs.existsSync(regFile)) {
-        const reg = JSON.parse(fs.readFileSync(regFile, 'utf8'));
-        if (Array.isArray(reg?.conversationIds) && reg.conversationIds.includes(cid)) return true;
-      }
-    } catch {}
-
     const sessFile = path.join(dir, 'state', 'agy-sessions.json');
     try {
       if (fs.existsSync(sessFile)) {

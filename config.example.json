@@ -1,10 +1,11 @@
 {
   "backend": "agy-cli",
   "agy": {
-    "backendMode": "auto",
+    "backendMode": "agy-cli",
     "binaryPath": "",
+    "permissionMode": "default",
     "workspaceDir": "cat-workspace",
-    "model": "gemini-3.8-flash-medium",
+    "model": "",
     "effort": "medium",
     "turnTimeoutMs": 600000,
     "contextGuard": {
@@ -57,7 +58,7 @@
     "interceptNotify": true
   },
   "slang": {
-    "enabled": true,
+    "enabled": false,
     "extractMinMessages": 10,
     "extractCooldownMs": 300000,
     "inferenceThresholds": [
@@ -68,10 +69,10 @@
     "injectMax": 8,
     "learnerPreset": "qq-chat",
     "workspaceTitle": "QQ 黑话学习",
-    "autoResearch": true
+    "autoResearch": false
   },
   "social": {
-    "enabled": true,
+    "enabled": false,
     "maxReplyChars": 500,
     "mustReplyKeywords": [
       "小猫",
@@ -87,7 +88,7 @@
     "activeCheckMaxMs": 30000,
     "idleWindowMs": 360000,
     "idleRetryProbability": 0.3,
-    "proactiveEnabled": true,
+    "proactiveEnabled": false,
     "proactiveIdleThresholdMs": 1800000,
     "proactiveCheckMinMs": 2700000,
     "proactiveCheckMaxMs": 5400000,

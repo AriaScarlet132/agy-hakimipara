@@ -4217,7 +4217,7 @@ button:active:not(:disabled) {
   <div class="bg-decor" aria-hidden="true"><span class="liquid-orb-c"></span></div>
   <a class="skip-link" href="#mainContent">跳到主要内容</a>
   <aside class="sidebar" aria-label="控制台导航">
-    <a href="#overview" class="brand"><span class="brand-avatar-wrap"><img src="/author-avatar.jpg" alt="陆嘉静" class="brand-avatar"></span><span class="brand-text-wrap"><span class="brand-title-row"><span class="brand-title">AGY哈基米控制台</span><span class="brand-ver-pill" id="brandVerBadge">v1.0</span></span><small id="brandSubtitle">客户端内置引擎工作台</small></span></a>
+    <a href="#overview" class="brand"><span class="brand-avatar-wrap"><img src="/author-avatar.jpg" alt="陆嘉静" class="brand-avatar"></span><span class="brand-text-wrap"><span class="brand-title-row"><span class="brand-title">AGY哈基米控制台</span><span class="brand-ver-pill" id="brandVerBadge">CLI-only</span></span><small id="brandSubtitle">官方 AGY CLI 独立工作台</small></span></a>
     <div class="nav-label">工作空间</div>
     <nav id="mainNav">
       <button data-view="onboarding" class="nav-item"><span class="nav-icon" aria-hidden="true">🔌</span>机器人接入<span class="nav-note" id="navOnebotBadge">向导</span></button>
@@ -4346,18 +4346,16 @@ button:active:not(:disabled) {
         </section>
 
         <section id="section-onboarding-step3" data-page="onboarding" class="card span-all">
-          <h2 data-note="支持纯客户端免 CLI 运行，一键勾选群号与管理员"><span class="ob-step-pill">3</span>选择 AI 推理引擎、勾选白名单群聊与管理员 QQ</h2>
+          <h2 data-note="纯官方 agy CLI 独立运行，不依赖桌面客户端常驻"><span class="ob-step-pill">3</span>配置官方 agy CLI、勾选白名单群聊与管理员 QQ</h2>
           <div class="row" style="flex-wrap:wrap;gap:10px;margin-bottom:8px;align-items:center">
             <label for="obAgyBackendMode" style="flex:0 0 auto;margin:0">🧠 AI 推理引擎</label>
-            <select id="obAgyBackendMode" style="flex:1;min-width:250px;max-width:420px">
-              <option value="auto">⚡ 自动（优先使用客户端内置引擎 · 免装 CLI）</option>
-              <option value="client-ls">🖥️ 仅用反重力客户端内置引擎（纯客户端模式 · 无需 CLI）</option>
-              <option value="agy-cli">⌨️ 仅用独立 agy CLI 命令行引擎（关掉客户端也可后台运行）</option>
+            <select id="obAgyBackendMode" style="flex:1;min-width:250px;max-width:420px" disabled>
+              <option value="agy-cli">⌨️ 官方 agy CLI 命令行引擎（纯 CLI-only 模式）</option>
             </select>
-            <button type="button" class="small primary" id="obSaveAgyBinBtn">检测并保存引擎设置</button>
+            <button type="button" class="small primary" id="obSaveAgyBinBtn">检测并保存 CLI 设置</button>
             <span class="meta" id="obAgyBinStatus">检测中…</span>
           </div>
-          <div class="row" id="obCliPathRow" style="flex-wrap:wrap;gap:10px;margin-bottom:12px" hidden>
+          <div class="row" id="obCliPathRow" style="flex-wrap:wrap;gap:10px;margin-bottom:12px">
             <label for="obAgyBinInput" style="flex:0 0 auto;margin:0">agy CLI 可执行路径（可选）</label>
             <input type="text" id="obAgyBinInput" placeholder="留空自动探测本机 agy / agy.exe" style="flex:1;min-width:220px">
           </div>
@@ -5670,25 +5668,25 @@ button:active:not(:disabled) {
       </div>
       <div class="modal-overlay" id="updateModalOverlay">
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle" tabindex="-1">
-        <h3 id="updateModalTitle">🚀 插件版本与 GitHub 在线热更新</h3>
-        <div class="meta" style="margin-bottom:8px">一键从上游开源仓库拉取最新功能与修复补丁，自动刷新客户端 MCP 并平滑热重启桥接；<b>白名单、Token、角色卡与猫猫记忆保存在独立数据目录，100% 不会丢失。</b></div>
+        <h3 id="updateModalTitle">🔒 版本信息（CLI-only 分支已禁用在线自动更新）</h3>
+        <div class="meta" style="margin-bottom:8px">当前为独立维护的 <code>cli-only</code> 合规分支，已禁用一键覆盖上游更新以防改造代码被原版覆盖。如需同步上游，请使用 Git 手动拉取、审核并重跑合规与回归测试。</div>
         <div class="update-info-grid">
           <div class="update-info-box">
-            <h4>当前本机已装版本</h4>
+            <h4>当前固定分支与版本</h4>
             <div class="ver-main" id="updLocalVer">读取中…</div>
             <div class="meta" id="updLocalMeta">—</div>
           </div>
           <div class="update-info-box">
-            <h4>GitHub 远端最新版本</h4>
-            <div class="ver-main" id="updRemoteVer">未检查</div>
-            <div class="meta" id="updRemoteMeta">点击「检查更新」获取最新提交</div>
+            <h4>更新策略</h4>
+            <div class="ver-main" id="updRemoteVer">已锁定手动审计</div>
+            <div class="meta" id="updRemoteMeta">自动覆盖更新已关闭</div>
           </div>
         </div>
         <div class="meta" id="updDataDirHint" style="margin-bottom:10px"></div>
         <div class="meta" id="updStatusMsg" style="min-height:20px;margin-bottom:12px"></div>
         <div class="row" style="justify-content:flex-end;gap:10px">
-          <button id="updCheckBtn" type="button" class="small">🔄 检查更新</button>
-          <button id="updApplyBtn" type="button" class="primary">⬆ 立即在线更新并热重启</button>
+          <button id="updCheckBtn" type="button" class="small">ℹ️ 查看分支状态</button>
+          <button id="updApplyBtn" type="button" class="primary" disabled title="CLI-only 分支已禁用在线自动更新">🔒 在线自动更新已禁用</button>
           <button id="updCloseBtn" type="button" class="small">关闭</button>
         </div>
       </div>
@@ -6269,17 +6267,15 @@ function updateLiveActiveBadge(count) {
   }
 }
 
-function applyBackendBranding(status) {
-  const isAgy = (status?.backend || currentBackend) === 'agy-cli';
-  const useClientLs = isAgy && status?.agy?.backend === 'client-ls';
+function applyBackendBranding(_status) {
   const brandSub = document.getElementById('brandSubtitle');
   const bottomSub = document.getElementById('sidebarBottomSub');
   const metricLabel = document.getElementById('metricDshLabel');
   const dshTitle = document.getElementById('engineSectionTitle');
-  if (brandSub) brandSub.textContent = useClientLs ? 'By Bilibili 陆嘉静 · 内置引擎' : 'By Bilibili 陆嘉静 · AGY 引擎';
-  if (bottomSub) bottomSub.innerHTML = '<span class="local-dot"></span>' + (useClientLs ? 'QQ ↔ 客户端内置引擎' : 'QQ ↔ AGY 独立引擎');
-  if (metricLabel) metricLabel.textContent = useClientLs ? 'Antigravity 内置引擎' : 'AGY 推理引擎';
-  if (dshTitle) dshTitle.textContent = 'Antigravity 模型与思考强度';
+  if (brandSub) brandSub.textContent = '纯官方 AGY CLI 模式';
+  if (bottomSub) bottomSub.innerHTML = '<span class="local-dot"></span>QQ ↔ 官方 AGY CLI';
+  if (metricLabel) metricLabel.textContent = '官方 AGY CLI';
+  if (dshTitle) dshTitle.textContent = 'Antigravity CLI 模型与思考强度';
 }
 
 const MS_EFFORT_DEFS = [
@@ -6891,27 +6887,37 @@ async function refreshDshModel(force = false, opts = {}) {
     document.getElementById('dshProviderText').textContent = r.provider || (isAgy ? 'antigravity' : '-');
 
     const models = Array.isArray(r.models) ? r.models : [];
+    const modelsAvailable = r.modelsAvailable !== undefined ? Boolean(r.modelsAvailable) : (r.catalogSource === 'agy-cli' && models.length > 0);
     msAdvertisedEfforts = Array.isArray(r.options) && r.options.length ? r.options : ['low', 'medium', 'high', 'xhigh'];
     const normalizedEff = (!activeEffort || activeEffort === 'none') ? 'medium' : activeEffort;
     msSelectedEffort = normalizedEff;
     const normDef = MS_EFFORT_DEFS.find((d) => d.id === normalizedEff);
-    populateDshModelSelect(models, r.model);
+    populateDshModelSelect(models, modelsAvailable ? r.model : '');
     const matchedFam = msFamilies.find((f) => f.baseId === spActive.baseId);
-    document.getElementById('dshModelText').textContent = matchedFam?.cleanName || spActive.cleanName || r.model || '-';
+    document.getElementById('dshModelText').textContent = matchedFam?.cleanName || spActive.cleanName || r.model || 'CLI 默认';
     if (activeEffChip) {
       activeEffChip.textContent = `思考：${normDef ? normDef.title : normalizedEff}`;
     }
-    updateLiveModelChip(r.model || '', normalizedEff);
+    updateLiveModelChip(r.model || 'CLI 默认', normalizedEff);
 
-    const parts = [];
-    parts.push(`已聚合为 ${msFamilies.length} 款独立基座大模型（底层共 ${models.length} 个档位路由）`);
-    parts.push('切换后自动写入配置并热更新全部 QQ 会话，互不干扰客户端日常工作区');
-    document.getElementById('dshEffortNote').textContent = parts.join('；') + '。';
-    document.getElementById('dshEffortSideEffect').textContent = '';
-
-    if (!opts.keepMsg && msgEl) {
-      msgEl.textContent = force ? `✅ 已刷新模型库（${msFamilies.length} 款基座模型）` : '';
-      msgEl.className = force ? 'meta ok' : 'meta';
+    if (!modelsAvailable) {
+      const errDetail = r.modelsError || '未获取到官方 agy models 模型列表，请确认 agy CLI 已安装并登录';
+      document.getElementById('dshEffortNote').textContent = `⚠️ 官方 agy models 当前不可用：${errDetail}（不展示内置假名单）。`;
+      document.getElementById('dshEffortSideEffect').textContent = '';
+      if (!opts.keepMsg && msgEl) {
+        msgEl.textContent = `⚠️ 模型列表不可用：${errDetail}`;
+        msgEl.className = 'meta err';
+      }
+    } else {
+      const parts = [];
+      parts.push(`来自官方 agy models：已聚合为 ${msFamilies.length} 款独立基座大模型（底层共 ${models.length} 个档位路由）`);
+      parts.push('切换后自动写入配置并热更新全部 QQ 会话');
+      document.getElementById('dshEffortNote').textContent = parts.join('；') + '。';
+      document.getElementById('dshEffortSideEffect').textContent = '';
+      if (!opts.keepMsg && msgEl) {
+        msgEl.textContent = force ? `✅ 已从官方 agy models 刷新模型库（${msFamilies.length} 款基座模型）` : '';
+        msgEl.className = force ? 'meta ok' : 'meta';
+      }
     }
     if (isAgy && currentConsolePage === 'live' && !document.hidden && typeof ensureLiveStream === 'function') ensureLiveStream();
     return r;
@@ -6974,12 +6980,15 @@ async function refreshSessions() {
         : (isP ? '<span class="pill b">私聊</span>' : '<span class="pill g">群</span>');
       const ownerTag = x.owner ? ' <span class="pill r">管理员</span>' : '';
       const ctx = x.context || {};
-      const tok = Number(ctx.lastPromptTokens) || 0;
+      const tokKnown = ctx.lastPromptTokens !== null && ctx.lastPromptTokens !== undefined && ctx.usageStatus !== 'unknown';
+      const tok = tokKnown ? (Number(ctx.lastPromptTokens) || 0) : 0;
       const maxTok = Number(cg.maxContextTokens) || 80000;
-      const overTok = maxTok > 0 && tok >= maxTok;
-      const warnTok = !overTok && maxTok > 0 && tok >= maxTok * 0.75;
-      const tokPillClass = overTok ? 'r' : (warnTok ? 'y' : (tok > 0 ? 'g' : 'b'));
-      const tokBadge = `<span class="pill ${tokPillClass}">${esc(fmtCtxTokens(tok))} / ${esc(fmtCtxTokens(maxTok))}${overTok ? ' ⚠️超长' : ''}</span>`;
+      const overTok = tokKnown && maxTok > 0 && tok >= maxTok;
+      const warnTok = tokKnown && !overTok && maxTok > 0 && tok >= maxTok * 0.75;
+      const tokPillClass = overTok ? 'r' : (warnTok ? 'y' : (tokKnown && tok > 0 ? 'g' : 'b'));
+      const tokBadge = tokKnown
+        ? `<span class="pill ${tokPillClass}">${esc(fmtCtxTokens(tok))} / ${esc(fmtCtxTokens(maxTok))}${overTok ? ' ⚠️超长' : ''}</span>`
+        : `<span class="pill b">未知 / ${esc(fmtCtxTokens(maxTok))}</span>`;
       const turnsInfo = `第 ${Number(ctx.convTurns) || 0}/${Number(cg.maxTurnsPerConv) || 25} 轮`
         + (ctx.rotationCount ? ` · <span class="meta ok">已瘦身 ${Number(ctx.rotationCount)} 次</span>` : '');
       html += `<tr><td><strong>${esc(x.key)}</strong>${ownerTag}<div class="meta" style="font-size:11px"><code>${esc(x.sessionId)}</code></div></td><td>${tokBadge}</td><td>${turnsInfo}</td><td>${type}</td><td style="white-space:nowrap"><button class="small primary" data-compact-key="${esc(x.key)}" title="归档旧长上下文，保留猫猫记忆、角色卡与近期前情">🧹 无损瘦身</button> <button class="small" data-reset-key="${esc(x.key)}">重置</button></td></tr>`;
@@ -8805,33 +8814,39 @@ function updateOverview(status, modeLabel) {
   const ready = status.dshReady !== undefined ? Boolean(status.dshReady) : Boolean(status.dshConnected);
   if (isAgy) {
     const agy = status.agy || {};
-    const useClientLs = agy.backend === 'client-ls';
-    const agyReady = agy.engineReady !== undefined
-      ? Boolean(agy.engineReady)
-      : (useClientLs ? Boolean(agy.clientLsConnected) : (agy.binaryExists !== undefined ? Boolean(agy.binaryExists) : ready));
+    const agyInstalled = agy.binaryExists !== undefined ? Boolean(agy.binaryExists) : ready;
+    const agyAvailable = agy.cliAvailable !== undefined ? Boolean(agy.cliAvailable) : agyInstalled;
+    const agyReady = agy.engineReady !== undefined ? Boolean(agy.engineReady) : (agyInstalled && agyAvailable);
     const activeTurns = Number.isFinite(Number(agy.activeTurns)) ? Number(agy.activeTurns) : currentActiveTurns;
     updateLiveActiveBadge(activeTurns);
     if (agy.defaultModel) updateLiveModelChip(agy.defaultModel, agy.defaultEffort);
-    if (!agyReady) {
-      connection.textContent = useClientLs ? '客户端引擎未连接' : 'AGY CLI 未就绪';
+    if (!agyInstalled) {
+      connection.textContent = 'AGY CLI 未安装';
       connection.className = 'status-badge offline';
-      metricDsh.textContent = '未就绪';
+      metricDsh.textContent = '未安装';
       metricDsh.className = 'err';
-      metricDshHint.textContent = useClientLs
-        ? '请保持 Google Antigravity 客户端窗口开启，或在接入页切换引擎'
-        : '未检测到 agy CLI，推荐在「机器人接入」页切换为客户端内置引擎';
+      metricDshHint.textContent = `未检测到官方 agy CLI (${agy.binaryPath || 'agy'})，已安全停止不回退`;
+    } else if (!agyReady) {
+      connection.textContent = 'AGY CLI 不可用';
+      connection.className = 'status-badge offline';
+      metricDsh.textContent = agy.lastCliErrorCode || '不可用';
+      metricDsh.className = 'err';
+      metricDshHint.textContent = agy.lastCliError || '请检查官方 agy CLI 登录状态或额度';
     } else if (activeTurns > 0) {
-      connection.textContent = `${useClientLs ? '客户端引擎' : 'AGY CLI'} 思考中 (${activeTurns})`;
+      connection.textContent = `AGY CLI 执行中 (${activeTurns})`;
       connection.className = 'status-badge online';
-      metricDsh.textContent = `思考中 (${activeTurns})`;
+      metricDsh.textContent = `执行中 (${activeTurns})`;
       metricDsh.className = 'ok';
-      metricDshHint.textContent = `${agy.defaultModel || currentLiveModel || 'Antigravity'} · ${activeTurns} 个活跃回合`;
+      metricDshHint.textContent = `${agy.defaultModel || currentLiveModel || 'CLI 默认'} · ${activeTurns} 个活跃回合`;
     } else {
-      connection.textContent = useClientLs ? '客户端引擎就绪' : 'AGY CLI (Ultra) 就绪';
+      const lastResultText = agy.lastTurnStatus?.status
+        ? `最近结果: ${agy.lastTurnStatus.status}${agy.lastTurnStatus.errorCode ? ' (' + agy.lastTurnStatus.errorCode + ')' : ''}`
+        : '独立 CLI 就绪';
+      connection.textContent = 'AGY CLI 就绪';
       connection.className = 'status-badge online';
-      metricDsh.textContent = useClientLs ? '内置引擎就绪' : 'AGY CLI 就绪';
+      metricDsh.textContent = 'AGY CLI 就绪';
       metricDsh.className = 'ok';
-      metricDshHint.textContent = `${agy.defaultModel || currentLiveModel || 'Antigravity'} · ${useClientLs ? '免 CLI 直连' : '随时响应'}`;
+      metricDshHint.textContent = `${agy.defaultModel || currentLiveModel || 'CLI 默认'} · ${lastResultText}`;
     }
     if (currentConsolePage === 'live' && !document.hidden && typeof ensureLiveStream === 'function') ensureLiveStream();
   } else {
@@ -10420,10 +10435,9 @@ async function loadOnboardingConfig() {
 
       if (r.agy) {
         const modeSel = document.getElementById('obAgyBackendMode');
-        const bMode = r.agy.backendMode || 'auto';
-        if (modeSel) modeSel.value = bMode;
+        if (modeSel) modeSel.value = 'agy-cli';
         const cliRow = document.getElementById('obCliPathRow');
-        if (cliRow) cliRow.hidden = bMode !== 'agy-cli';
+        if (cliRow) cliRow.hidden = false;
         document.getElementById('obAgyBinInput').value = r.agy.binaryPath || '';
         renderAgyEngineBadge(r.agy);
       }
@@ -10604,30 +10618,25 @@ document.getElementById('obSaveConnectBtn').addEventListener('click', async func
 function renderAgyEngineBadge(agyInfo) {
   const statusEl = document.getElementById('obAgyBinStatus');
   if (!statusEl || !agyInfo) return;
-  const mode = agyInfo.backendMode || 'auto';
-  if (mode === 'client-ls' || (mode === 'auto' && agyInfo.clientLsConnected)) {
-    if (agyInfo.clientLsConnected) {
-      statusEl.textContent = `✅ 客户端内置引擎已就绪 (${agyInfo.clientLsAddress || '本地连接'}) · 无需安装 CLI`;
-      statusEl.className = 'meta ok';
-    } else {
-      statusEl.textContent = '⚠️ 未检测到运行中的反重力客户端窗口，请保持客户端开启';
-      statusEl.className = 'meta err';
-    }
+  if (!agyInfo.binaryExists) {
+    statusEl.textContent = `❌ 未检测到官方 agy CLI (${agyInfo.resolvedBinaryPath || agyInfo.binaryPath || 'agy'}) · 已禁止内部回退`;
+    statusEl.className = 'meta err';
     return;
   }
-  statusEl.textContent = agyInfo.binaryExists
-    ? `✅ agy CLI 已就绪 (${agyInfo.resolvedBinaryPath || agyInfo.binaryPath})`
-    : `⚠️ 未检测到 agy CLI（推荐切换为「使用客户端内置引擎 · 免装 CLI」）`;
-  statusEl.className = agyInfo.binaryExists ? 'meta ok' : 'meta err';
+  if (agyInfo.cliAvailable === false || agyInfo.lastCliErrorCode === 'auth_required' || agyInfo.lastCliErrorCode === 'quota_exhausted') {
+    statusEl.textContent = `⚠️ agy CLI 已安装但不可用：${agyInfo.lastCliError || agyInfo.lastCliErrorCode}`;
+    statusEl.className = 'meta err';
+    return;
+  }
+  const lastRes = agyInfo.lastTurnStatus?.status ? ` · 最近执行: ${agyInfo.lastTurnStatus.status}` : '';
+  statusEl.textContent = `✅ 官方 agy CLI 已就绪 (${agyInfo.resolvedBinaryPath || agyInfo.binaryPath})${lastRes}`;
+  statusEl.className = 'meta ok';
 }
 
 document.getElementById('obAgyBackendMode').addEventListener('change', function () {
+  this.value = 'agy-cli';
   const cliRow = document.getElementById('obCliPathRow');
-  if (cliRow) {
-    const show = this.value === 'agy-cli';
-    cliRow.hidden = !show;
-    if (show && typeof window.animateSubPanel === 'function') window.animateSubPanel(cliRow);
-  }
+  if (cliRow) cliRow.hidden = false;
 });
 
 document.getElementById('obSaveAgyBinBtn').addEventListener('click', async function () {
@@ -10996,48 +11005,29 @@ document.getElementById('openExternalBrowser').addEventListener('click', async f
   async function runUpdateCheck({ silent = false } = {}) {
     if (!silent) {
       checkBtn.disabled = true;
-      statusMsgEl.textContent = '⏳ 正在连接 GitHub 检查最新版本…';
+      statusMsgEl.textContent = '⏳ 正在读取本地固定分支与版本信息…';
       statusMsgEl.className = 'meta';
     }
     try {
       const r = await api('/api/system/update-check');
-      if (!r || !r.ok) throw new Error(r?.error || '检查更新失败');
+      if (!r || !r.ok) throw new Error(r?.error || '读取版本信息失败');
       renderLocalInfo(r.local);
-      const rem = r.remote || {};
-      const remDisp = rem.displayVersion || fmtVer(rem.version);
-      const locDisp = r.local?.displayVersion || fmtVer(r.local?.version);
-      remoteVerEl.textContent = `v${remDisp}${rem.shortSha ? ' · ' + rem.shortSha : ''}`;
-      const remBits = [];
-      if (rem.commitMessage) remBits.push(rem.commitMessage);
-      if (rem.commitDate) remBits.push(new Date(rem.commitDate).toLocaleString('zh-CN', { hour12: false }));
-      remoteMetaEl.textContent = remBits.join(' ｜ ') || rem.repo || '';
-
-      if (r.hasUpdate) {
-        openBtn.classList.add('has-update');
-        badgeDot.hidden = false;
-        btnLabel.textContent = r.versionBump ? `⬆ 发现新版 v${remDisp}` : `⬆ 发现更新 v${remDisp}`;
-        applyBtn.textContent = `🚀 立即升级至 v${remDisp} 并热重启`;
-        if (!silent) {
-          statusMsgEl.textContent = r.versionBump
-            ? `🔔 发现新版本 v${remDisp}：${rem.commitMessage || '点击右侧按钮即可一键无损升级'}`
-            : `🔔 发现 v${remDisp} 新补丁 (${rem.shortSha || ''})：${rem.commitMessage || '点击右侧按钮即可一键无损升级'}`;
-          statusMsgEl.className = 'meta ok';
-        }
-      } else {
-        openBtn.classList.remove('has-update');
-        badgeDot.hidden = true;
-        btnLabel.textContent = `⬆ v${locDisp}`;
-        applyBtn.textContent = '🔄 强制从 GitHub 覆盖重装';
-        if (!silent) {
-          statusMsgEl.textContent = r.aheadOfRemote
-            ? `✨ 当前本机版本 (v${locDisp}) 领先于 GitHub 远端（本地新提交尚未推送）`
-            : `✅ 当前 v${locDisp} 已是 GitHub 最新版本！`;
-          statusMsgEl.className = 'meta ok';
-        }
+      remoteVerEl.textContent = `固定分支 ${r.pinnedBranch || 'cli-only'}`;
+      remoteMetaEl.textContent = r.upstreamBaseCommit
+        ? `上游基线 ${r.upstreamRepo || 'upstream'} @ ${String(r.upstreamBaseCommit).slice(0, 7)}`
+        : '在线覆盖更新已禁用';
+      openBtn.classList.remove('has-update');
+      badgeDot.hidden = true;
+      btnLabel.textContent = `🔒 ${r.local?.displayVersion || fmtVer(r.local?.version)}`;
+      applyBtn.disabled = true;
+      applyBtn.textContent = '🔒 在线自动更新已禁用';
+      if (!silent) {
+        statusMsgEl.textContent = r.message || '当前 CLI-only 分支已禁用在线自动更新，请通过 Git 审核后手动合并。';
+        statusMsgEl.className = 'meta';
       }
     } catch (err) {
       if (!silent) {
-        statusMsgEl.textContent = '❌ 检查失败：' + (err?.message ?? err);
+        statusMsgEl.textContent = '❌ 读取失败：' + (err?.message ?? err);
         statusMsgEl.className = 'meta err';
       }
     } finally {
@@ -11064,50 +11054,17 @@ document.getElementById('openExternalBrowser').addEventListener('click', async f
   checkBtn.addEventListener('click', () => void runUpdateCheck({ silent: false }));
 
   applyBtn.addEventListener('click', async () => {
-    applyBtn.disabled = true;
-    checkBtn.disabled = true;
-    statusMsgEl.textContent = '⏳ 正在从 GitHub 下载最新代码、校验完整性并同步插件目录（约需 5~25 秒，请勿关闭）…';
-    statusMsgEl.className = 'meta';
-    try {
-      const r = await api('/api/system/update-apply', 'POST', { restart: true });
-      if (!r || !r.ok) throw new Error(r?.error || '在线更新失败');
-      statusMsgEl.textContent = `🎉 已更新至 v${r.current?.version || '1.0.0'} (${r.current?.shortSha || ''})！正在等待后台桥接平滑热重启（约 3~5 秒）…`;
-      statusMsgEl.className = 'meta ok';
-
-      // 等待子进程退出并由守护器拉起新版桥接后自动刷新
-      for (let i = 0; i < 15; i += 1) {
-        await new Promise((res) => setTimeout(res, 1200));
-        try {
-          const verRes = await api('/api/system/version');
-          if (verRes?.ok && verRes.local) {
-            renderLocalInfo(verRes.local);
-            openBtn.classList.remove('has-update');
-            badgeDot.hidden = true;
-            btnLabel.textContent = `⬆ v${verRes.local.version}${verRes.local.shortSha ? ' (' + verRes.local.shortSha + ')' : ''}`;
-            statusMsgEl.textContent = `✅ 热重启完成！当前已运行最新版 v${verRes.local.version} (${verRes.local.shortSha || ''})。`;
-            showConsoleToast('🎉 插件已完成在线热更新！');
-            await refresh();
-            break;
-          }
-        } catch {}
-      }
-    } catch (err) {
-      statusMsgEl.textContent = '❌ 更新失败：' + (err?.message ?? err);
-      statusMsgEl.className = 'meta err';
-    } finally {
-      applyBtn.disabled = false;
-      checkBtn.disabled = false;
-    }
+    statusMsgEl.textContent = '🔒 CLI-only 分支已禁用未经审核的在线自动更新，请使用 Git 手动拉取、审计并重跑测试。';
+    statusMsgEl.className = 'meta err';
   });
 
-  // 控制台加载 2.5 秒后先展示本地版本，再静默检查一次远端是否有新提交
+  // 控制台加载后仅展示本地版本，不自动请求上游 GitHub
   setTimeout(async () => {
     try {
       const st = await api('/api/status');
       if (st?.pluginVersion) renderLocalInfo(st.pluginVersion, st.dataDir);
     } catch {}
-    void runUpdateCheck({ silent: true });
-  }, 2500);
+  }, 1500);
 })();
 
 // 按钮点击跳转绑定（包含新插入的向导按钮）
