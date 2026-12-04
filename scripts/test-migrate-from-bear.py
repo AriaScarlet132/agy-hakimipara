@@ -17,6 +17,15 @@ browser_spec.loader.exec_module(browser_worker)
 
 
 class MigrationTest(unittest.TestCase):
+    def test_make_role_softens_idle_metaphor_without_extra_ban_rule(self):
+        bear_persona = Path(__file__).resolve().parents[2] / "buouxiong-qqbot" / "bear-agent" / "bear_agent" / "persona.py"
+        if not bear_persona.exists():
+            self.skipTest("Sibling buouxiong-qqbot repo not present")
+        role = migrate.make_role(bear_persona, [{"id": 1, "text": "测试规则"}])
+        self.assertIn("平时偏慵懒随性、不爱凑热闹的电波系极客少女", role)
+        self.assertNotIn("挂机", role)
+        self.assertIn("不主动播报“正在切采样/调合成器/喝红茶”来硬凹人设", role)
+
     def test_proxy_accepts_only_loopback_config_and_rejects_private_connect_target(self):
         self.assertEqual(browser_worker.parse_proxy("http://127.0.0.1:8080"), ("127.0.0.1", 8080))
         with self.assertRaises(ValueError):

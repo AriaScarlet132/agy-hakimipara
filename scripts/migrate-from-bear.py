@@ -16,6 +16,7 @@ POLICY_VERSION = "bear-user-20261111.1"
 
 # Keep CORE verbatim apart from the following explicit protocol substitutions.
 CORE_PROTOCOL = (
+    ("平时像窝在数据流角落里挂机偷懒的电波系极客少女", "平时偏慵懒随性、不爱凑热闹的电波系极客少女"),
     ("结合 \x60recent_dialogue\x60（近期完整对话脉络）、\x60companion_context\x60（关系印象、共同话题、相关记忆、日记、待跟进事项）", "结合近期完整对话、关系印象、共同话题、相关记忆、日记与待跟进事项"),
     ("先用 \x60history_read\x60 或 \x60memory_search\x60 核对", "先查当前会话的历史或记忆核对"),
     ("短气泡连发（text + followups）", "短气泡连发"),
