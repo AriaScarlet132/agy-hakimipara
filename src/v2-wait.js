@@ -25,3 +25,41 @@ export const UNFINISHED_PROMPT_REPLIES = ['什么', '啥', '你说啊', '然后�
 // 建议的“结束前再等一轮”的等待时长范围（毫秒）。
 export const END_ROUND_WAIT_MIN_MS = 5 * 60 * 1000;
 export const END_ROUND_WAIT_MAX_MS = 10 * 60 * 1000;
+
+// MCP 发送类工具名匹配：兼容 DSH 双下划线（mcp__onebot__qq_...）与 agy CLI 单下划线/插件前缀
+// （mcp_qq-cat-runtime_onebot_qq_... / mcp_agy-hakimipara_onebot_qq_... / mcp_onebot_qq_... / 裸名）。
+const SEND_TOOL_RE = /^(?:mcp_{1,2}(?:(?:qq-cat-runtime|agy-hakimipara)_)?(?:onebot|onebot-safe)_{1,2})?qq_(?:send_group_message|send_private_message|reply|send_burst|send_message|send_poke|send_sticker|send_voice|send_self_image|send_generated_image|codex_generate_image)$|^(?:mcp_{1,2}(?:(?:qq-cat-runtime|agy-hakimipara)_)?bear-tools_{1,2})?bear_tts_send$/;
+
+export function isSendToolName(name) {
+  return SEND_TOOL_RE.test(String(name ?? '').trim());
+}
+
+// reserved2 回合结束时模型写给后台看的内部收尾/状态汇报文本，绝不应被私聊兜底转发到 QQ。
+const V2_INTERNAL_SUMMARY_PREFIX_RE = /^(?:已收尾|进入潜水|已完成沉睡前观察|无新增未读|无未读消息|已确认潜水|已确认唤醒配置|已更新唤醒配置|已重置唤醒配置|已标记已读|本轮无需回复|本次无需回复|已结束本轮)/;
+const V2_INTERNAL_SUMMARY_TOKEN_RE = /(?:\breadThroughSeq\b|\bpreSleepWait(?:Satisfied|Observed)?\b|\bwakeConfig\b|\bqq_(?:mark_read|set_wake_config|wait_for_messages|get_unread_messages)\b|沉睡前观察|潜水唤醒配置|下一次唤醒配置|无新增未读消息)/;
+
+export function looksLikeV2InternalSummary(text) {
+  const s = String(text ?? '').trim();
+  if (!s) return false;
+  return V2_INTERNAL_SUMMARY_PREFIX_RE.test(s) || V2_INTERNAL_SUMMARY_TOKEN_RE.test(s);
+}
+
+/**
+ * reserved2 私聊文本兜底判定：仅在私聊回合里既没调任何发送工具/桥接发送接口、
+ * 也没做 mark_read / set_wake_config 收尾、且输出不是内部收尾汇报语时，才允许兜底转发。
+ * 返回空串表示不转发；否则返回清理后的可发送文本。
+ */
+export function shouldFallbackPrivateV2Reply({
+  key,
+  text,
+  sendToolSucceeded = false,
+  sentViaBridgeInTurn = false,
+  hadExplicitMarkRead = false,
+  hadWakeConfigUpdated = false
+} = {}) {
+  if (!String(key ?? '').startsWith('private:')) return '';
+  if (sendToolSucceeded || sentViaBridgeInTurn || hadExplicitMarkRead || hadWakeConfigUpdated) return '';
+  const cleaned = String(text ?? '').replace(/^\[abuse\|gpt\]\s*/i, '').trim();
+  if (!cleaned || looksLikeV2InternalSummary(cleaned)) return '';
+  return cleaned;
+}

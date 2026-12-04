@@ -20,7 +20,7 @@ import { createSharedMemoryStore, normalizeSharedMemoryConfig } from './shared-m
 import { checkPluginUpdate, getInstalledPluginDir, getLocalVersionInfo } from './self-updater.js';
 import { mdToPlain, splitForQQ, truncateText, truncateTextTail } from './md-to-plain.js';
 import { SENSITIVE_RE } from './sensitive.js';
-import { looksLikeUnfinished } from './v2-wait.js';
+import { looksLikeUnfinished, isSendToolName, shouldFallbackPrivateV2Reply } from './v2-wait.js';
 import { createReplyDecider, eligible, evidence, MODES as REPLY_DECIDER_MODES, OpenAIDecisions, ordinaryMessage } from './reply-decider.js';
 import { compactModelMessage, describeAge, sanitizeUntrustedText } from './qq-model-view.js';
 import { safeFetchBuffer, looksLikeImageBuffer } from './safe-fetch.js';
@@ -498,12 +498,7 @@ function isSilentMarker(text) {
   return /^\s*\[SILENT\]\s*$/i.test(String(text ?? '').trim());
 }
 
-// DSH MCP 发送类工具：一旦 AI 在回合里调用过这些工具，说明消息已经由工具发出，
-// 桥接应跳过该回合的自动转发，避免“工具发一条 + 自动转发一条”的重复。
-const SEND_TOOL_RE = /^mcp__(?:onebot|onebot-safe)__qq_(send_group_message|send_private_message|reply|send_burst|send_message|send_sticker|send_self_image|send_generated_image|codex_generate_image)$/;
-function isSendToolName(name) {
-  return SEND_TOOL_RE.test(String(name ?? ''));
-}
+// 发送类 MCP 工具名判定已统一提取至 ./v2-wait.js（isSendToolName），兼容 DSH 与 agy CLI 前缀。
 
 // 分句规则提示：真人聊天不会主动用空格，因此空格被桥接当作“分条信号”。
 // 中英文/数字之间的空格同样会分条，所以不想分条就不要加空格。
@@ -2327,6 +2322,14 @@ async function main() {
     });
     rememberSendChain(key, sendChain);
     const data = await sendResult;
+    if (currentMode === 'reserved2') {
+      const st = getSocialV2State(key);
+      const now = Date.now();
+      st.lastAiReplyAt = now;
+      st.lastActionAt = now;
+      st.wakeConfig.noActionCount = 0;
+      saveSocialV2State();
+    }
     return { messageId: data?.message_id ?? null };
   }
 
@@ -2442,7 +2445,15 @@ async function main() {
     });
     rememberSendChain(key, sendChain);
     const data = await sendResult;
-    genImageSendTimes.set(key, [...recent, Date.now()]);
+    const sentAt = Date.now();
+    genImageSendTimes.set(key, [...recent, sentAt]);
+    if (currentMode === 'reserved2') {
+      const st = getSocialV2State(key);
+      st.lastAiReplyAt = sentAt;
+      st.lastActionAt = sentAt;
+      st.wakeConfig.noActionCount = 0;
+      saveSocialV2State();
+    }
     return { messageId: data?.message_id ?? null };
   }
 
@@ -15041,9 +15052,9 @@ async function main() {
               // 则累计 noActionCount；达到阈值后自动重置 WakeConfig，避免 AI 卡死。
               const silentQueueNow = social.silentTurns.get(frame.sessionId) ?? [];
               const isSilentTurn = silentQueueNow.length > 0;
+              const turnStart = v2TurnStartAt.get(frame.sessionId) ?? 0;
               if (currentMode === 'reserved2' && key && !isSilentTurn) {
                 const st = getSocialV2State(key);
-                const turnStart = v2TurnStartAt.get(frame.sessionId) ?? 0;
                 const sendToolHit = sendToolSucceededSessions.has(frame.sessionId);
                 // turn/start 丢了（重连后由快照补发的回合）就无从判断「这一轮有没有行动」：
                 // 此时记 miss 会冤枉 AI，连续 3 次就把 AI 自己设的唤醒配置重置成默认值。
@@ -15070,6 +15081,8 @@ async function main() {
               collectors.delete(frame.sessionId);
               turnLeaseNoted.delete(frame.sessionId);
               const sendToolSucceeded = sendToolSucceededSessions.has(frame.sessionId);
+              const sentViaBridgeInTurn = currentMode === 'reserved2' && !!key && turnStart > 0
+                && (getSocialV2State(key).lastAiReplyAt ?? 0) >= turnStart;
               sendToolSucceededSessions.delete(frame.sessionId);
               pendingSendToolCalls.delete(frame.sessionId);
               toolCallNames.delete(frame.sessionId);
@@ -15091,6 +15104,7 @@ async function main() {
               // reserved2 防遗忘：每次唤醒回合结束时，若 AI 没有调用 qq_set_wake_config 设置下一次唤醒条件，
               // 则发送提醒；连续未设置达到上限后重置为默认唤醒配置。静默/后台提醒回合已在上方 continue，不触发。
               const hadExplicitMarkRead = markReadCalledKeys.has(key);
+              const hadWakeConfigUpdated = wakeConfigUpdatedKeys.has(key);
               if (pendingWakeKeys.has(key)) {
                 pendingWakeKeys.delete(key);
                 disarmPendingWakeLease(key);
@@ -15163,8 +15177,8 @@ async function main() {
                   }
                   continue;
                 }
-                // 本回合已经通过 MCP 发送工具成功发出消息：跳过自动转发，避免重复发送。
-                if (sendToolSucceeded) {
+                // 本回合已经通过 MCP 发送工具或桥接发送接口成功发出消息：跳过自动转发，避免重复发送或把收尾汇报发到 QQ。
+                if (sendToolSucceeded || sentViaBridgeInTurn) {
                   log(`工具已发送消息，跳过自动转发 (${key})`);
                   if (isFarewell) {
                     const st = socialState(key);
@@ -15245,8 +15259,15 @@ async function main() {
                     }
                   }
                 } else if (currentMode === 'reserved2') {
-                  const cleanedPrivate = plain.replace(/^\[abuse\|gpt\]\s*/i, '').trim();
-                  if (key.startsWith('private:') && !hadExplicitMarkRead && cleanedPrivate && !/^(?:已收尾|进入潜水)/.test(cleanedPrivate)) {
+                  const cleanedPrivate = shouldFallbackPrivateV2Reply({
+                    key,
+                    text: plain,
+                    sendToolSucceeded,
+                    sentViaBridgeInTurn,
+                    hadExplicitMarkRead,
+                    hadWakeConfigUpdated
+                  });
+                  if (cleanedPrivate) {
                     if (!shouldBlockSilentReply(key)) {
                       log(`[reserved2] 私聊未调发送工具，自动兜底转发文本回复 (${key}) ${cleanedPrivate.length} 字`);
                       appendActivity(`${key} [reserved2] 私聊兜底回复：${cleanedPrivate.slice(0, 80)}${cleanedPrivate.length > 80 ? '…' : ''}`);
