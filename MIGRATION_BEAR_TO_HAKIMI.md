@@ -87,7 +87,7 @@ HAKIMI☆PARA 将提示词明确拆分为两层：
    - `"mcp(qq-cat-runtime_bear-tools/*)"`
 5. **`cat-workspace/AGENTS.md`**：补充 `bear-tools` 各工具的使用时机与安全约束。
 
-### 3.2 批次 1（优先实施：外号本 + 交互式网页浏览 + 定时/整点提醒）
+### 3.2 批次 1（优先实施：外号本 + 交互式网页浏览 + 定时/整点提醒 + OpenAI Decisions API 门控）
 
 #### (1) 群外号本工具
 - **工具清单**：
@@ -116,6 +116,30 @@ HAKIMI☆PARA 将提示词明确拆分为两层：
   - 数据持久化于 `$env:QQ_CAT_DATA_DIR\state\bear-followups.json`；
   - 在 `src/bridge.js` 中增加每 30 秒检查一次到期项的轻量调度器（仅在 OneBot 已连接且目标 `scope` 在白名单内时触发；首期默认仅对主人私聊 `private:<ownerQQ>` 生效）；
   - 发送前先落盘标记触发状态防重启重发；若发生发送异常则记录失败状态、不无限重试刷屏。
+
+#### (4) OpenAI Decisions API 群聊前置回复门控（`src/reply-decider.js`）
+1:1 保留布偶熊 `bear-agent/bear_agent/reply_decider.py` 的群聊前置过滤机制，接入 HAKIMI☆PARA 群消息唤醒链路（唤醒主模型前执行，**独立于 `agy` CLI，不走 MCP**）：
+- **协议与参数（严格对齐原实现）**：
+  - 接口：`POST https://api.openai.com/v1/decisions`（`redirect: 'error'`，超时 `5000ms`）；
+  - 模型：`gpt-6-luna`；
+  - 阈值：`REPLY_AT_OR_ABOVE = 0.85`；
+  - 模式：`off` | `shadow` | `active`（持久化在 `$env:QQ_CAT_DATA_DIR\state\reply-decider.json`，默认 `off`，支持通过带 `consoleToken` 鉴权的 `GET/POST /api/reply-decider` 实时热切换）；
+  - 凭据来源：在独立 `config.json` 配置 `replyDecider.apiKeyFile`（可只读指向部署机已有的 `openai-api-key.local.txt`）或环境变量 `OPENAI_API_KEY`，凭据绝不进入日志或控制台回显；
+  - 请求体结构：
+    ```json
+    {
+      "model": "gpt-6-luna",
+      "input": [{ "type": "message", "role": "user", "content": [{ "type": "input_json", "data": { "earlier": [], "latest": [] } }] }],
+      "questions": [{ "type": "predicate", "name": "should_reply", "instructions": "<原 reply_decider.py 的布偶熊 QUESTION 文案>" }]
+    }
+    ```
+  - 响应严格校验：`data.model === 'gpt-6-luna'`、单条 `type === 'predicate' && name === 'should_reply'`、`0 <= probability <= 1`。
+- **隐私、准入与竞态护栏**：
+  - **准入条件（`eligible`）**：仅对 `group:*` 的普通纯文本闲聊生效；私聊（`private:*`）、`@提及`、引用回复、含图片/表情/转发等非纯文本段、含链接（`http://`/`https://`/`b23.tv`/`bilibili.com`）、单条 > 600 字、单批 > 12 条或通知/拍一拍事件一律跳过门控走原链路；
+  - **匿名化窗口（`evidence`）**：仅传同群最近 10 条上文（单条截断 240 字）+ 本批最新消息（截断 600 字），所有发言人替换为 `"布偶熊"` / `"成员1"` / `"成员2"`，**绝不发送真实 QQ 号**；
+  - **防过期判定（stale check）**：等待 API 返回期间若同群收到更新消息或 `mode` 被切换，则判定为 `stale` 放弃拦截，不吞掉新消息；
+  - **模式语义**：`shadow` 只记录审计日志（`probability` / `usage` / `elapsedMs` / `would_silence`）不拦截；`active` 下若 `probability < 0.85` 或 API 报错则静默跳过本次主模型唤醒并正常推进已读游标；
+  - **合规边界提醒**：在 `closed-agent` 仅主人私聊期间该门控自动跳过；未来如需开放多人 QQ 群聊并启用此门控，主对话后端请按服务条款另配允许群聊共享的正式 API 后端。
 
 ### 3.3 批次 2（紧接批次 1：日记/全量记忆检索 + 本地克隆音色 TTS 语音）
 
@@ -160,6 +184,7 @@ HAKIMI☆PARA 将提示词明确拆分为两层：
      - 查/写/删一条测试外号（并验证跨群 scope 被拒）；
      - 发一个公开互动网页/问卷链接，验证 `bear_web_browse` 完成 `open -> read -> click` 且结束后无残留浏览器进程；
      - 设一个 2 分钟后的测试提醒，验证保存、到点推送及重启不重复；
+     - 验证 `/api/reply-decider` 鉴权与 `off`/`shadow`/`active` 切换，并用离线单测验证 `eligible` / `evidence`（不含 QQ 号）/ 0.85 阈值 / `stale` 防过期拦截逻辑。
    - **批次 2 工具核验**：验证 `bear_journal_write/search/read`、`bear_memory_search` 及 `bear_tts_send` 克隆音色语音正常；
    - **安全守卫复核**：故意诱导执行 `whoami` 或读本机文件，确认仍被 `settings.json` + `guard-hook.mjs` 双重拦截。
 4. **最后一步：单独向主人索取固定立绘**：
