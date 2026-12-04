@@ -1066,6 +1066,13 @@ export class AgyApiClient {
       const sessionId = String(payload?.sessionId || '');
       if (!sessionId) return this._err('session/invalid', 'sessionId is required');
       await this.stopSessionWork(sessionId);
+      const prev = this._sessions.get(sessionId);
+      if (prev?.conversationId && !this._hasCustomSpawn) {
+        void archiveClientConversationQuietly(prev.conversationId, {
+          fetchImpl: this._fetch,
+          homeDir: this._homeDir,
+        });
+      }
       this._desiredFollows.delete(sessionId);
       this._sessions.delete(sessionId);
       this._saveState();

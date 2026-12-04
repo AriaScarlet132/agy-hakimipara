@@ -647,17 +647,28 @@ export function createBiliClient({
     return j;
   }
 
+  function clearStateCacheOnAccountChange() {
+    navCache = { at: 0, mid: '', data: null };
+    metaCache.clear();
+    try { if (fs.existsSync(cursorFile())) fs.unlinkSync(cursorFile()); } catch {}
+  }
+
   async function verifyAndPersistCredentials(rawInput, { signal } = {}) {
     const task = writeTail.then(async () => {
+      const prevMid = loadStoredCred()?.mid || '';
       const parsed = parseBiliCookieInput(rawInput);
       const nav = await getNav({ cred: parsed, force: true, signal });
       const d = nav?.data;
       if (nav?.code !== 0 || d?.isLogin !== true || !SAFE_MID_RE.test(String(d?.mid ?? ''))) {
         throw new BiliAuthError('B站登录态校验未通过（Cookie 可能已失效或不完整），原有登录态保持不变。');
       }
+      const nextMid = String(d.mid);
+      if (prevMid && prevMid !== nextMid) {
+        clearStateCacheOnAccountChange();
+      }
       const buvid3 = await ensureBuvid(parsed.buvid3);
       const account = {
-        mid: String(d.mid),
+        mid: nextMid,
         uname: String(d.uname ?? '').slice(0, 120),
         face: String(d.face ?? '').replace(/^http:\/\//i, 'https://').slice(0, 500),
         level: Number(d.level_info?.current_level ?? 0) || 0,
@@ -856,20 +867,9 @@ export function createBiliClient({
     return formatQrState(s);
   }
 
-  function clearStateCacheOnAccountChange() {
-    navCache = { at: 0, mid: '', data: null };
-    metaCache.clear();
-    try { if (fs.existsSync(cursorFile())) fs.unlinkSync(cursorFile()); } catch {}
-  }
-
   async function loginWithCookie(input) {
     qrCancel();
-    const prevMid = loadStoredCred()?.mid || '';
-    const acc = await verifyAndPersistCredentials(input);
-    if (prevMid && prevMid !== acc.mid) {
-      clearStateCacheOnAccountChange();
-    }
-    return acc;
+    return verifyAndPersistCredentials(input);
   }
 
   function logout() {
@@ -1062,13 +1062,33 @@ export function createBiliClient({
           now(),
         );
         const playRes = await apiGetJson(`${API_ORIGIN}/x/player/wbi/playurl?${playQuery}`, { cred, referer });
-        const durl = playRes?.data?.durl?.[0]?.url || '';
-        if (playRes?.code === 0 && durl) {
-          const { buffer: mp4Buf } = await fetchSafeBiliBytes(durl, {
-            referer,
-            maxBytes: 18 * 1024 * 1024,
-            rangeBytes: 18 * 1024 * 1024,
-          });
+        const durlObj = playRes?.data?.durl?.[0] || null;
+        const rawCandidates = durlObj
+          ? [durlObj.url, ...(Array.isArray(durlObj.backup_url) ? durlObj.backup_url : [])]
+              .map((x) => String(x || '').trim())
+              .filter(Boolean)
+          : [];
+        // 优先选择主干云镜像节点（如 upos-*），将慢速易超时的省市 PCDN (*.mcdn.*) 排在后面作兜底
+        const streamUrls = [...new Set(rawCandidates)].sort((a, b) => {
+          const aMcdn = /\.mcdn\./i.test(a) ? 1 : 0;
+          const bMcdn = /\.mcdn\./i.test(b) ? 1 : 0;
+          return aMcdn - bMcdn;
+        });
+        if (playRes?.code === 0 && streamUrls.length > 0) {
+          let mp4Buf = Buffer.alloc(0);
+          for (const candidateUrl of streamUrls.slice(0, 3)) {
+            try {
+              const fetched = await fetchSafeBiliBytes(candidateUrl, {
+                referer,
+                maxBytes: 18 * 1024 * 1024,
+                rangeBytes: 18 * 1024 * 1024,
+              });
+              if (fetched.buffer.length > 16 * 1024) {
+                mp4Buf = fetched.buffer;
+                break;
+              }
+            } catch {}
+          }
           if (mp4Buf.length > 16 * 1024) {
             tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-bili-grid-'));
             const inMp4 = path.join(tmpDir, 'sample.mp4');

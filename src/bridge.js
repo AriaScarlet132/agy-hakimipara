@@ -3296,11 +3296,15 @@ async function main() {
       log(`[context-guard] 🧹 B站会话 ${sessionId} 自动换新归档旧上下文 (${rot.reason})`);
       appendActivity(`${sessionId} 上下文自动瘦身换新（${rot.reason}）`);
     }
+    const ctxStatsNow = (isAgyBackend && typeof api.getSessionContextStats === 'function')
+      ? api.getSessionContextStats(sessionId)
+      : null;
+    const isFreshConv = Boolean(ctxStatsNow && !ctxStatsNow.conversationId);
     const count = (biliRuntime.wakeCounter.get(sessionId) || 0) + 1;
     biliRuntime.wakeCounter.set(sessionId, count);
 
     const injectEvery = Math.max(1, Number(cfg.role?.injectEveryNWakes ?? 4) || 4);
-    const needRole = rot.rotated || Boolean(manualCarry) || count === 1 || (count - 1) % injectEvery === 0;
+    const needRole = isFreshConv || rot.rotated || Boolean(manualCarry) || count === 1 || (count - 1) % injectEvery === 0;
     const roleHint = needRole ? currentRoleHintV2() : '';
     const fullPrompt = [
       roleHint ? `【当前角色设定】\n${roleHint}` : '',
@@ -11890,6 +11894,14 @@ async function main() {
         rotatedReason = autoRot.reason;
         log(`[context-guard] 🧹 会话 ${key} 触发 AstrBot 定量换新 (${autoRot.reason})，已归档旧上下文并无缝接力角色卡与长期记忆（第 ${autoRot.rotationCount} 次瘦身）`);
         appendActivity(`${key} 上下文定量换新瘦身（${autoRot.reason}）`);
+      }
+    }
+    // 跨进程重启幂等保障：只要底层 conversationId 当前为空（新建或瘦身后重启尚未首轮唤醒），
+    // 无条件视作全新底层上下文，确保 100% 注入全量角色卡与近期前情对话滑窗！
+    if (!rotatedReason && isAgyBackend && typeof api.getSessionContextStats === 'function') {
+      const statsNow = api.getSessionContextStats(sessionId);
+      if (statsNow && !statsNow.conversationId) {
+        rotatedReason = statsNow.rotationCount > 0 ? (statsNow.lastRotationReason || 'persisted_compact') : 'fresh_underlying_conversation';
       }
     }
     if (opts.wakeReason) {

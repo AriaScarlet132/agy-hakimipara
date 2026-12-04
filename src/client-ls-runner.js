@@ -961,7 +961,7 @@ export async function executeClientLsTurn({
         if (textContent) {
           finalResponseText = textContent;
         }
-        if (textContent || inTok || outTok) {
+        if (textContent || inTok || cacheTok || outTok) {
           onAssistantStep?.({
             stepIndex: stepNo,
             text: textContent,

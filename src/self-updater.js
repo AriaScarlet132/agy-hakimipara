@@ -68,6 +68,8 @@ const ITEMS_TO_SYNC = [
 const REQUIRED_VERIFY_FILES = [
   ['src', 'bridge.js'],
   ['src', 'self-updater.js'],
+  ['src', 'bili-client.js'],
+  ['src', 'bili-qr.js'],
   ['src', 'codex-imagegen.js'],
   ['src', 'mcp-onebot-safe.js'],
   ['src', 'mcp-console-app.js'],
@@ -334,8 +336,8 @@ function assertSufficientDiskSpace(targetDir, minFreeMb = 150) {
 function verifyStagingIntegrity(stagingDir) {
   for (const segs of REQUIRED_VERIFY_FILES) {
     const f = path.join(stagingDir, ...segs);
-    // 兼容远端尚无 self-updater.js 的早期分支回退校验：至少 bridge.js / console.html 必须非空
-    if (segs[1] === 'self-updater.js') continue;
+    // 兼容远端早期分支或离线模拟更新测试目录尚无新增模块时的回退校验：核心至少 bridge.js / console.html 必须非空
+    if (segs[1] === 'self-updater.js' || segs[1] === 'bili-client.js' || segs[1] === 'bili-qr.js') continue;
     if (!fs.existsSync(f) || fs.statSync(f).size === 0) {
       throw new Error(`下载的更新包不完整：缺失或空文件 ${segs.join('/')}`);
     }
