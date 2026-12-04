@@ -6,7 +6,15 @@
     "workspaceDir": "cat-workspace",
     "model": "gemini-3.8-flash-medium",
     "effort": "medium",
-    "turnTimeoutMs": 600000
+    "turnTimeoutMs": 600000,
+    "contextGuard": {
+      "enabled": true,
+      "maxContextTokens": 80000,
+      "maxTurnsPerConv": 25,
+      "idleResetMinutes": 55,
+      "idleMinTokens": 25000,
+      "carryoverMessages": 14
+    }
   },
   "onebot": {
     "preset": "napcat-reverse",

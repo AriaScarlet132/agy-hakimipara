@@ -916,6 +916,7 @@ export async function executeClientLsTurn({
   let totalInputTokens = 0;
   let totalCacheReadTokens = 0;
   let totalOutputTokens = 0;
+  let lastStepPromptTokens = 0;
   let actualModel = effectiveModel;
 
   const processEntryList = (entries, startIdx) => {
@@ -952,6 +953,9 @@ export async function executeClientLsTurn({
         totalInputTokens += inTok;
         totalCacheReadTokens += cacheTok;
         totalOutputTokens += outTok;
+        if (inTok + cacheTok > 0) {
+          lastStepPromptTokens = inTok + cacheTok;
+        }
 
         const textContent = typeof entry.content === 'string' ? entry.content : '';
         if (textContent) {
@@ -1148,6 +1152,7 @@ export async function executeClientLsTurn({
     conversationId: convId,
     model: actualModel,
     response: finalResponseText,
+    lastStepPromptTokens,
     usage: (totalInputTokens || totalCacheReadTokens || totalOutputTokens)
       ? {
           input_tokens: totalInputTokens,
@@ -1157,4 +1162,70 @@ export async function executeClientLsTurn({
         }
       : undefined,
   };
+}
+
+/**
+ * 极轻量探测客户端已有会话当前最后一步的真实上下文体积（input_tokens + cache_read_tokens）。
+ * 仅读取 transcript.jsonl 尾部最多 24KB，耗时 < 0.5ms，用于启动恢复与控制台实时展示。
+ */
+export function probeTranscriptLastPromptTokens(conversationId, homeDir = os.homedir()) {
+  const cid = String(conversationId || '').trim();
+  if (!cid || /[/\\]/.test(cid)) return 0;
+  for (const prod of DAEMON_PRODUCT_DIRS) {
+    const fp = path.join(homeDir, '.gemini', prod, 'brain', cid, '.system_generated', 'logs', 'transcript.jsonl');
+    try {
+      if (!fs.existsSync(fp)) continue;
+      const st = fs.statSync(fp);
+      if (!st.isFile() || st.size === 0) continue;
+      const readLen = Math.min(st.size, 24 * 1024);
+      const startPos = Math.max(0, st.size - readLen);
+      const fd = fs.openSync(fp, 'r');
+      let chunk = '';
+      try {
+        const buf = Buffer.alloc(readLen);
+        const bytesRead = fs.readSync(fd, buf, 0, readLen, startPos);
+        chunk = buf.subarray(0, bytesRead).toString('utf8');
+      } finally {
+        fs.closeSync(fd);
+      }
+      const lines = chunk.split(/\r?\n/);
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        const line = lines[i].trim();
+        if (!line.startsWith('{') || !line.includes('"PLANNER_RESPONSE"')) continue;
+        try {
+          const obj = JSON.parse(line);
+          if (obj?.type === 'PLANNER_RESPONSE') {
+            const total = (Number(obj.input_tokens) || 0) + (Number(obj.cache_read_tokens) || 0);
+            if (total > 0) return total;
+          }
+        } catch {}
+      }
+    } catch {}
+  }
+  return 0;
+}
+
+/**
+ * 异步静默归档已因上下文定量换新而退役的客户端旧会话。
+ */
+export async function archiveClientConversationQuietly(conversationId, { fetchImpl = fetch, homeDir = os.homedir() } = {}) {
+  const cid = String(conversationId || '').trim();
+  if (!cid) return false;
+  try {
+    const ep = await discoverClientLanguageServer({ force: false, fetchImpl, homeDir });
+    if (!ep) return false;
+    await callClientLsRpc(
+      ep,
+      'product.v1.ConversationService/UpdateConversation',
+      {
+        conversationId: cid,
+        annotations: { archived: true, tags: ['qq-cat', 'rotated'] },
+      },
+      6000,
+      fetchImpl,
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }

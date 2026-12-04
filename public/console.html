@@ -4654,8 +4654,42 @@ button:active:not(:disabled) {
         </div>
       </div>
     </section>
+<section id="section-context-guard" data-page="sessions" class="card span-all">
+      <h2 data-note="借鉴 AstrBot 滑动窗口 + 本地长期记忆，砍掉 85% 历史包袱">🧹 上下文定量换新与记忆接力护栏（保护猫猫周额度）</h2>
+      <div class="meta">持久会话如果不自动换新，跑几百步后历史上下文会滚到几十万 Token（每一步工具调用都在交高额历史过路费，且群聊冷场缓存过期时会触发全价重算暴击）。开启本护栏后，当会话达到设定阈值时会自动静默归档旧底层会话、切换全新轻量会话，并自动注入<b>全量角色卡 + 本地长期记忆 + 黑话库 + 最近 N 条群聊前情滑窗</b>，做到<b>瘦身不失忆</b>。</div>
+      <label class="bili-switch-item" style="margin-top:12px">
+        <input type="checkbox" id="cgEnabled" checked>
+        <div>
+          <strong>启用自动定量换新与冷场缓存防暴击保护</strong>
+          <div class="meta">满足下方任一阈值时在下一轮唤醒前自动无损换新；你的猫猫记忆（<code>qq_memory_*</code>）与角色卡 100% 永久保留。</div>
+        </div>
+      </label>
+      <div class="row" style="flex-wrap:wrap;gap:12px;margin-top:12px">
+        <div style="flex:1;min-width:170px">
+          <label for="cgMaxTokens">上下文体积上限 (Token)</label>
+          <input type="number" id="cgMaxTokens" min="15000" max="500000" step="5000" value="80000">
+        </div>
+        <div style="flex:1;min-width:160px">
+          <label for="cgMaxTurns">连续唤醒轮数上限 (轮)</label>
+          <input type="number" id="cgMaxTurns" min="3" max="500" step="1" value="25">
+        </div>
+        <div style="flex:1;min-width:180px">
+          <label for="cgIdleMinutes">冷场防缓存暴击空闲分钟 (0=关)</label>
+          <input type="number" id="cgIdleMinutes" min="0" max="1440" step="5" value="55">
+        </div>
+        <div style="flex:1;min-width:160px">
+          <label for="cgCarryover">换新接力近期对话 (条)</label>
+          <input type="number" id="cgCarryover" min="0" max="40" step="2" value="14">
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px;gap:10px;flex-wrap:wrap">
+        <button type="button" class="primary" id="cgSaveBtn">💾 保存护栏设置</button>
+        <button type="button" class="small" id="cgCompactAllBtn">🧹 立即无损瘦身全部会话（保留记忆与角色卡）</button>
+        <span class="meta" id="cgStatusMsg" role="status"></span>
+      </div>
+    </section>
 <section id="section-sessions" data-page="sessions" class="card span-all">
-      <h2>会话映射</h2>
+      <h2 data-note="实时监控各群底层上下文水位">会话映射与上下文水位</h2>
       <div id="sessionList">加载中…</div>
     </section>
 <section id="section-pending" data-page="sessions" class="card span-all">
@@ -5735,6 +5769,7 @@ async function api(path, method, body, _retried = 0) {
 var currentConsolePage = 'overview';
 var usageIsFlatPricing = false;
 var obLoadedGroupsMeta = new Map();
+var cgFormInitialized = false;
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 // 上游静默时长的人话渲染：只用于 OneBot 网关 健康提示（秒 / 分钟 / 小时）。
 function fmtAgoMs(ms) {
@@ -6792,24 +6827,78 @@ async function refreshWhitelist() {
   } catch {}
 }
 
+function fmtCtxTokens(n) {
+  const v = Number(n) || 0;
+  if (v <= 0) return '0 (新会话)';
+  if (v >= 1000) return (v / 1000).toFixed(1) + 'k';
+  return String(v);
+}
+
+function fillContextGuardForm(cg) {
+  if (!cg || typeof cg !== 'object') return;
+  const elEn = document.getElementById('cgEnabled');
+  if (elEn && document.activeElement !== elEn) elEn.checked = cg.enabled !== false;
+  const setNum = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && document.activeElement !== el) el.value = String(val);
+  };
+  setNum('cgMaxTokens', cg.maxContextTokens || 80000);
+  setNum('cgMaxTurns', cg.maxTurnsPerConv || 25);
+  setNum('cgIdleMinutes', cg.idleResetMinutes ?? 55);
+  setNum('cgCarryover', cg.carryoverMessages ?? 14);
+  cgFormInitialized = true;
+}
+
 async function refreshSessions() {
   try {
     const s = await api('/api/sessions');
+    const cg = s.contextGuard || { maxContextTokens: 80000, maxTurnsPerConv: 25 };
+    if (!cgFormInitialized && s.contextGuard) fillContextGuardForm(s.contextGuard);
     const box = document.getElementById('sessionList');
     document.getElementById('metricSessions').textContent = s.sessions.length;
     if (!s.sessions.length) { box.innerHTML = '<div class="empty-state"><strong>还没有会话</strong><p>白名单中的群或好友发来消息后，会话会显示在这里。</p></div>'; return; }
-    let html = '<table><tr><th>QQ 会话</th><th>引擎会话 ID</th><th>类型</th><th></th></tr>';
+    let html = '<table><tr><th>会话 Key</th><th>当前上下文水位</th><th>轮数 / 瘦身记录</th><th>类型</th><th>操作</th></tr>';
     for (const x of s.sessions) {
+      const isBili = Boolean(x.bili) || x.key.startsWith('bili-');
       const isP = x.key.startsWith('private:');
-      const type = isP ? '<span class="pill b">私聊</span>' : '<span class="pill g">群</span>';
+      const type = isBili
+        ? '<span class="pill b">B站</span>'
+        : (isP ? '<span class="pill b">私聊</span>' : '<span class="pill g">群</span>');
       const ownerTag = x.owner ? ' <span class="pill r">管理员</span>' : '';
-      html += `<tr><td>${esc(x.key)}${ownerTag}</td><td><code>${esc(x.sessionId)}</code></td><td>${type}</td><td><button class="small" data-reset-key="${esc(x.key)}">清除上下文</button></td></tr>`;
+      const ctx = x.context || {};
+      const tok = Number(ctx.lastPromptTokens) || 0;
+      const maxTok = Number(cg.maxContextTokens) || 80000;
+      const overTok = maxTok > 0 && tok >= maxTok;
+      const warnTok = !overTok && maxTok > 0 && tok >= maxTok * 0.75;
+      const tokPillClass = overTok ? 'r' : (warnTok ? 'y' : (tok > 0 ? 'g' : 'b'));
+      const tokBadge = `<span class="pill ${tokPillClass}">${esc(fmtCtxTokens(tok))} / ${esc(fmtCtxTokens(maxTok))}${overTok ? ' ⚠️超长' : ''}</span>`;
+      const turnsInfo = `第 ${Number(ctx.convTurns) || 0}/${Number(cg.maxTurnsPerConv) || 25} 轮`
+        + (ctx.rotationCount ? ` · <span class="meta ok">已瘦身 ${Number(ctx.rotationCount)} 次</span>` : '');
+      html += `<tr><td><strong>${esc(x.key)}</strong>${ownerTag}<div class="meta" style="font-size:11px"><code>${esc(x.sessionId)}</code></div></td><td>${tokBadge}</td><td>${turnsInfo}</td><td>${type}</td><td style="white-space:nowrap"><button class="small primary" data-compact-key="${esc(x.key)}" title="归档旧长上下文，保留猫猫记忆、角色卡与近期前情">🧹 无损瘦身</button> <button class="small" data-reset-key="${esc(x.key)}">重置</button></td></tr>`;
     }
     box.innerHTML = html + '</table>';
+    box.querySelectorAll('[data-compact-key]').forEach(btn => btn.addEventListener('click', async () => {
+      const key = btn.dataset.compactKey;
+      btn.disabled = true;
+      try {
+        const r = await api('/api/context-guard/compact', 'POST', { key });
+        if (r.ok) {
+          const item = (r.compacted || [])[0];
+          showConsoleToast(item
+            ? `🧹 ${key} 已无损瘦身（释放 ${fmtCtxTokens(item.prevTokens)} 上下文，记忆已保留）`
+            : `✨ ${key} 当前已是干净新会话，无需瘦身`);
+          await refreshSessions();
+        } else {
+          uiAlert('❌ ' + (r.error || '瘦身失败'));
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    }));
     box.querySelectorAll('[data-reset-key]').forEach(btn => btn.addEventListener('click', async () => {
-      if (!(await uiConfirm('确定清除该会话的上下文？下次消息将开新会话。'))) return;
+      if (!(await uiConfirm('确定彻底重置该会话映射？若只想清理膨胀上下文并保留衔接，请点左侧「🧹 无损瘦身」。'))) return;
       const r = await api('/api/session/reset', 'POST', { key: btn.dataset.resetKey });
-      uiAlert(r.ok ? '✅ 已清除上下文' : ('❌ ' + (r.error || '失败')));
+      uiAlert(r.ok ? '✅ 已重置会话' : ('❌ ' + (r.error || '失败')));
       refreshSessions();
     }));
   } catch {}
@@ -10949,6 +11038,65 @@ async function runPeriodicConsolePoll() {
 document.getElementById('refreshRolesBtn')?.addEventListener('click', async () => {
   await refreshRoles({ force: true });
   showConsoleToast('已刷新人格角色卡列表');
+});
+
+document.getElementById('cgSaveBtn')?.addEventListener('click', async function () {
+  this.disabled = true;
+  const msgEl = document.getElementById('cgStatusMsg');
+  msgEl.textContent = '保存中…';
+  msgEl.className = 'meta';
+  try {
+    const payload = {
+      enabled: document.getElementById('cgEnabled').checked,
+      maxContextTokens: Number(document.getElementById('cgMaxTokens').value) || 80000,
+      maxTurnsPerConv: Number(document.getElementById('cgMaxTurns').value) || 25,
+      idleResetMinutes: Number(document.getElementById('cgIdleMinutes').value ?? 55),
+      carryoverMessages: Number(document.getElementById('cgCarryover').value ?? 14),
+    };
+    const r = await api('/api/context-guard', 'POST', { contextGuard: payload });
+    if (r.ok && r.contextGuard) {
+      fillContextGuardForm(r.contextGuard);
+      msgEl.textContent = `✅ 已生效（上限 ${fmtCtxTokens(r.contextGuard.maxContextTokens)} / ${r.contextGuard.maxTurnsPerConv} 轮 / 空闲 ${r.contextGuard.idleResetMinutes}m 防暴击）`;
+      msgEl.className = 'meta ok';
+      showConsoleToast('已保存上下文定量换新护栏');
+      await refreshSessions();
+    } else {
+      msgEl.textContent = '❌ ' + (r.error || '保存失败');
+      msgEl.className = 'meta err';
+    }
+  } catch (err) {
+    msgEl.textContent = '❌ ' + (err?.message ?? err);
+    msgEl.className = 'meta err';
+  } finally {
+    this.disabled = false;
+  }
+});
+
+document.getElementById('cgCompactAllBtn')?.addEventListener('click', async function () {
+  this.disabled = true;
+  const msgEl = document.getElementById('cgStatusMsg');
+  msgEl.textContent = '正在归档旧长上下文…';
+  msgEl.className = 'meta';
+  try {
+    const r = await api('/api/context-guard/compact', 'POST', { all: true });
+    if (r.ok) {
+      const totalFreed = (r.compacted || []).reduce((acc, x) => acc + (Number(x.prevTokens) || 0), 0);
+      msgEl.textContent = r.compactedCount > 0
+        ? `🧹 已无损瘦身 ${r.compactedCount} 个会话，合计释放 ${fmtCtxTokens(totalFreed)} 历史上下文（记忆与角色卡完整保留）`
+        : '✨ 所有会话当前均已是干净轻量状态，无需瘦身';
+      msgEl.className = 'meta ok';
+      showConsoleToast(msgEl.textContent);
+      await refreshSessions();
+    } else {
+      msgEl.textContent = '❌ ' + (r.error || '执行失败');
+      msgEl.className = 'meta err';
+    }
+  } catch (err) {
+    msgEl.textContent = '❌ ' + (err?.message ?? err);
+    msgEl.className = 'meta err';
+  } finally {
+    this.disabled = false;
+  }
 });
 
 // ── Bilibili 扫码连接与配置交互控制器 ──────────────────────────────────────

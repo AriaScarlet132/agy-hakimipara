@@ -4,14 +4,41 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn as nodeSpawn, execFile as nodeExecFile } from 'node:child_process';
 import {
+  archiveClientConversationQuietly,
   discoverClientLanguageServer,
   executeClientLsTurn,
   formatClientModelDisplayName,
   probeClientLsAvailableModels,
+  probeTranscriptLastPromptTokens,
 } from './client-ls-runner.js';
 
 export const AGY_BACKEND_MODES = ['auto', 'client-ls', 'agy-cli'];
 export const AGY_EFFORT_OPTIONS = ['low', 'medium', 'high', 'xhigh'];
+
+export const DEFAULT_CONTEXT_GUARD = Object.freeze({
+  enabled: true,
+  maxContextTokens: 80000,
+  maxTurnsPerConv: 25,
+  idleResetMinutes: 55,
+  idleMinTokens: 25000,
+  carryoverMessages: 14,
+});
+
+export function normalizeContextGuardConfig(raw = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const clampInt = (val, def, min, max) => {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : def;
+  };
+  return {
+    enabled: src.enabled !== undefined ? Boolean(src.enabled) : DEFAULT_CONTEXT_GUARD.enabled,
+    maxContextTokens: clampInt(src.maxContextTokens, DEFAULT_CONTEXT_GUARD.maxContextTokens, 15000, 500000),
+    maxTurnsPerConv: clampInt(src.maxTurnsPerConv, DEFAULT_CONTEXT_GUARD.maxTurnsPerConv, 3, 500),
+    idleResetMinutes: clampInt(src.idleResetMinutes, DEFAULT_CONTEXT_GUARD.idleResetMinutes, 0, 1440),
+    idleMinTokens: clampInt(src.idleMinTokens, DEFAULT_CONTEXT_GUARD.idleMinTokens, 5000, 300000),
+    carryoverMessages: clampInt(src.carryoverMessages, DEFAULT_CONTEXT_GUARD.carryoverMessages, 0, 40),
+  };
+}
 
 const EFFORT_LABELS = {
   low: { name: '低 (Low)', description: '快速响应，轻度思考' },
@@ -284,6 +311,7 @@ export class AgyApiClient {
     defaultModel = 'gemini-3.8-flash-medium',
     defaultEffort = 'medium',
     turnTimeoutMs = 600000,
+    contextGuard = undefined,
     log = () => {},
     resolveKey = () => '',
     spawnImpl = nodeSpawn,
@@ -304,6 +332,7 @@ export class AgyApiClient {
     this.turnTimeoutMs = Number.isFinite(Number(turnTimeoutMs)) && Number(turnTimeoutMs) > 0
       ? Number(turnTimeoutMs)
       : 600000;
+    this.contextGuard = normalizeContextGuardConfig(contextGuard);
     this.log = typeof log === 'function' ? log : () => {};
     this.resolveKey = typeof resolveKey === 'function' ? resolveKey : () => '';
     this._spawn = spawnImpl;
@@ -371,12 +400,17 @@ export class AgyApiClient {
     if (!data || typeof data !== 'object' || !data.sessions || typeof data.sessions !== 'object') return;
     for (const [sessionId, rec] of Object.entries(data.sessions)) {
       if (!sessionId || !rec || typeof rec !== 'object') continue;
+      const convId = typeof rec.conversationId === 'string' && rec.conversationId ? rec.conversationId : null;
+      let restoredPromptTokens = Number.isFinite(Number(rec.lastPromptTokens)) ? Number(rec.lastPromptTokens) : 0;
+      if (convId && restoredPromptTokens <= 0 && !this._hasCustomSpawn) {
+        restoredPromptTokens = probeTranscriptLastPromptTokens(convId, this._homeDir);
+      }
       this._sessions.set(sessionId, {
         sessionId,
         workspaceId: String(rec.workspaceId || 'ws-default'),
         cwd: String(rec.cwd || this.workspaceDir),
         agentPreset: String(rec.agentPreset || 'qq-chat-v2'),
-        conversationId: typeof rec.conversationId === 'string' && rec.conversationId ? rec.conversationId : null,
+        conversationId: convId,
         lastBackend: typeof rec.lastBackend === 'string' ? rec.lastBackend : '',
         model: typeof rec.model === 'string' && rec.model ? rec.model : this.defaultModel,
         effort: normalizeEffortValue(rec.effort, this.defaultEffort),
@@ -385,6 +419,11 @@ export class AgyApiClient {
         activeTurn: null,
         currentTool: null,
         turnSeq: Number.isFinite(Number(rec.turnSeq)) ? Number(rec.turnSeq) : 0,
+        convTurns: Number.isFinite(Number(rec.convTurns)) ? Number(rec.convTurns) : 0,
+        lastPromptTokens: restoredPromptTokens,
+        lastTurnEndedAt: Number.isFinite(Number(rec.lastTurnEndedAt)) ? Number(rec.lastTurnEndedAt) : 0,
+        rotationCount: Number.isFinite(Number(rec.rotationCount)) ? Number(rec.rotationCount) : 0,
+        lastRotationReason: typeof rec.lastRotationReason === 'string' ? rec.lastRotationReason : '',
         eventSeq: Number.isFinite(Number(rec.eventSeq)) ? Number(rec.eventSeq) : 0,
         createdAt: Number(rec.createdAt) || Date.now(),
         updatedAt: Number(rec.updatedAt) || Date.now(),
@@ -405,6 +444,11 @@ export class AgyApiClient {
         cwd: s.cwd || this.workspaceDir,
         agentPreset: s.agentPreset || 'qq-chat-v2',
         turnSeq: s.turnSeq || 0,
+        convTurns: s.convTurns || 0,
+        lastPromptTokens: s.lastPromptTokens || 0,
+        lastTurnEndedAt: s.lastTurnEndedAt || 0,
+        rotationCount: s.rotationCount || 0,
+        lastRotationReason: s.lastRotationReason || '',
         eventSeq: s.eventSeq || 0,
         createdAt: s.createdAt || Date.now(),
         updatedAt: s.updatedAt || Date.now(),
@@ -440,6 +484,11 @@ export class AgyApiClient {
         activeTurn: null,
         currentTool: null,
         turnSeq: 0,
+        convTurns: 0,
+        lastPromptTokens: 0,
+        lastTurnEndedAt: 0,
+        rotationCount: 0,
+        lastRotationReason: '',
         eventSeq: 0,
         createdAt: now,
         updatedAt: now,
@@ -476,6 +525,108 @@ export class AgyApiClient {
 
   rebind(_nextBase) {
     return false;
+  }
+
+  setContextGuard(nextCfg) {
+    this.contextGuard = normalizeContextGuardConfig(nextCfg);
+    return { ...this.contextGuard };
+  }
+
+  getContextGuard() {
+    return { ...this.contextGuard };
+  }
+
+  getSessionContextStats(sessionId) {
+    const s = this._sessions.get(String(sessionId || ''));
+    if (!s) {
+      return {
+        exists: false,
+        conversationId: null,
+        convTurns: 0,
+        lastPromptTokens: 0,
+        lastTurnEndedAt: 0,
+        rotationCount: 0,
+        lastRotationReason: '',
+        running: false,
+      };
+    }
+    let promptTokens = Number(s.lastPromptTokens) || 0;
+    if (s.conversationId && promptTokens <= 0 && !this._hasCustomSpawn) {
+      promptTokens = probeTranscriptLastPromptTokens(s.conversationId, this._homeDir);
+      if (promptTokens > 0) s.lastPromptTokens = promptTokens;
+    }
+    return {
+      exists: true,
+      conversationId: s.conversationId || null,
+      convTurns: Number(s.convTurns) || 0,
+      lastPromptTokens: promptTokens,
+      lastTurnEndedAt: Number(s.lastTurnEndedAt) || 0,
+      rotationCount: Number(s.rotationCount) || 0,
+      lastRotationReason: s.lastRotationReason || '',
+      running: Boolean(s.running),
+    };
+  }
+
+  rotateSessionConversation(sessionId, reason = 'manual_compact') {
+    const s = this._sessions.get(String(sessionId || ''));
+    if (!s) return { rotated: false, reason: 'session_not_found' };
+    if (s.running) return { rotated: false, reason: 'session_busy' };
+    const oldConvId = s.conversationId || null;
+    if (!oldConvId && !s.convTurns && !s.lastPromptTokens) {
+      return { rotated: false, reason: 'already_clean' };
+    }
+    const prevTokens = Number(s.lastPromptTokens) || 0;
+    const prevTurns = Number(s.convTurns) || 0;
+    s.conversationId = null;
+    s.convTurns = 0;
+    s.lastPromptTokens = 0;
+    s.rotationCount = (Number(s.rotationCount) || 0) + 1;
+    s.lastRotationReason = String(reason || 'manual_compact');
+    s.updatedAt = Date.now();
+    this._saveState();
+
+    if (oldConvId && !this._hasCustomSpawn) {
+      void archiveClientConversationQuietly(oldConvId, {
+        fetchImpl: this._fetch,
+        homeDir: this._homeDir,
+      });
+    }
+
+    return {
+      rotated: true,
+      oldConversationId: oldConvId,
+      prevTokens,
+      prevTurns,
+      rotationCount: s.rotationCount,
+      reason: s.lastRotationReason,
+    };
+  }
+
+  checkAndRotateIfNeeded(sessionId, nowMs = Date.now()) {
+    const cg = this.contextGuard;
+    if (!cg || !cg.enabled) return { rotated: false };
+    const s = this._sessions.get(String(sessionId || ''));
+    if (!s || s.running || !s.conversationId) return { rotated: false };
+
+    let promptTokens = Number(s.lastPromptTokens) || 0;
+    if (promptTokens <= 0 && !this._hasCustomSpawn) {
+      promptTokens = probeTranscriptLastPromptTokens(s.conversationId, this._homeDir);
+      if (promptTokens > 0) s.lastPromptTokens = promptTokens;
+    }
+    const turns = Number(s.convTurns) || 0;
+    const lastEnd = Number(s.lastTurnEndedAt) || Number(s.updatedAt) || 0;
+    const idleMin = lastEnd > 0 ? Math.max(0, (nowMs - lastEnd) / 60_000) : 0;
+
+    if (cg.maxContextTokens > 0 && promptTokens >= cg.maxContextTokens) {
+      return this.rotateSessionConversation(sessionId, `上下文达 ${(promptTokens / 1000).toFixed(1)}k ≥ 上限 ${(cg.maxContextTokens / 1000).toFixed(0)}k`);
+    }
+    if (cg.maxTurnsPerConv > 0 && turns >= cg.maxTurnsPerConv) {
+      return this.rotateSessionConversation(sessionId, `连续对话达 ${turns} 轮 ≥ 上限 ${cg.maxTurnsPerConv} 轮`);
+    }
+    if (cg.idleResetMinutes > 0 && idleMin >= cg.idleResetMinutes && promptTokens >= cg.idleMinTokens) {
+      return this.rotateSessionConversation(sessionId, `空闲 ${Math.round(idleMin)} 分钟防缓存过期全价重算 (${(promptTokens / 1000).toFixed(1)}k)`);
+    }
+    return { rotated: false };
   }
 
   async respond(_message, _signal) {
@@ -1142,6 +1293,12 @@ export class AgyApiClient {
   }
 
   async _runTurn(session, job, isRetryWithoutConversation = false) {
+    if (!isRetryWithoutConversation) {
+      const autoRot = this.checkAndRotateIfNeeded(session.sessionId);
+      if (autoRot.rotated) {
+        this.log(`[context-guard] 🧹 会话 ${this._resolveSessionKey(session.sessionId) || session.sessionId} 自动换新归档旧上下文 (${autoRot.reason})`);
+      }
+    }
     const chosenBackend = await this._selectTurnBackend();
     if (session.lastBackend && session.lastBackend !== chosenBackend && session.conversationId) {
       this.log(`[agy-client] 会话 ${session.sessionId} 推理引擎从 ${session.lastBackend} 切换至 ${chosenBackend}，已重置会话绑定`);
@@ -1224,6 +1381,7 @@ export class AgyApiClient {
     const emittedToolResults = new Set();
     let emittedAnyAssistantText = false;
     let emittedAnyUsage = false;
+    let lastCliPromptTokens = 0;
     let finalResult = null;
     let stderrText = '';
     let spawnError = null;
@@ -1383,6 +1541,10 @@ export class AgyApiClient {
           emittedAssistantSteps.add(stepIndex);
           const text = stepTextByIndex.get(stepIndex) || '';
           const normUsage = normalizeAgyUsage(su.usage, turnModel);
+          if (normUsage) {
+            const stepCtx = (Number(normUsage.inputTokens) || 0) + (Number(normUsage.cacheReadTokens) || 0);
+            if (stepCtx > 0) lastCliPromptTokens = stepCtx;
+          }
           if (text || normUsage) {
             if (text) emittedAnyAssistantText = true;
             if (normUsage) emittedAnyUsage = true;
@@ -1565,6 +1727,12 @@ export class AgyApiClient {
     const succeeded = !spawnError && !timedOut && exitCode === 0 && (!resultStatus || resultStatus === 'SUCCESS');
 
     if (succeeded) {
+      const finalCtx = lastCliPromptTokens
+        || ((Number(normFinalUsage?.inputTokens) || 0) + (Number(normFinalUsage?.cacheReadTokens) || 0));
+      if (finalCtx > 0) session.lastPromptTokens = finalCtx;
+      session.convTurns = (Number(session.convTurns) || 0) + 1;
+      session.lastTurnEndedAt = Date.now();
+      this._saveState();
       this._emitLive({
         type: 'turn_end',
         sessionId,
@@ -1799,6 +1967,14 @@ export class AgyApiClient {
       }
 
       const normFinalUsage = normalizeAgyUsage(result?.usage, result?.model || turnModel);
+      let stepCtx = Number(result?.lastStepPromptTokens) || 0;
+      if (stepCtx <= 0 && session.conversationId && !this._hasCustomSpawn) {
+        stepCtx = probeTranscriptLastPromptTokens(session.conversationId, this._homeDir);
+      }
+      if (stepCtx > 0) session.lastPromptTokens = stepCtx;
+      session.convTurns = (Number(session.convTurns) || 0) + 1;
+      session.lastTurnEndedAt = Date.now();
+      this._saveState();
       if ((result?.response && !emittedAnyAssistantText) || (normFinalUsage && !emittedAnyUsage)) {
         this._emitSessionEvent(sessionId, 'assistant/message', {
           turn: turnNumber,

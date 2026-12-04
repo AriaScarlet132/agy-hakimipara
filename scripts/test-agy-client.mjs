@@ -20,6 +20,7 @@ import {
   extractConversationId,
   formatCascadeErrorMessage,
   parseAvailableModelsFromError,
+  probeTranscriptLastPromptTokens,
   registerCatClientConversation,
   resolveCompatibleClientLsModel,
 } from '../src/client-ls-runner.js';
@@ -1205,6 +1206,80 @@ process.stdin.on('end', () => {
     assert.equal(sentBodies[0].cascadeConfig, undefined, 'First follow-up must NOT inject cascadeConfig onto existing conversation');
     assert.deepEqual(sentBodies[1].cascadeConfig?.plannerConfig?.requestedModel, { model: 'MODEL_PLACEHOLDER_SAFE_DEFAULT' });
     assert.equal(res.response, '保底模型自愈回复成功');
+  });
+
+  await test('AstrBot-style context guard: transcript token probe, maxContextTokens, maxTurnsPerConv & idle cache-miss protection', async () => {
+    const fakeHomeCg = path.join(tmpDir, 'fake-home-cg');
+    const convBig = '11111111-2222-3333-4444-555555555555';
+    const logDir = path.join(fakeHomeCg, '.gemini', 'antigravity', 'brain', convBig, '.system_generated', 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(logDir, 'transcript.jsonl'),
+      [
+        JSON.stringify({ type: 'USER_INPUT', step_index: 1, content: 'hi' }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 2, input_tokens: 2201, cache_read_tokens: 453104, output_tokens: 132 }),
+      ].join('\n') + '\n',
+      'utf8',
+    );
+    assert.equal(probeTranscriptLastPromptTokens(convBig, fakeHomeCg), 455305, 'Should accurately probe latest step input+cache_read tokens from transcript tail');
+
+    const cgStateFile = path.join(tmpDir, 'cg-sessions.json');
+    fs.writeFileSync(
+      cgStateFile,
+      JSON.stringify({
+        version: 1,
+        sessions: {
+          'qqb-g-1': { conversationId: convBig, convTurns: 12, lastPromptTokens: 0, lastTurnEndedAt: Date.now() },
+        },
+      }),
+      'utf8',
+    );
+
+    const client = new AgyApiClient({
+      workspaceDir: tmpDir,
+      stateFile: cgStateFile,
+      homeDir: fakeHomeCg,
+      fetchImpl: async () => ({ ok: true, status: 200, text: async () => '{}' }),
+      contextGuard: {
+        enabled: true,
+        maxContextTokens: 80000,
+        maxTurnsPerConv: 25,
+        idleResetMinutes: 55,
+        idleMinTokens: 25000,
+        carryoverMessages: 14,
+      },
+    });
+
+    // 1. Probed 455,305 tokens >= 80,000 -> auto-rotates immediately!
+    const stats0 = client.getSessionContextStats('qqb-g-1');
+    assert.equal(stats0.lastPromptTokens, 455305);
+    const r1 = client.checkAndRotateIfNeeded('qqb-g-1');
+    assert.equal(r1.rotated, true);
+    assert.equal(r1.prevTokens, 455305);
+    assert.equal(client.getSessionContextStats('qqb-g-1').conversationId, null);
+    assert.equal(client.getSessionContextStats('qqb-g-1').rotationCount, 1);
+
+    // 2. maxTurnsPerConv gate (25 turns)
+    const s = client._sessions.get('qqb-g-1');
+    s.conversationId = 'conv-turns-test';
+    s.lastPromptTokens = 18000;
+    s.convTurns = 25;
+    s.lastTurnEndedAt = Date.now();
+    const r2 = client.checkAndRotateIfNeeded('qqb-g-1');
+    assert.equal(r2.rotated, true);
+    assert.ok(r2.reason.includes('25 轮'));
+
+    // 3. Idle cache-miss gate: idle 60 mins with 35k tokens -> rotates; with 8k tokens -> keeps
+    s.conversationId = 'conv-idle-small';
+    s.lastPromptTokens = 8000;
+    s.convTurns = 3;
+    s.lastTurnEndedAt = Date.now() - 65 * 60_000;
+    assert.equal(client.checkAndRotateIfNeeded('qqb-g-1').rotated, false, 'Small context (<25k) should not rotate on idle');
+
+    s.lastPromptTokens = 36000;
+    const r3 = client.checkAndRotateIfNeeded('qqb-g-1');
+    assert.equal(r3.rotated, true, 'Medium/large context (>=25k) after 55m+ idle must rotate to prevent full-price cache miss');
+    assert.ok(r3.reason.includes('防缓存过期'));
   });
 
   console.log(`\nAll ${passed} agy-client tests passed!`);

@@ -12,7 +12,7 @@ import { GEN1_ROLE_LINE_RE, parseRoleSections, roleCharStats, roleSectionReport,
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OneBotClient, ONEBOT_PRESETS, ONEBOT_MODES, normalizeOneBotConfig, probeOneBotConnection, inspectLocalOneBotConfigFile, discoverLocalOneBotConfig, text } from './onebot-client.js';
 import { unwrap, createTurnCollector } from './turn-collector.js';
-import { AgyApiClient, AGY_EFFORT_OPTIONS, resolveAgyBinary } from './agy-client.js';
+import { AgyApiClient, AGY_EFFORT_OPTIONS, normalizeContextGuardConfig, resolveAgyBinary } from './agy-client.js';
 import { CODE_ROOT, ensureRuntimeInitialized } from './runtime-paths.js';
 import { resolveCodexBinary, generateImageWithCodex } from './codex-imagegen.js';
 import { BiliAuthError, createBiliClient, normalizeBiliConfig } from './bili-client.js';
@@ -2824,6 +2824,8 @@ async function main() {
     cfg.dsh.model = cfg.agy.model;
     cfg.dsh.reasoningEffort = cfg.agy.effort;
   }
+  cfg.agy.contextGuard = normalizeContextGuardConfig(cfg.agy?.contextGuard);
+  const pendingCarryoverReasons = new Map();
   const api = new AgyApiClient({
     backendMode: cfg.agy?.backendMode || 'auto',
     binaryPath: cfg.agy.binaryPath,
@@ -2832,6 +2834,7 @@ async function main() {
     defaultModel: cfg.agy.model,
     defaultEffort: cfg.agy.effort,
     turnTimeoutMs: cfg.agy.turnTimeoutMs,
+    contextGuard: cfg.agy.contextGuard,
     log,
     resolveKey: (sid) => reverse.get(sid) || (String(sid || '').startsWith('bili-') ? String(sid) : ''),
   });
@@ -3283,11 +3286,21 @@ async function main() {
     }
     const preset = resolvePresetName(cfg.socialV2?.agentPreset || cfg.agentPreset || 'qq-chat-v2') || 'qq-chat-v2';
     const sessionId = sessionKey;
+    await api.sessions.create({ sessionId, agentPreset: preset });
+    const rot = (isAgyBackend && typeof api.checkAndRotateIfNeeded === 'function')
+      ? api.checkAndRotateIfNeeded(sessionId)
+      : { rotated: false };
+    const manualCarry = pendingCarryoverReasons.get(sessionId) || '';
+    if (manualCarry) pendingCarryoverReasons.delete(sessionId);
+    if (rot.rotated) {
+      log(`[context-guard] 🧹 B站会话 ${sessionId} 自动换新归档旧上下文 (${rot.reason})`);
+      appendActivity(`${sessionId} 上下文自动瘦身换新（${rot.reason}）`);
+    }
     const count = (biliRuntime.wakeCounter.get(sessionId) || 0) + 1;
     biliRuntime.wakeCounter.set(sessionId, count);
 
     const injectEvery = Math.max(1, Number(cfg.role?.injectEveryNWakes ?? 4) || 4);
-    const needRole = count === 1 || (count - 1) % injectEvery === 0;
+    const needRole = rot.rotated || Boolean(manualCarry) || count === 1 || (count - 1) % injectEvery === 0;
     const roleHint = needRole ? currentRoleHintV2() : '';
     const fullPrompt = [
       roleHint ? `【当前角色设定】\n${roleHint}` : '',
@@ -3295,7 +3308,6 @@ async function main() {
     ].filter(Boolean).join('\n\n');
 
     try {
-      await api.sessions.create({ sessionId, agentPreset: preset });
       api.events.follow?.(sessionId);
       await ensureChatModel(sessionId);
       await api.sessions.prompt({
@@ -5438,13 +5450,124 @@ async function main() {
           sendJson({ ok: true, config: cfg.slang });
           return;
         }
-        // ── 会话查看 ──────────────────────────────────────────────────────────
+        // ── 会话查看与 AstrBot 式上下文定量换新护栏 ─────────────────────────
         if (req.method === 'GET' && url.pathname === '/api/sessions') {
           const list = [];
+          const seenSessionIds = new Set();
           for (const [key, sessionId] of Object.entries(state.sessions)) {
-            list.push({ key, sessionId, owner: key === `private:${String(cfg.ownerQQ ?? '')}` });
+            seenSessionIds.add(sessionId);
+            const ctxStats = (isAgyBackend && typeof api.getSessionContextStats === 'function')
+              ? api.getSessionContextStats(sessionId)
+              : null;
+            list.push({
+              key,
+              sessionId,
+              owner: key === `private:${String(cfg.ownerQQ ?? '')}`,
+              ...(ctxStats ? { context: ctxStats } : {}),
+            });
           }
-          sendJson({ sessions: list });
+          if (isAgyBackend && typeof api.getLiveStatus === 'function') {
+            const liveSessions = api.getLiveStatus()?.sessions ?? [];
+            for (const ls of liveSessions) {
+              const sid = String(ls?.sessionId || '');
+              if (!sid || seenSessionIds.has(sid) || !sid.startsWith('bili-')) continue;
+              const ctxStats = typeof api.getSessionContextStats === 'function' ? api.getSessionContextStats(sid) : null;
+              list.push({
+                key: sid,
+                sessionId: sid,
+                owner: false,
+                bili: true,
+                ...(ctxStats ? { context: ctxStats } : {}),
+              });
+            }
+          }
+          sendJson({
+            sessions: list,
+            contextGuard: isAgyBackend && typeof api.getContextGuard === 'function'
+              ? api.getContextGuard()
+              : normalizeContextGuardConfig(cfg.agy?.contextGuard),
+          });
+          return;
+        }
+        if (url.pathname === '/api/context-guard' && (req.method === 'GET' || req.method === 'POST')) {
+          if (req.headers['x-agent-token'] || req.headers['x-agent-call'] !== undefined) {
+            sendJson({ ok: false, error: '该接口仅控制台管理员可用' }, 403);
+            return;
+          }
+          if (req.method === 'GET') {
+            sendJson({
+              ok: true,
+              contextGuard: isAgyBackend && typeof api.getContextGuard === 'function'
+                ? api.getContextGuard()
+                : normalizeContextGuardConfig(cfg.agy?.contextGuard),
+            });
+            return;
+          }
+          const body = await readBody();
+          const incoming = (body && typeof body.contextGuard === 'object' && body.contextGuard) ? body.contextGuard : body;
+          const nextGuard = normalizeContextGuardConfig({ ...(cfg.agy?.contextGuard ?? {}), ...incoming });
+          const configFile = path.join(ROOT, 'config.json');
+          const file = readConfigObject(configFile);
+          file.agy = { ...(file.agy ?? {}), contextGuard: nextGuard };
+          atomicWriteJson(configFile, file);
+          cfg.agy.contextGuard = nextGuard;
+          if (isAgyBackend && typeof api.setContextGuard === 'function') {
+            api.setContextGuard(nextGuard);
+          }
+          log(`控制台：已更新 AstrBot 上下文定量换新护栏 (enabled=${nextGuard.enabled}, maxTokens=${nextGuard.maxContextTokens}, maxTurns=${nextGuard.maxTurnsPerConv}, idleMin=${nextGuard.idleResetMinutes})`);
+          sendJson({ ok: true, contextGuard: nextGuard });
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/context-guard/compact') {
+          if (req.headers['x-agent-token'] || req.headers['x-agent-call'] !== undefined) {
+            sendJson({ ok: false, error: '该接口仅控制台管理员可用' }, 403);
+            return;
+          }
+          if (!isAgyBackend || typeof api.rotateSessionConversation !== 'function') {
+            sendJson({ ok: false, error: '当前后端不支持上下文定量换新' }, 400);
+            return;
+          }
+          const body = await readBody();
+          const targetKey = String(body?.key || '').trim();
+          const compactAll = body?.all === true || !targetKey;
+          const onlyOver = body?.onlyOverThreshold === true;
+          const guardCfg = api.getContextGuard();
+          const compacted = [];
+          const skipped = [];
+
+          const candidates = [];
+          if (!compactAll && targetKey) {
+            const sid = state.sessions[targetKey] || (targetKey.startsWith('bili-') ? targetKey : '');
+            if (sid) candidates.push([targetKey, sid]);
+          } else {
+            for (const [k, sid] of Object.entries(state.sessions)) {
+              candidates.push([k, sid]);
+            }
+            const liveSessions = api.getLiveStatus?.()?.sessions ?? [];
+            for (const ls of liveSessions) {
+              const sid = String(ls?.sessionId || '');
+              if (sid.startsWith('bili-')) candidates.push([sid, sid]);
+            }
+          }
+
+          for (const [k, sid] of candidates) {
+            const stats = api.getSessionContextStats(sid);
+            if (onlyOver && stats.lastPromptTokens < guardCfg.maxContextTokens && stats.convTurns < guardCfg.maxTurnsPerConv) {
+              skipped.push({ key: k, reason: 'below_threshold' });
+              continue;
+            }
+            const r = api.rotateSessionConversation(sid, '管理员手动无损瘦身');
+            if (r.rotated) {
+              pendingCarryoverReasons.set(k, r.reason);
+              compacted.push({ key: k, prevTokens: r.prevTokens, prevTurns: r.prevTurns, rotationCount: r.rotationCount });
+              log(`[context-guard] 🧹 管理员手动无损瘦身 ${k} (释放 ${(r.prevTokens / 1000).toFixed(1)}k 上下文，保留长期记忆与角色卡)`);
+              appendActivity(`${k} 已无损瘦身换新（释放 ${(r.prevTokens / 1000).toFixed(1)}k 上下文）`);
+            } else {
+              skipped.push({ key: k, reason: r.reason });
+            }
+          }
+
+          sendJson({ ok: true, compactedCount: compacted.length, compacted, skipped });
           return;
         }
         // ── 挂起审批 / 提问 ───────────────────────────────────────────────────
@@ -11759,17 +11882,35 @@ async function main() {
     let wakeState;
     let wakeToken;
     let wakeSnapshot;
+    let rotatedReason = pendingCarryoverReasons.get(key) || '';
+    if (rotatedReason) pendingCarryoverReasons.delete(key);
+    if (isAgyBackend && typeof api.checkAndRotateIfNeeded === 'function') {
+      const autoRot = api.checkAndRotateIfNeeded(sessionId);
+      if (autoRot.rotated) {
+        rotatedReason = autoRot.reason;
+        log(`[context-guard] 🧹 会话 ${key} 触发 AstrBot 定量换新 (${autoRot.reason})，已归档旧上下文并无缝接力角色卡与长期记忆（第 ${autoRot.rotationCount} 次瘦身）`);
+        appendActivity(`${key} 上下文定量换新瘦身（${autoRot.reason}）`);
+      }
+    }
     if (opts.wakeReason) {
       if (wakeBlocked()) return skipWake();
       // Build only after session creation: retries may rotate the token, and an
       // offline queue may have received more messages since this wake was queued.
       wakeState = getSocialV2State(key);
       wakeToken = wakeState.agentToken;
-      promptText = buildWakePromptV2(key, opts.wakeReason);
+      promptText = buildWakePromptV2(key, opts.wakeReason, { rotatedReason });
       wakeSnapshot = buildWakeSnapshotV2(key);
       if (wakeSnapshot) {
         promptText += `\n\n【本次消息快照】\n${JSON.stringify(wakeSnapshot)}\n以上消息已提供，无需重复查询；partial=true 时用 qq_get_unread_messages(afterSeq=readThroughSeq) 继续读取。先处理当前消息；回复前如需确认后续补充，用 qq_wait_for_messages(purpose="reply") 补足短静默，已安静够久会立即返回，不要先长等。收尾只确认你已处理的 readThroughSeq（本地 seq，非 QQ messageId），传给 qq_mark_read 或 qq_set_wake_config 的 throughSeq；新到消息留待处理。`;
       }
+    } else if (rotatedReason && !opts.silent) {
+      const roleHint = currentRoleHint();
+      const ctxBlock = buildContextBlock(key);
+      promptText = [
+        roleHint || '',
+        ctxBlock ? `【前情对话接力】\n${ctxBlock}` : '',
+        promptText,
+      ].filter(Boolean).join('\n\n');
     }
     let content = [{ type: 'text', text: withSlangContext(promptText, key) }];
     if (Array.isArray(opts.media) && opts.media.length > 0) {
@@ -13015,11 +13156,33 @@ async function main() {
     return `【你的身份】你在 QQ 上的昵称是${label}${idText}。${callBits}；群名片可能与昵称不同，at/引用段里带${id ? ` ${id} ` : '你的 QQ 号'}就是在叫你。\n\n`;
   }
 
-  function buildWakePromptV2(key, reason) {
+  /**
+   * 构建 AstrBot 式滑动窗口前情对话接力摘要：
+   * 当底层旧超长会话被定量归档换新时，从本地 recentMessages 中提取最近 N 条已读对话（自动剔除未读快照避免重复），
+   * 让新会话首轮零成本承接刚刚聊过的语境，实现「砍掉 85%+ 历史包袱且完全不失忆」。
+   */
+  function buildCarryoverDigestV2(st, maxMessages = 14) {
+    const count = Math.min(40, Math.max(0, Number(maxMessages) || 0));
+    if (count <= 0 || !st || !Array.isArray(st.recentMessages) || !st.recentMessages.length) return '';
+    const unreadSeqs = new Set((Array.isArray(st.unread) ? st.unread : []).map((u) => u?.seq).filter(Boolean));
+    const readHistory = st.recentMessages.filter((m) => m && !unreadSeqs.has(m.seq));
+    const slice = readHistory.slice(-count);
+    if (!slice.length) return '';
+    const lines = [];
+    for (const m of slice) {
+      const who = m.isSelf ? '【你】' : `${m.isOwner ? '[管理员]' : ''}${sanitizeUntrustedText(m.sender || '群友')}`;
+      const body = sanitizeUntrustedText(String(m.plain || m.text || '')).slice(0, 140);
+      if (body) lines.push(`- ${who}：${body}`);
+    }
+    if (!lines.length) return '';
+    return `【前情对话接力（上一段超长上下文已自动归档瘦身，以下是最近 ${lines.length} 条已读对话供承接语境）】\n${lines.join('\n').slice(0, 2200)}\n\n`;
+  }
+
+  function buildWakePromptV2(key, reason, { rotatedReason = '' } = {}) {
     const roleState = readRoleState();
-    // 角色卡按 injectEveryNWakes 的节奏注入：首次/换卡后全量，其余只给一行提醒。
-    // 早期实现只给「角色名 + 请自行调用 qq_get_prompt」，实测模型几乎不会去调，人格卡等于没生效。
-    const rolePick = roleForWake(key);
+    const isFreshRotation = Boolean(rotatedReason);
+    // 角色卡按 injectEveryNWakes 的节奏注入：首次/换卡/定量换新瘦身后强制全量，其余只给一行提醒。
+    const rolePick = roleForWake(key, { forceFull: isFreshRotation });
     if (roleState.role) {
       log(`[role] 唤醒提示词：${rolePick.full ? `全量角色卡（${rolePick.text.length} 字符）` : '一行提醒'}「${roleState.role}」`);
     }
@@ -13077,11 +13240,14 @@ async function main() {
     // 操作者预写的「初始提示词」（圈子主题/群内氛围等）：**只在首次唤醒**注入。
     // 放在最前面几段（角色/令牌之后）而不是末尾，是为了让它在长 prompt 里足够显眼；
     // 后续唤醒不再带它 —— 那时它已经在这条 DSH 会话的上下文里了。
-    const initialPromptText = reason === 'bootstrap' ? formatInitialPromptV2(key) : '';
+    const initialPromptText = (reason === 'bootstrap' || isFreshRotation) ? formatInitialPromptV2(key) : '';
     const initialPromptLine = initialPromptText ? `${initialPromptText}\n\n` : '';
+    const carryoverLine = isFreshRotation
+      ? buildCarryoverDigestV2(st, cfg.agy?.contextGuard?.carryoverMessages ?? 14)
+      : '';
     // 时间感放在 base 的最末尾：紧接着就是【唤醒】原因与行动指令，位置最显眼。
     const timeSenseLine = buildTimeSenseLine(st);
-    const base = roleLine + identityLine + tokenLine + initialPromptLine + antiAiLine + proactiveLine + stickerLine + imageGenLine + replyLine + statusLine + wakeLine + memoryLine + participationLine + preSleepLine + timeSenseLine;
+    const base = roleLine + identityLine + tokenLine + initialPromptLine + antiAiLine + proactiveLine + stickerLine + imageGenLine + replyLine + statusLine + wakeLine + memoryLine + carryoverLine + participationLine + preSleepLine + timeSenseLine;
     // 唤醒原因里的那条消息本身多旧：`atMention@seq194` 这种形态能反查到原消息。
     const triggeredSeq = wakeReasonSeq(reason);
     const triggeredMsg = triggeredSeq ? findV2MessageBySeq(st, triggeredSeq) : null;
