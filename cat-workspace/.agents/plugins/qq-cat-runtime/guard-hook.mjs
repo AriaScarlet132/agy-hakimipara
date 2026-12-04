@@ -24,6 +24,8 @@ const ALLOWED_MCP_SERVERS = new Set([
   'qq-cat-runtime_onebot',
   'qq-cat-runtime_onebot-host',
   'qq-cat-runtime_web-search-safe',
+  'bear-tools',
+  'qq-cat-runtime_bear-tools',
   'agy-hakimipara_onebot',
   'agy-hakimipara_onebot-host',
   'agy-hakimipara_web-search-safe',
@@ -48,6 +50,11 @@ const ALLOWED_TOOL_PREFIXES = [
   'mcp__agy-hakimipara_onebot-host__',
   'mcp_agy-hakimipara_web-search-safe_',
   'mcp__agy-hakimipara_web-search-safe__',
+  'mcp_bear-tools_',
+  'mcp__bear-tools__',
+  'mcp_qq-cat-runtime_bear-tools_',
+  'mcp__qq-cat-runtime_bear-tools__',
+  'bear_',
   'qq_',
   'bili_',
 ];
@@ -109,7 +116,7 @@ const SCHEMA_READ_TOOLS = new Set([
   'read_file',
 ]);
 
-const ALLOWED_SCHEMA_REL_RE = /^(?:qq-cat-runtime_|agy-hakimipara_)?(onebot|onebot-host|web-search-safe)\/[^/\\]+\.(json|md)$/i;
+const ALLOWED_SCHEMA_REL_RE = /^(?:qq-cat-runtime_|agy-hakimipara_)?(onebot|onebot-host|web-search-safe|bear-tools)\/[^/\\]+\.(json|md)$/i;
 
 function isAllowedMcpSchemaPath(rawPath) {
   if (typeof rawPath !== 'string') return false;

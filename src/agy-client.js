@@ -183,7 +183,7 @@ export function normalizeAgyToolName(toolName, toolInfo) {
     return `mcp__${dunderMatch[1]}__${dunderMatch[2]}`;
   }
 
-  const singleMatch = rawName.match(/^mcp_(?:qq-cat-runtime_|agy-hakimipara_)(onebot-host|onebot|web-search-safe)_(.+)$/);
+  const singleMatch = rawName.match(/^mcp_(?:qq-cat-runtime_|agy-hakimipara_)(onebot-host|onebot|web-search-safe|bear-tools)_(.+)$/);
   if (singleMatch) {
     return `mcp__${singleMatch[1]}__${singleMatch[2]}`;
   }
@@ -358,6 +358,7 @@ export class AgyApiClient {
     contextGuard = undefined,
     log = () => {},
     resolveKey = () => '',
+    resolveObservedSeq = () => 0,
     spawnImpl = nodeSpawn,
     execFileImpl = nodeExecFile,
     maxLiveHistory = 500,
@@ -380,6 +381,7 @@ export class AgyApiClient {
       : 600000;
     this.contextGuard = normalizeContextGuardConfig(contextGuard);
     this.resolveKey = typeof resolveKey === 'function' ? resolveKey : () => '';
+    this.resolveObservedSeq = resolveObservedSeq;
     this._spawn = spawnImpl;
     this._execFile = execFileImpl;
     this._hasCustomSpawn = spawnImpl !== nodeSpawn;
@@ -1230,6 +1232,7 @@ export class AgyApiClient {
         requestId,
         promptText,
         enqueuedAt: Date.now(),
+        bearWebGrant: String(payload?.bearWebGrant || ''),
       });
       session.updatedAt = Date.now();
       this._drainSessionQueue(sessionId);
@@ -1673,7 +1676,9 @@ export class AgyApiClient {
           windowsHide: true,
           env: {
             ...process.env,
-            ...(boundKey ? { QQ_BRIDGE_SELF_KEY: boundKey } : {}),
+            QQ_BRIDGE_SELF_KEY: boundKey,
+            QQ_BEAR_OBSERVED_SEQ: String(boundKey ? this.resolveObservedSeq(boundKey) : 0),
+            QQ_BEAR_WEB_GRANT: boundKey ? job.bearWebGrant : '',
           },
         });
       } catch (error) {

@@ -150,6 +150,11 @@ export function ensureRuntimeInitialized(dataDir = resolveDataDir()) {
     const nodeCmd = process.execPath || 'node';
     const mcpConfig = {
       mcpServers: {
+        'bear-tools': {
+          command: nodeCmd,
+          args: [path.join(CODE_ROOT, 'src', 'mcp-bear-tools.js')],
+          env: { QQ_CAT_DATA_DIR: dataDir },
+        },
         onebot: {
           command: nodeCmd,
           args: [path.join(CODE_ROOT, 'src', 'mcp-onebot-safe.js')],

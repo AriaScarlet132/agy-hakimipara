@@ -193,7 +193,7 @@ function createMockForwardServer({ expectedToken = '' } = {}) {
   };
 }
 
-function dialReverseMockBot({ port, wsPath = '/onebot/v11/ws', token = '', selfId = '20001' }) {
+function dialReverseMockBot({ port, wsPath = '/onebot/v11/ws', token = '', selfId = '20001', onAction = handleMockAction }) {
   return new Promise((resolve, reject) => {
     const key = crypto.randomBytes(16).toString('base64');
     const headers = {
@@ -214,7 +214,7 @@ function dialReverseMockBot({ port, wsPath = '/onebot/v11/ws', token = '', selfI
       if (head?.length) socket.unshift(head);
       attachFrameReader(socket, false, (msg) => {
         const reqObj = JSON.parse(msg);
-        const replyObj = handleMockAction(reqObj);
+        const replyObj = onAction(reqObj);
         socket.write(encodeFrame(JSON.stringify(replyObj), true));
       });
       resolve({
@@ -564,14 +564,28 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
   const bridgePort = await getFreePort();
   const sidecarPort = await getFreePort();
   const consoleToken = 'test-console-token-abcdef1234567890';
+  const ownerKey = 'private:40001';
+  const ownerAgentToken = crypto.randomBytes(16).toString('hex');
+  const otherKey = 'private:40002';
+  const otherAgentToken = crypto.randomBytes(16).toString('hex');
+
+  const stateDir = path.join(tmpDataDir, 'state');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'social-v2.json'), JSON.stringify({
+    conversations: {
+      [ownerKey]: { agentToken: ownerAgentToken },
+      [otherKey]: { agentToken: otherAgentToken },
+    },
+  }));
 
   fs.writeFileSync(
     path.join(tmpDataDir, 'config.json'),
     JSON.stringify({
       consolePort: bridgePort,
       consoleToken,
-      ownerQQ: '',
-      allow: { groups: [], private: [], allowAllWhenEmpty: false },
+      ownerQQ: '40001',
+      allow: { groups: [], private: ['40001'], allowAllWhenEmpty: false },
+      socialV2: { enabled: false },
       onebot: {
         preset: 'napcat-reverse',
         mode: 'ws-reverse',
@@ -630,7 +644,16 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
     assert.ok(sidecarHtml.includes('机器人接入'));
 
     // 3. Connect mock NapCat reverse WS client into bridgePort
-    peer = await dialReverseMockBot({ port: bridgePort, token: 'e2e-ob-tok' });
+    const avatarDeliveries = [];
+    peer = await dialReverseMockBot({
+      port: bridgePort,
+      token: 'e2e-ob-tok',
+      onAction(request) {
+        if (request.action !== 'send_private_msg') return handleMockAction(request);
+        avatarDeliveries.push(request.params);
+        return { status: 'ok', retcode: 0, data: { message_id: 9001 }, echo: request.echo };
+      },
+    });
     await new Promise((r) => setTimeout(r, 150));
 
     // 4. Verify /api/onebot/config, /api/onebot/test, /api/onebot/contacts, /api/onebot/proxy
@@ -662,6 +685,29 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
     const proxyJson = await proxyRes.json();
     assert.equal(proxyJson.ok, true);
     assert.equal(proxyJson.data.nickname, '测试小猫');
+
+    // Closed-agent self image stays limited to the owner with the owner's session token.
+    const sendSelfImage = (key, token) => fetch('http://127.0.0.1:' + bridgePort + '/api/socialV2/send-self-image', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-console-token': consoleToken,
+        'x-agent-call': '1',
+        ...(token ? { 'x-agent-token': token } : {}),
+      },
+      body: JSON.stringify({ key }),
+    });
+    assert.equal((await sendSelfImage(ownerKey)).status, 403);
+    assert.equal((await sendSelfImage(ownerKey, otherAgentToken)).status, 403);
+    assert.equal((await sendSelfImage(otherKey, otherAgentToken)).status, 403);
+    const ownerAvatar = await (await sendSelfImage(ownerKey, ownerAgentToken)).json();
+    assert.equal(ownerAvatar.ok, true);
+    assert.equal(ownerAvatar.messageId, 9001);
+    assert.equal(avatarDeliveries.length, 1);
+    const delivery = avatarDeliveries[0];
+    assert.equal(delivery.user_id, 40001);
+    assert.equal(delivery.message[0].type, 'image');
+    assert.ok(delivery.message[0].data.file.startsWith('base64://'));
 
     // Verify fresh user installation immediately exposes all 202 built-in stickers across all 3 packs out-of-the-box!
     const stickersRes = await fetch(`http://127.0.0.1:${bridgePort}/api/stickers`, {

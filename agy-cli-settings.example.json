@@ -13,7 +13,9 @@
       "mcp(web-search-safe/*)",
       "mcp(qq-cat-runtime_onebot/*)",
       "mcp(qq-cat-runtime_onebot-host/*)",
-      "mcp(qq-cat-runtime_web-search-safe/*)"
+      "mcp(qq-cat-runtime_web-search-safe/*)",
+      "mcp(bear-tools/*)",
+      "mcp(qq-cat-runtime_bear-tools/*)"
     ],
     "deny": [
       "command(*)",

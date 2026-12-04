@@ -17,6 +17,12 @@
       "args": [
         "${PLUGIN_ROOT}/../../../../src/mcp-web-search-safe.js"
       ]
+    },
+    "bear-tools": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/../../../../src/mcp-bear-tools.js"
+      ]
     }
   }
 }

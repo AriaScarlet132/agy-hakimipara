@@ -65,7 +65,10 @@ export function parseRoleSections(text) {
  * 取出某次仿真真正要注入的人格文本（已去掉模式标记）。
  * @param {'v1'|'v2'} mode
  */
-export function selectRoleText(text, mode) {
+export function selectRoleText(text, mode, { includeOwnerRules = true } = {}) {
+  if (!includeOwnerRules) {
+    text = String(text ?? '').split(/^##[ \t]+主人设定的全局行为规则[ \t]*\r?$/m, 1)[0];
+  }
   const want = mode === 'v1' ? 'v1' : 'v2';
   return parseRoleSections(text)
     .filter((section) => section.mode === 'all' || section.mode === want)
