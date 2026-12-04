@@ -49,6 +49,7 @@ const ALLOWED_TOOL_PREFIXES = [
   'mcp_agy-hakimipara_web-search-safe_',
   'mcp__agy-hakimipara_web-search-safe__',
   'qq_',
+  'bili_',
 ];
 
 const ALLOWED_EXACT_TOOLS = new Set([

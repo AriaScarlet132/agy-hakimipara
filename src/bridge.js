@@ -15,6 +15,7 @@ import { unwrap, createTurnCollector } from './turn-collector.js';
 import { AgyApiClient, AGY_EFFORT_OPTIONS, resolveAgyBinary } from './agy-client.js';
 import { CODE_ROOT, ensureRuntimeInitialized } from './runtime-paths.js';
 import { resolveCodexBinary, generateImageWithCodex } from './codex-imagegen.js';
+import { BiliAuthError, createBiliClient, normalizeBiliConfig } from './bili-client.js';
 import { checkPluginUpdate, getInstalledPluginDir, getLocalVersionInfo, performOnlineUpdate } from './self-updater.js';
 import { callClientLsRpc, discoverClientLanguageServer } from './client-ls-runner.js';
 import { mdToPlain, splitForQQ, truncateText, truncateTextTail } from './md-to-plain.js';
@@ -2832,7 +2833,7 @@ async function main() {
     defaultEffort: cfg.agy.effort,
     turnTimeoutMs: cfg.agy.turnTimeoutMs,
     log,
-    resolveKey: (sid) => reverse.get(sid) || '',
+    resolveKey: (sid) => reverse.get(sid) || (String(sid || '').startsWith('bili-') ? String(sid) : ''),
   });
   void api.refreshClientLsStatus({ force: true }).catch(() => {});
   // DSH 的模型目录 RPC：0.1.5 是 `session/modelCatalog`。**不能走基类门面**
@@ -3165,6 +3166,158 @@ async function main() {
     }
   }
 
+  // ── Bilibili 连接与增量监听运行时状态 ────────────────────────────────────
+  cfg.bilibili = normalizeBiliConfig(cfg.bilibili);
+  const biliClient = createBiliClient({ dataDir: ROOT });
+  const biliRuntime = {
+    running: false,
+    busy: false,
+    lastPollAt: '',
+    lastError: '',
+    timer: null,
+    wakeCounter: new Map(),
+  };
+
+  function getAllowedBiliMids() {
+    const c = normalizeBiliConfig(cfg.bilibili);
+    return [...new Set([c.ownerMid, ...c.allowMids].filter(Boolean))];
+  }
+
+  function resolveBiliStickerFilePath(stickerId) {
+    const id = String(stickerId || '').trim();
+    if (!id) return '';
+    const store = loadStickerStore(STICKER_FILE);
+    const merged = mergeStickerLibrary(store, CODE_ROOT);
+    const found = findSticker(merged, id);
+    if (found && found.filePath && fs.existsSync(found.filePath)) {
+      return found.filePath;
+    }
+    return '';
+  }
+
+  async function dispatchBiliWakePrompt(sessionKey, promptBody, { fromAdmin = false } = {}) {
+    if (!dshReady) return;
+    if (!fromAdmin && socialV2.paused) {
+      log(`[bili] 当前全局 AI 已处于暂停状态，跳过自动唤醒 ${sessionKey}`);
+      return;
+    }
+    const preset = resolvePresetName(cfg.socialV2?.agentPreset || cfg.agentPreset || 'qq-chat-v2') || 'qq-chat-v2';
+    const sessionId = sessionKey;
+    const count = (biliRuntime.wakeCounter.get(sessionId) || 0) + 1;
+    biliRuntime.wakeCounter.set(sessionId, count);
+
+    const injectEvery = Math.max(1, Number(cfg.role?.injectEveryNWakes ?? 4) || 4);
+    const needRole = count === 1 || (count - 1) % injectEvery === 0;
+    const roleHint = needRole ? currentRoleHintV2() : '';
+    const fullPrompt = [
+      roleHint ? `【当前角色设定】\n${roleHint}` : '',
+      promptBody,
+    ].filter(Boolean).join('\n\n');
+
+    try {
+      await api.sessions.create({ sessionId, agentPreset: preset });
+      api.events.follow?.(sessionId);
+      await ensureChatModel(sessionId);
+      await api.sessions.prompt({
+        sessionId,
+        mode: 'queue',
+        content: [{ type: 'text', text: fullPrompt }],
+      });
+    } catch (err) {
+      log(`[bili] 唤醒会话 ${sessionId} 失败:`, err?.message ?? err);
+    }
+  }
+
+  async function runBiliPollTick() {
+    if (biliRuntime.busy) return;
+    const bCfg = normalizeBiliConfig(cfg.bilibili);
+    if (!bCfg.enabled) {
+      biliRuntime.running = false;
+      return;
+    }
+    biliRuntime.busy = true;
+    biliRuntime.running = true;
+    try {
+      const { dms, mentions } = await biliClient.pollNewEvents(bCfg);
+      biliRuntime.lastPollAt = new Date().toISOString();
+      biliRuntime.lastError = '';
+
+      if (dms.length > 0) {
+        const byMid = new Map();
+        for (const dm of dms) {
+          const list = byMid.get(dm.talkerMid) || [];
+          list.push(dm);
+          byMid.set(dm.talkerMid, list);
+        }
+        for (const [mid, list] of byMid.entries()) {
+          const isOwner = Boolean(bCfg.ownerMid && mid === bCfg.ownerMid);
+          const speakerLabel = isOwner ? `${bCfg.ownerName || '主人'} (UID:${mid})` : `B站白名单好友 (UID:${mid})`;
+          const msgLines = list.map((m) => `[${m.timeText || '刚刚'}] ${speakerLabel}：${sanitizeUntrustedText(m.text)}${m.imageUrl ? ` (图片: ${m.imageUrl})` : ''}`).join('\n');
+          log(`[bili] 收到来自 UID:${mid} 的 ${list.length} 条新 B 站私信，正在唤醒哈基米响应`);
+          appendActivity(`B站私信 收到 UID:${mid} (${list.length} 条)：${list[list.length - 1].text.slice(0, 60)}`);
+
+          const prompt = [
+            `【B站私信新消息通知】`,
+            `发送方：${speakerLabel}`,
+            msgLines,
+            `说明：这是来自 Bilibili 私信的真实消息（非 QQ 群聊）。` +
+              (bCfg.allowSendDm
+                ? `请结合你的人格设定自然回应，直接调用工具 \`bili_send_dm\`（参数 \`toMid="${mid}"\`，可选附带 \`stickerId\` 发送表情包）将回复发回对方 B 站私信；如果对方发了 BV 视频号或分享卡片，你可以先调 \`bili_read_video\` 读懂视频内容与热评再聊！你的纯文本输出不会自动发出，务必通过 \`bili_send_dm\` 发送。`
+                : `当前控制台已关闭私信发送开关，请仅阅读理解，不要尝试发送。`),
+          ].join('\n\n');
+          await dispatchBiliWakePrompt(`bili-dm:${mid}`, prompt);
+        }
+      }
+
+      if (mentions.length > 0) {
+        for (const item of mentions) {
+          const isOwner = Boolean(bCfg.ownerMid && item.mid === bCfg.ownerMid);
+          const who = `${sanitizeUntrustedText(item.uname || '用户')}${isOwner ? `（${bCfg.ownerName || '主人'}）` : ''} (UID:${item.mid})`;
+          log(`[bili] 收到 B 站收件箱(${item.kind}) 来自 ${item.mid}: ${item.content.slice(0, 50)}`);
+          appendActivity(`B站通知(${item.kind}) UID:${item.mid}：${item.content.slice(0, 60)}`);
+
+          const prompt = [
+            `【B站评论区 ${item.kind === 'at' ? '@提及' : '回复'} 通知】`,
+            `来自：${who}`,
+            `关联稿件/标题：${sanitizeUntrustedText(item.targetTitle || item.bvid || item.oid)}`,
+            `内容：${sanitizeUntrustedText(item.content)}`,
+            `定位参数：bvid="${item.bvid}" oid="${item.oid}" type=${item.businessId || 1} root="${item.root || item.parent}" parent="${item.parent}"`,
+            bCfg.allowPublicComment
+              ? `说明：控制台已开启公开评论回复权限。若值得回应，可先调用 \`bili_read_video\` 了解视频背景，再调用 \`bili_reply_comment\` 回复该楼层；若无需回复可直接结束回合。`
+              : (bCfg.allowSendDm && isOwner
+                  ? `说明：控制台当前未开启公开评论写入，但发送者是主人，你可以通过 \`bili_send_dm(toMid="${item.mid}")\` 私信回应主人。`
+                  : `说明：控制台当前关闭了公开评论回复权限，请只读了解，无需调用写操作。`),
+          ].join('\n');
+          await dispatchBiliWakePrompt(`bili-inbox:${item.mid}`, prompt);
+        }
+      }
+    } catch (err) {
+      biliRuntime.lastError = String(err?.message ?? err);
+      log('[bili] 后台轮询异常:', biliRuntime.lastError);
+    } finally {
+      biliRuntime.busy = false;
+    }
+  }
+
+  function scheduleBiliWatch() {
+    if (biliRuntime.timer) {
+      clearInterval(biliRuntime.timer);
+      biliRuntime.timer = null;
+    }
+    const bCfg = normalizeBiliConfig(cfg.bilibili);
+    if (!bCfg.enabled) {
+      biliRuntime.running = false;
+      return;
+    }
+    biliRuntime.running = true;
+    const intervalMs = Math.max(10_000, bCfg.pollIntervalSec * 1000);
+    void runBiliPollTick();
+    biliRuntime.timer = setInterval(() => {
+      void runBiliPollTick();
+    }, intervalMs);
+    biliRuntime.timer.unref?.();
+  }
+
   // ── Token 用量账本（控制台「令牌与花费」） ───────────────────────────────
   // 权威总量取 DSH 的 tokenUsage 投影（整条会话日志累计，含桥接启动前的历史），
   // 逐轮明细由 assistant/message 的 usage 折叠而来；花费在读取时按价目表折算。
@@ -3173,11 +3326,13 @@ async function main() {
     file: TOKEN_USAGE_FILE,
     log: (...args) => log(...args),
     priceTable,
-    // 会话 → QQ 会话归属：学习会话单独记账，其余未知会话归入「未归属」。
+    // 会话 → QQ / B站 会话归属：学习会话单独记账，B站私信/通知会话按 bili-* 归属。
     resolveKey: (sessionId) => reverse.get(sessionId)
-      ?? (learnerSessions.has(sessionId) || (slangLearnerSessionId && sessionId === slangLearnerSessionId)
-        ? 'internal:黑话学习'
-        : undefined)
+      ?? (String(sessionId || '').startsWith('bili-')
+        ? String(sessionId)
+        : (learnerSessions.has(sessionId) || (slangLearnerSessionId && sessionId === slangLearnerSessionId)
+            ? 'internal:黑话学习'
+            : undefined))
   });
 
   /** sessionId -> 最近一次已知的实际模型。切换模型会让单价差好几倍，所以按会话记。 */
@@ -4226,7 +4381,8 @@ async function main() {
         if (!hasToken) {
           const tokenlessAgentAllowed = url.pathname === '/api/status'
             || url.pathname.startsWith('/api/send/')
-            || url.pathname.startsWith('/api/images/');
+            || url.pathname.startsWith('/api/images/')
+            || url.pathname.startsWith('/api/bili/agent/');
           if (!tokenlessAgentAllowed) {
             sendJson({ ok: false, error: '未授权：该接口的智能体调用必须携带有效的会话令牌' }, 403);
             return;
@@ -4387,6 +4543,17 @@ async function main() {
             // 上游健康只给操作者看：它包含网关诊断信息（good/hint），
             // 属于管理侧观测，不该进 QQ 会话里那个受限的智能体视图。
             onebot: onebotHealthSnapshot(),
+            bilibili: {
+              ...(await biliClient.getStatus({
+                verifyOnline: false,
+                dailyCommentLimit: cfg.bilibili?.dailyCommentLimit ?? 10,
+              })),
+              enabled: Boolean(cfg.bilibili?.enabled),
+              ownerMid: cfg.bilibili?.ownerMid || '',
+              ownerName: cfg.bilibili?.ownerName || '主人',
+              pollerRunning: biliRuntime.running,
+              lastPollAt: biliRuntime.lastPollAt,
+            },
             consolePort: boundBridgePort,
             reverseWsUrl: `ws://127.0.0.1:${boundBridgePort}${cfg.onebot?.reversePath || '/onebot/v11/ws'}`,
             sidecarMode: Boolean(process.env.QQ_CAT_SIDECAR_MODE),
@@ -5448,9 +5615,26 @@ async function main() {
           return;
         }
         if (req.method === 'GET' && url.pathname === '/api/live/stream') {
+          // 驱逐客户端旧隐藏标签页中驻留的历史版本 console.html 死循环重连（旧版仅在收到 401 时终止重连循环释放连接池）
+          if (url.searchParams.get('v') !== '2') {
+            sendJson({ ok: false, error: 'legacy_stream_retired' }, 401);
+            return;
+          }
           const key = String(url.searchParams.get('key') ?? '').trim();
           const rawLimit = Number(url.searchParams.get('limit'));
           const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.round(rawLimit)) : 150;
+          // 防止多个后台隐藏标签页/iframe 累积永久 SSE 长连接耗尽 Chromium 同源 6 连接池硬上限：
+          // 最多同时保留最新 2 条活跃 SSE 流，超出时主动回收最早的连接。
+          if (!globalThis.__catActiveLiveSseStreams) {
+            globalThis.__catActiveLiveSseStreams = new Set();
+          }
+          const activeStreams = globalThis.__catActiveLiveSseStreams;
+          while (activeStreams.size >= 2) {
+            const oldest = activeStreams.values().next().value;
+            if (!oldest) break;
+            activeStreams.delete(oldest);
+            try { oldest.evict(); } catch {}
+          }
           req.socket?.setTimeout?.(0);
           res.setTimeout?.(0);
           res.writeHead(200, {
@@ -5473,15 +5657,25 @@ async function main() {
           let closed = false;
           let unsubscribe = null;
           let pingTimer = null;
+          let streamRecord = null;
           const cleanup = () => {
             if (closed) return;
             closed = true;
+            if (streamRecord) activeStreams.delete(streamRecord);
             if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
             if (unsubscribe) {
               try { unsubscribe(); } catch {}
               unsubscribe = null;
             }
           };
+          streamRecord = {
+            openedAt: Date.now(),
+            evict: () => {
+              cleanup();
+              try { res.end(); } catch {}
+            },
+          };
+          activeStreams.add(streamRecord);
           if (isAgyBackend && typeof api.subscribeLive === 'function') {
             unsubscribe = api.subscribeLive((entry) => {
               if (closed || res.writableEnded || res.destroyed) { cleanup(); return; }
@@ -5515,9 +5709,22 @@ async function main() {
             sendJson({ ok: false, error: '指令过长（上限 4000 字）' }, 400);
             return;
           }
+          const biliKeyMatch = /^(bili-dm|bili-inbox):(\d{1,20})$/.exec(key);
+          if (biliKeyMatch) {
+            if (!dshReady) {
+              sendJson({ ok: false, error: '推理引擎当前不可用，请稍后再试' }, 503, { safeError: true });
+              return;
+            }
+            const promptText = `【管理员控制台指令】\n${textInput}\n\n（以上为管理员从网页控制台向当前 B 站会话 ${key} 下发的实时指令，请立即响应执行；如需发送 B 站私信请调用 bili_send_dm。）`;
+            await dispatchBiliWakePrompt(key, promptText, { fromAdmin: true });
+            log(`控制台实时围观插话 (${key}): ${textInput.slice(0, 80)}`);
+            appendActivity(`${key} 管理员控制台指令：${textInput.slice(0, 80)}`);
+            sendJson({ ok: true, key });
+            return;
+          }
           const keyMatch = /^(group|private):(\d+)$/.exec(key);
           if (!keyMatch) {
-            sendJson({ ok: false, error: 'key 格式应为 group:群号 或 private:QQ号' }, 400);
+            sendJson({ ok: false, error: 'key 格式应为 group:群号、private:QQ号 或 bili-dm:UID' }, 400);
             return;
           }
           const kind = keyMatch[1];
@@ -8856,6 +9063,289 @@ async function main() {
           sendJson({ ok: true, port: boundBridgePort, url: targetUrl });
           return;
         }
+        // ── Bilibili 扫码连接、配置管理与智能体安全代理路由 ────────────────────
+        if (url.pathname.startsWith('/api/bili/admin/')) {
+          if (req.headers['x-agent-token'] || req.headers['x-agent-call'] !== undefined) {
+            sendJson({ ok: false, error: '该 B 站管理接口仅控制台管理员可用' }, 403);
+            return;
+          }
+          if (req.method === 'GET' && url.pathname === '/api/bili/admin/status') {
+            try {
+              const bCfg = normalizeBiliConfig(cfg.bilibili);
+              const verifyOnline = url.searchParams.get('verify') === '1';
+              const status = await biliClient.getStatus({
+                verifyOnline,
+                ownerMid: bCfg.ownerMid,
+                dailyCommentLimit: bCfg.dailyCommentLimit,
+              });
+              sendJson({
+                ok: true,
+                config: bCfg,
+                status,
+                poller: {
+                  running: biliRuntime.running,
+                  lastPollAt: biliRuntime.lastPollAt,
+                  lastError: biliRuntime.lastError,
+                },
+              });
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 500, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/bili/admin/config') {
+            const body = await readBody();
+            const incoming = (body && typeof body.config === 'object' && body.config) ? body.config : body;
+            const nextBili = normalizeBiliConfig({ ...cfg.bilibili, ...incoming });
+            const configFile = path.join(ROOT, 'config.json');
+            const file = readConfigObject(configFile);
+            file.bilibili = nextBili;
+            atomicWriteJson(configFile, file);
+            cfg.bilibili = nextBili;
+            scheduleBiliWatch();
+            log(`控制台：已保存 B 站接入配置 (enabled=${nextBili.enabled}, ownerMid=${nextBili.ownerMid || '未设'}, allowDm=${nextBili.allowSendDm}, allowComment=${nextBili.allowPublicComment})`);
+            const status = await biliClient.getStatus({
+              verifyOnline: Boolean(nextBili.ownerMid),
+              ownerMid: nextBili.ownerMid,
+              dailyCommentLimit: nextBili.dailyCommentLimit,
+            });
+            const sameMidWarn = (status.loggedIn && nextBili.ownerMid && status.account?.mid === nextBili.ownerMid)
+              ? '提示：你填写的主人 UID 与当前扫码登录的 B 站账号相同（B站不支持自己给自己发私信；如需私信互动请用猫猫小号扫码并在此填写你的大号 UID，仅在群聊看片则无需填主人 UID）。'
+              : '';
+            sendJson({
+              ok: true,
+              config: nextBili,
+              status,
+              warn: sameMidWarn,
+              poller: { running: biliRuntime.running, lastPollAt: biliRuntime.lastPollAt, lastError: biliRuntime.lastError },
+            });
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/bili/admin/qr/start') {
+            try {
+              const resQr = await biliClient.qrStart();
+              sendJson({ ok: true, ...resQr });
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, err instanceof BiliAuthError ? 400 : 502, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/bili/admin/qr/poll') {
+            try {
+              const body = await readBody();
+              const resQr = await biliClient.qrPoll(String(body?.id || ''));
+              if (resQr.status === 'success' && resQr.account) {
+                log(`控制台：B站扫码登录成功 -> ${resQr.account.uname} (UID:${resQr.account.mid})`);
+                appendActivity(`B站账号已扫码接入：${resQr.account.uname} (UID:${resQr.account.mid})`);
+                scheduleBiliWatch();
+              }
+              sendJson({ ok: true, ...resQr });
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, err instanceof BiliAuthError ? 400 : 502, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/bili/admin/qr/cancel') {
+            const body = await readBody();
+            sendJson({ ok: true, ...biliClient.qrCancel(String(body?.id || '')) });
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/bili/admin/cookie') {
+            try {
+              const body = await readBody();
+              const account = await biliClient.loginWithCookie(body);
+              log(`控制台：B站 Cookie 导入验证成功 -> ${account.uname} (UID:${account.mid})`);
+              appendActivity(`B站账号已通过 Cookie 接入：${account.uname} (UID:${account.mid})`);
+              scheduleBiliWatch();
+              sendJson({ ok: true, account });
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/bili/admin/logout') {
+            biliClient.logout();
+            log('控制台：已退出 B 站账号并清除本地凭据');
+            appendActivity('B站账号已退出登录');
+            sendJson({ ok: true });
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/bili/admin/test-dm') {
+            try {
+              const body = await readBody();
+              const bCfg = normalizeBiliConfig(cfg.bilibili);
+              const toMid = String(body?.toMid || bCfg.ownerMid || '').trim();
+              const textMsg = String(body?.text || '哈喽！我是 AGY 哈基米，B 站私信通道已经打通啦～🐾').trim();
+              if (!toMid) {
+                sendJson({ ok: false, error: '请先填写主人 B 站 UID 或目标测试 UID' }, 400, { safeError: true });
+                return;
+              }
+              const r = await biliClient.sendDm({ toMid, text: textMsg });
+              log(`控制台：向 B 站 UID:${toMid} 发送测试私信成功 (receipt=${r.receipts.join(',')})`);
+              sendJson(r);
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'GET' && url.pathname === '/api/bili/admin/video-preview') {
+            try {
+              const target = String(url.searchParams.get('target') || '').trim();
+              const v = await biliClient.readVideo(target, { maxSubtitleLines: 40, maxComments: 6 });
+              sendJson(v);
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
+            }
+            return;
+          }
+          sendJson({ ok: false, error: '未知的 B 站管理接口' }, 404);
+          return;
+        }
+
+        if (url.pathname.startsWith('/api/bili/agent/')) {
+          const bCfg = normalizeBiliConfig(cfg.bilibili);
+          if (req.method === 'GET' && url.pathname === '/api/bili/agent/status') {
+            const st = await biliClient.getStatus({ verifyOnline: false, dailyCommentLimit: bCfg.dailyCommentLimit });
+            sendJson({
+              ok: true,
+              loggedIn: st.loggedIn,
+              account: st.account ? { mid: st.account.mid, uname: st.account.uname, level: st.account.level } : null,
+              ownerMid: bCfg.ownerMid,
+              ownerName: bCfg.ownerName,
+              allowMids: getAllowedBiliMids(),
+              allowSendDm: bCfg.allowSendDm,
+              allowPublicComment: bCfg.allowPublicComment,
+              quota: st.quota,
+              ban: st.ban,
+            });
+            return;
+          }
+          if (req.method === 'GET' && url.pathname === '/api/bili/agent/video') {
+            try {
+              const target = String(url.searchParams.get('target') || '').trim();
+              const page = Number(url.searchParams.get('page')) || 0;
+              const includeSubtitles = url.searchParams.get('subtitles') !== '0';
+              const includeComments = url.searchParams.get('comments') !== '0';
+              const maxSubtitleLines = Number(url.searchParams.get('maxSubLines')) || 120;
+              const maxComments = Number(url.searchParams.get('maxComments')) || 10;
+              const resVideo = await biliClient.readVideo(target, {
+                page,
+                includeSubtitles,
+                includeComments,
+                maxSubtitleLines,
+                maxComments,
+              });
+              sendJson(resVideo);
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'GET' && url.pathname === '/api/bili/agent/search') {
+            try {
+              const kw = String(url.searchParams.get('keyword') || '').trim();
+              const page = Number(url.searchParams.get('page')) || 1;
+              const limit = Number(url.searchParams.get('limit')) || 10;
+              const resSearch = await biliClient.searchVideos(kw, { page, limit });
+              sendJson(resSearch);
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'GET' && url.pathname === '/api/bili/agent/inbox') {
+            try {
+              const kind = String(url.searchParams.get('kind') || 'all');
+              const limit = Number(url.searchParams.get('limit')) || 15;
+              const resInbox = await biliClient.getInbox({ kind, limit });
+              sendJson(resInbox);
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'GET' && url.pathname === '/api/bili/agent/dm-history') {
+            try {
+              const talkerMid = String(url.searchParams.get('mid') || bCfg.ownerMid || '').trim();
+              const allowedMids = getAllowedBiliMids();
+              if (!allowedMids.includes(talkerMid)) {
+                sendJson({ ok: false, error: `目标 UID (${talkerMid || '空'}) 不在允许的 B 站私信白名单内` }, 403, { safeError: true });
+                return;
+              }
+              const limit = Number(url.searchParams.get('limit')) || 20;
+              const resHist = await biliClient.getDmHistory(talkerMid, { limit });
+              sendJson(resHist);
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/bili/agent/send-dm') {
+            try {
+              if (!bCfg.allowSendDm) {
+                sendJson({ ok: false, error: '控制台当前已关闭「允许哈基米发送 B 站私信」开关' }, 403, { safeError: true });
+                return;
+              }
+              const body = await readBody();
+              const toMid = String(body?.toMid || bCfg.ownerMid || '').trim();
+              const textMsg = String(body?.text || '').trim();
+              if (textMsg && SENSITIVE_RE.test(textMsg)) {
+                sendJson({ ok: false, error: '安全审计拦截：消息包含疑似敏感凭据，已拒绝外发' }, 403, { safeError: true });
+                return;
+              }
+              const stickerPath = body?.stickerId ? resolveBiliStickerFilePath(body.stickerId) : '';
+              if (body?.stickerId && !stickerPath) {
+                sendJson({ ok: false, error: `未找到表情包 ID: ${body.stickerId}` }, 400, { safeError: true });
+                return;
+              }
+              const r = await biliClient.sendDm({
+                toMid,
+                text: textMsg,
+                imagePath: stickerPath,
+                allowedMids: getAllowedBiliMids(),
+              });
+              log(`[bili] 哈基米向 UID:${toMid} 发送 B 站私信: ${textMsg.slice(0, 60)}${stickerPath ? ' [+表情包]' : ''}`);
+              appendActivity(`B站私信 → UID:${toMid}：${textMsg.slice(0, 60)}${stickerPath ? ' [+表情]' : ''}`);
+              sendJson(r);
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/bili/agent/send-comment') {
+            try {
+              if (!bCfg.allowPublicComment) {
+                sendJson({ ok: false, error: '控制台默认关闭了「允许发表公开 B 站评论/回复」，如需使用请让主人在「B站接入」页开启' }, 403, { safeError: true });
+                return;
+              }
+              const body = await readBody();
+              const msg = String(body?.message || '').trim();
+              if (msg && SENSITIVE_RE.test(msg)) {
+                sendJson({ ok: false, error: '安全审计拦截：评论包含疑似敏感凭据，已拒绝发送' }, 403, { safeError: true });
+                return;
+              }
+              const stickerPath = body?.stickerId ? resolveBiliStickerFilePath(body.stickerId) : '';
+              const r = await biliClient.sendComment({
+                bvid: body?.bvid,
+                oid: body?.oid,
+                type: body?.type ?? 1,
+                root: body?.root,
+                parent: body?.parent,
+                message: msg,
+                imagePath: stickerPath,
+                dailyLimit: bCfg.dailyCommentLimit,
+              });
+              log(`[bili] 哈基米发表 B 站评论 (${r.bvid || r.oid} rpid=${r.rpid}): ${msg.slice(0, 60)}`);
+              appendActivity(`B站评论 → ${r.bvid || r.oid} (rpid=${r.rpid})：${msg.slice(0, 60)}`);
+              sendJson(r);
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
+            }
+            return;
+          }
+          sendJson({ ok: false, error: '未知的 B 站智能体接口' }, 404);
+          return;
+        }
         // ── 插件在线检查更新与一键无损升级（仅限本地控制台管理员访问） ──────────
         if (url.pathname.startsWith('/api/system/')) {
           if (req.headers['x-agent-token'] || req.headers['x-agent-call'] !== undefined) {
@@ -8964,6 +9454,10 @@ async function main() {
                 cfg.onebot = normalizeOneBotConfig(fresh.onebot);
                 await bot.reconfigure(cfg.onebot);
                 onebotHealth.connected = Boolean(bot.isConnected);
+              }
+              if (fresh.bilibili) {
+                cfg.bilibili = normalizeBiliConfig(fresh.bilibili);
+                scheduleBiliWatch();
               }
               await checkDsh();
             } catch (err) {
@@ -14128,6 +14622,7 @@ async function main() {
   startConsoleServer();
   startDshWatch();
   startOnebotWatch();
+  scheduleBiliWatch();
 
   if (cfg.onebot?.mode !== 'ws-reverse') {
     bot.connect().catch((error) => {

@@ -20,6 +20,16 @@ scripts/privacy-rules.json
 roles/*.md.bak*
 assets/stickers/user-custom/
 
+# 私人/自定义人格角色卡绝不入库（仅放行内置公开模板）
+roles/*.md
+!roles/README.md
+!roles/傲娇助手.md
+!roles/宝宝.md
+!roles/小猫.md
+!roles/星空猫娘.md
+!roles/正常群友.md
+!roles/贴吧老哥.md
+
 # 系统杂项
 .DS_Store
 Thumbs.db

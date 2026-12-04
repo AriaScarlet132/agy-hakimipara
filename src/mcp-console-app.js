@@ -20,13 +20,14 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { CODE_ROOT, ensureRuntimeInitialized, resolveDataDir } from './runtime-paths.js';
 
 const require = createRequire(import.meta.url);
 export const CONSOLE_APP_URI = 'ui://qq-cat/console.html';
+export const STABLE_HAKIMI_APP_URI = 'ui://hakimipara/console.html';
 ensureRuntimeInitialized(resolveDataDir());
 
 let cachedExtAppsIife = null;
@@ -400,9 +401,10 @@ export function createConsoleMcpServer() {
     ...(avatarIcons ? { icons: avatarIcons } : {}),
   });
 
-  // 同时注册兼容固定 URI 与带内容指纹的版本化 URI，破除客户端常驻视图对旧版 HTML 的缓存
+  // 1. 注册恒定不变的主入口 URI 与兼容固定 URI（确保热更新 RefreshMcpServers 后客户端缓存的 URI 永远有效）
   for (const [resName, resUri] of [
     ['qq-cat-console-ui', CONSOLE_APP_URI],
+    ['hakimipara-console-ui', STABLE_HAKIMI_APP_URI],
     [`hakimipara-console-ui-${uiHash}`, versionedAppUri],
   ]) {
     server.registerResource(
@@ -410,7 +412,7 @@ export function createConsoleMcpServer() {
       resUri,
       {
         title: 'AGY哈基米控制台',
-        description: 'AGY哈基米控制台（作者：Bilibili 陆嘉静）—— 可视化管理面板，支持 OneBot 机器人接入、白名单、角色卡与实时思考围观。',
+        description: 'AGY哈基米控制台（作者：Bilibili 陆嘉静）—— 可视化管理面板，支持 OneBot 机器人接入、B站扫码接入、白名单、角色卡与实时思考围观。',
         mimeType: 'text/html;profile=mcp-app',
         _meta: uiResourceMeta,
       },
@@ -427,17 +429,48 @@ export function createConsoleMcpServer() {
     );
   }
 
+  // 2. 通配兼容任意历史版本缓存的 ui://hakimipara/console-<oldHash>.html，免重启客户端原地无缝恢复！
+  server.registerResource(
+    'hakimipara-console-ui-wildcard',
+    new ResourceTemplate('ui://hakimipara/{entry}', { list: undefined }),
+    {
+      title: 'AGY哈基米控制台 (兼容路由)',
+      description: '兼容热更新前客户端已缓存的历史版本化控制台 URI。',
+      mimeType: 'text/html;profile=mcp-app',
+      _meta: uiResourceMeta,
+    },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: 'text/html;profile=mcp-app',
+          text: buildMcpConsoleHtml(),
+          _meta: uiResourceMeta,
+        },
+      ],
+    }),
+  );
+
+  const PAGE_ALIASES = {
+    roles: 'persona',
+    role: 'persona',
+    v2: 'social-v2',
+    v1: 'social-v1',
+    bili: 'bilibili',
+    b站: 'bilibili',
+  };
+
   server.registerTool(
     'open_qq_cat_console',
     {
       title: 'AGY哈基米控制台',
-      description: '在客户端打开 AGY哈基米控制台（配置 OneBot 机器人、勾选白名单、编辑角色卡与实时围观思考流）。',
+      description: '在客户端打开 AGY哈基米控制台（配置 OneBot 机器人、B 站扫码接入、勾选白名单、编辑角色卡与实时围观思考流）。',
       inputSchema: z.object({
-        page: z.string().optional().describe('可选初始页面，如 overview / onboarding / live / roles'),
+        page: z.string().optional().describe('可选初始页面，如 overview / onboarding / bilibili / live / persona'),
       }),
       _meta: {
         ui: {
-          resourceUri: versionedAppUri,
+          resourceUri: STABLE_HAKIMI_APP_URI,
           visibility: ['model', 'app'],
         },
         'com.google.antigravity/ui': {
@@ -449,12 +482,15 @@ export function createConsoleMcpServer() {
       },
     },
     async ({ page } = {}) => {
+      const rawPage = String(page || '').trim().toLowerCase();
+      const resolvedPage = PAGE_ALIASES[rawPage] || rawPage || 'overview';
       const statusRes = await forwardToLocalBridge({ reqPath: 'api/status', method: 'GET' });
       const st = statusRes.json || {};
       const summary = {
         opened: true,
-        page: page || 'overview',
+        page: resolvedPage,
         onebotConnected: Boolean(st.onebot?.connected),
+        bilibiliLoggedIn: Boolean(st.bilibili?.loggedIn),
         mode: st.mode || 'reserved2',
         role: st.role || '默认人格',
         engine: st.agy?.backend || 'client-ls',
@@ -463,7 +499,7 @@ export function createConsoleMcpServer() {
         content: [
           {
             type: 'text',
-            text: `已打开 AGY哈基米控制台（OneBot: ${summary.onebotConnected ? '已连接' : '待连接'}，引擎: ${summary.engine}，模式: ${summary.mode}）。你也可以随时从客户端左侧主栏直接点击「AGY哈基米控制台」全屏打开。`,
+            text: `已打开 AGY哈基米控制台（OneBot: ${summary.onebotConnected ? '已连接' : '待连接'}，B站: ${summary.bilibiliLoggedIn ? '已连接' : '待接入'}，引擎: ${summary.engine}，模式: ${summary.mode}）。你也可以随时从客户端左侧主栏直接点击「AGY哈基米控制台」全屏打开。`,
           },
         ],
         structuredContent: summary,

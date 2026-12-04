@@ -250,6 +250,7 @@ function startImmortalSidecarProxy() {
         path: `${pathname}${urlObj.search}`,
         method: req.method,
         headers: fwdHeaders,
+        agent: false,
       },
       (upRes) => {
         const outHeaders = { ...upRes.headers };
@@ -258,8 +259,22 @@ function startImmortalSidecarProxy() {
         outHeaders['access-control-allow-origin'] = reqOrigin;
         res.writeHead(upRes.statusCode || 200, outHeaders);
         upRes.pipe(res);
+        res.on('close', () => {
+          if (!res.writableFinished) {
+            try { upRes.destroy(); } catch {}
+            try { upReq.destroy(); } catch {}
+          }
+        });
       },
     );
+
+    const abortUpstream = () => {
+      try { upReq.destroy(); } catch {}
+    };
+    req.on('aborted', abortUpstream);
+    res.on('close', () => {
+      if (!res.writableFinished) abortUpstream();
+    });
 
     upReq.on('error', (err) => {
       if (!res.headersSent) {

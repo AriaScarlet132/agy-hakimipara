@@ -35,7 +35,8 @@ const ROOT = resolveDataDir();
 //
 // 未注入 SELF_KEY 时（例如手动直跑本文件调试）**保持既有行为**，不因为缺少这个
 // 环境变量而把整个 MCP 变成不可用 —— 那样会让部署升级变成一次硬故障。
-const SELF_KEY = canonicalKey(process.env.QQ_BRIDGE_SELF_KEY) || '';
+const RAW_SELF_KEY_ENV = String(process.env.QQ_BRIDGE_SELF_KEY ?? '').trim();
+const SELF_KEY = canonicalKey(RAW_SELF_KEY_ENV) || '';
 /** 所有「非当前会话」的拒绝共用同一句文案：不可区分，避免群号枚举 oracle。 */
 const SELF_KEY_DENIAL = '该会话不可用';
 
@@ -50,10 +51,12 @@ function canonicalKey(value) {
 
 /**
  * 校验一次带 key 的调用是否指向当前会话。
+ * 若显式注入了非 QQ 会话身份（如 B站唤醒会话 bili-dm:*），fail-closed 拦截所有 QQ 会话工具以防串台。
  * @returns {string} 拒绝理由；空串表示放行。
  */
 function selfKeyGuard(key) {
-  if (!SELF_KEY) return '';
+  if (!RAW_SELF_KEY_ENV) return '';
+  if (!SELF_KEY) return SELF_KEY_DENIAL;
   const canonical = canonicalKey(key);
   if (!canonical || canonical !== SELF_KEY) return SELF_KEY_DENIAL;
   return '';
@@ -1669,5 +1672,168 @@ if (cfg.socialV2?.tools?.getForwardMsg !== false) {
     }
   );
 }
+
+// ── Bilibili 联动与看片安全工具集 ────────────────────────────────────────────
+server.tool(
+  'bili_status',
+  '查看当前 B 站（Bilibili）连接状态、已登录账号（UID/昵称）、主人 UID、白名单以及私信/评论发送开关与今日配额（只读）。',
+  {},
+  async () => {
+    try {
+      const data = await agentApi('/api/bili/agent/status', { timeoutMs: 15000 });
+      return { content: [{ type: 'text', text: serializeModelData(data) }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `查询 B 站状态失败：${error?.message ?? error}` }], isError: true };
+    }
+  },
+);
+
+server.tool(
+  'bili_read_video',
+  '读取 B 站视频的标题、UP主、播放/点赞/硬币统计、简介、官方/AI 中文字幕时间轴以及热门评论（只读）。当群友或主人在聊天/私信中发来 BV 号（如 BV1xx411c7mD）、av 号或 bilibili.com / b23.tv 视频链接时，调用本工具即可真正读懂视频讲了什么再参与讨论。',
+  {
+    target: z.string().describe('视频 BV 号（如 BV1xx411c7mD）、av 号或完整的 bilibili / b23.tv 视频链接（支持 ?p=2 指定分集）'),
+    page: z.number().int().min(1).max(200).optional().describe('可选：多 P 视频的分集页码（默认取链接中的 ?p= 或第 1 集）'),
+    includeSubtitles: z.boolean().optional().describe('是否拉取视频字幕，默认 true'),
+    includeComments: z.boolean().optional().describe('是否拉取热门评论，默认 true'),
+    maxSubLines: z.number().int().min(10).max(400).optional().describe('最多返回多少行字幕，默认 120'),
+    maxComments: z.number().int().min(1).max(30).optional().describe('最多返回多少条热评，默认 10'),
+  },
+  async ({ target, page, includeSubtitles = true, includeComments = true, maxSubLines = 120, maxComments = 10 }) => {
+    try {
+      const q = new URLSearchParams({
+        target: String(target || ''),
+        ...(page ? { page: String(page) } : {}),
+        subtitles: includeSubtitles === false ? '0' : '1',
+        comments: includeComments === false ? '0' : '1',
+        maxSubLines: String(maxSubLines),
+        maxComments: String(maxComments),
+      });
+      const data = await agentApi(`/api/bili/agent/video?${q.toString()}`, { timeoutMs: 45000 });
+      return { content: [{ type: 'text', text: serializeModelData(data) }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `读取 B 站视频失败：${error?.message ?? error}` }], isError: true };
+    }
+  },
+);
+
+server.tool(
+  'bili_search_videos',
+  '按关键词在 B 站搜索相关视频列表（返回标题、BV号、UP主、播放量、时长与简介，只读）。',
+  {
+    keyword: z.string().describe('搜索关键词'),
+    page: z.number().int().min(1).max(20).optional().describe('页码，默认 1'),
+    limit: z.number().int().min(1).max(25).optional().describe('返回条数，默认 10'),
+  },
+  async ({ keyword, page = 1, limit = 10 }) => {
+    try {
+      const q = new URLSearchParams({
+        keyword: String(keyword || ''),
+        page: String(page),
+        limit: String(limit),
+      });
+      const data = await agentApi(`/api/bili/agent/search?${q.toString()}`, { timeoutMs: 25000 });
+      return { content: [{ type: 'text', text: serializeModelData(data) }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `搜索 B 站视频失败：${error?.message ?? error}` }], isError: true };
+    }
+  },
+);
+
+server.tool(
+  'bili_get_inbox',
+  '查看当前已登录 B 站账号收到的最新「回复我的」与「@ 我的」通知列表（只读）。',
+  {
+    kind: z.enum(['all', 'reply', 'at']).optional().describe('通知类型：all（全部）、reply（回复我的）、at（@我的），默认 all'),
+    limit: z.number().int().min(1).max(40).optional().describe('返回条数，默认 15'),
+  },
+  async ({ kind = 'all', limit = 15 }) => {
+    try {
+      const q = new URLSearchParams({ kind, limit: String(limit) });
+      const data = await agentApi(`/api/bili/agent/inbox?${q.toString()}`, { timeoutMs: 25000 });
+      return { content: [{ type: 'text', text: serializeModelData(data) }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `读取 B 站收件箱失败：${error?.message ?? error}` }], isError: true };
+    }
+  },
+);
+
+server.tool(
+  'bili_get_dm_messages',
+  '读取与主人（或白名单 B 站 UID）的最近 B 站私信聊天记录（只读，目标 UID 必须在控制台配置的白名单内）。',
+  {
+    mid: z.string().optional().describe('对方 B 站 UID；留空默认读取控制台配置的主人 UID'),
+    limit: z.number().int().min(5).max(50).optional().describe('返回条数，默认 20'),
+  },
+  async ({ mid = '', limit = 20 }) => {
+    try {
+      const q = new URLSearchParams({ mid: String(mid || ''), limit: String(limit) });
+      const data = await agentApi(`/api/bili/agent/dm-history?${q.toString()}`, { timeoutMs: 25000 });
+      return { content: [{ type: 'text', text: serializeModelData(data) }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `读取 B 站私信记录失败：${error?.message ?? error}` }], isError: true };
+    }
+  },
+);
+
+server.tool(
+  'bili_send_dm',
+  '向主人或白名单内的 B 站 UID 发送一条 B 站私信（支持纯文字、或附带表情包库中的 stickerId）。受控制台白名单与「允许发送 B 站私信」开关强制保护。',
+  {
+    toMid: z.string().optional().describe('收信人 B 站 UID；留空默认发送给控制台配置的主人 UID'),
+    text: z.string().max(500).optional().describe('私信正文（单条不超过 500 字）'),
+    stickerId: z.string().optional().describe('可选：附带一张表情包（来自 qq_list_stickers 的 id）'),
+  },
+  async ({ toMid = '', text = '', stickerId = '' }) => {
+    try {
+      const data = await agentApi('/api/bili/agent/send-dm', {
+        method: 'POST',
+        body: JSON.stringify({
+          toMid: String(toMid || ''),
+          text: unquoteJsonString(String(text || '')),
+          stickerId: String(stickerId || ''),
+        }),
+        timeoutMs: 35000,
+      });
+      return { content: [{ type: 'text', text: serializeModelData(data) }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `发送 B 站私信失败：${error?.message ?? error}` }], isError: true };
+    }
+  },
+);
+
+server.tool(
+  'bili_reply_comment',
+  '在 B 站视频或评论楼层下发表一条评论或二级回复（仅在控制台显式开启「允许发表公开 B 站评论/回复」且未超每日上限时可用）。',
+  {
+    bvid: z.string().optional().describe('视频 BV 号（如 BV1xx411c7mD）'),
+    oid: z.string().optional().describe('评论区目标 oid（视频 aid 或动态 id；若给了 bvid 可省略）'),
+    type: z.number().int().optional().describe('评论区类型：1 视频（默认），11 图文动态，17 文字动态'),
+    root: z.string().optional().describe('二级回复必填：根评论 rpid'),
+    parent: z.string().optional().describe('二级回复必填：被回复的目标评论 rpid'),
+    message: z.string().min(1).max(1000).describe('评论或回复正文（纯文本，不要刷屏）'),
+    stickerId: z.string().optional().describe('可选：附带一张表情包 id'),
+  },
+  async ({ bvid = '', oid = '', type = 1, root = '', parent = '', message, stickerId = '' }) => {
+    try {
+      const data = await agentApi('/api/bili/agent/send-comment', {
+        method: 'POST',
+        body: JSON.stringify({
+          bvid: String(bvid || ''),
+          oid: String(oid || ''),
+          type: Number(type) || 1,
+          root: String(root || ''),
+          parent: String(parent || ''),
+          message: unquoteJsonString(String(message || '')),
+          stickerId: String(stickerId || ''),
+        }),
+        timeoutMs: 35000,
+      });
+      return { content: [{ type: 'text', text: serializeModelData(data) }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `发表 B 站评论失败：${error?.message ?? error}` }], isError: true };
+    }
+  },
+);
 
 await server.connect(new StdioServerTransport());

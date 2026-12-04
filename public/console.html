@@ -4037,6 +4037,113 @@ button:active:not(:disabled) {
     animation: msChipPulse 0.52s cubic-bezier(0.22, 1.28, 0.36, 1) both;
   }
 
+  /* ── Bilibili 扫码连接与液态玻璃卡片组件 ── */
+  .bili-account-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding: 16px 18px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, rgba(251, 114, 153, 0.12) 0%, rgba(59, 130, 246, 0.08) 100%);
+    border: 1px solid rgba(251, 114, 153, 0.28);
+    margin-top: 10px;
+  }
+  .bili-account-card.is-offline {
+    background: rgba(127, 127, 127, 0.06);
+    border-color: var(--card-border);
+  }
+  .bili-account-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .bili-avatar-wrap {
+    position: relative;
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #fb7299 0%, #3b82f6 100%);
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-weight: 800;
+    font-size: 20px;
+    box-shadow: 0 6px 18px rgba(251, 114, 153, 0.28);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .bili-avatar-wrap img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .bili-qr-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    margin-top: 14px;
+    padding: 20px;
+    border-radius: 18px;
+    background: rgba(15, 23, 42, 0.36);
+    border: 1px solid var(--card-border);
+  }
+  :root:not([data-theme="dark"]) .bili-qr-box {
+    background: rgba(255, 255, 255, 0.65);
+  }
+  .bili-qr-img-frame {
+    padding: 10px;
+    border-radius: 14px;
+    background: #ffffff;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+    display: inline-flex;
+  }
+  .bili-qr-img-frame img {
+    width: 208px;
+    height: 208px;
+    display: block;
+    image-rendering: pixelated;
+  }
+  .bili-switch-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .bili-switch-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--card-border);
+    background: rgba(127, 127, 127, 0.05);
+    cursor: pointer;
+  }
+  .bili-switch-item input[type="checkbox"] {
+    width: auto;
+    margin-top: 3px;
+  }
+  .bili-preview-box {
+    margin-top: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--card-border);
+    background: rgba(15, 23, 42, 0.28);
+    font-size: 13px;
+    line-height: 1.6;
+    max-height: 280px;
+    overflow: auto;
+    white-space: pre-wrap;
+  }
+  :root:not([data-theme="dark"]) .bili-preview-box {
+    background: rgba(248, 250, 252, 0.85);
+  }
+
 </style>
 </head>
 <body>
@@ -4050,6 +4157,7 @@ button:active:not(:disabled) {
     <div class="nav-label">工作空间</div>
     <nav id="mainNav">
       <button data-view="onboarding" class="nav-item"><span class="nav-icon" aria-hidden="true">🔌</span>机器人接入<span class="nav-note" id="navOnebotBadge">向导</span></button>
+      <button data-view="bilibili" class="nav-item"><span class="nav-icon" aria-hidden="true">📺</span>B站接入<span class="nav-note" id="navBiliBadge">扫码</span></button>
       <button data-view="overview" class="nav-item active" aria-current="page"><span class="nav-icon" aria-hidden="true">◫</span>运行总览</button>
       <button data-view="live" class="nav-item"><span class="nav-icon" aria-hidden="true">◎</span>实时围观<span class="nav-count" id="liveActiveCount">0</span></button>
       <button data-view="sessions" class="nav-item"><span class="nav-icon" aria-hidden="true">☷</span>会话与审批<span class="nav-count" id="pendingCount">—</span></button>
@@ -4234,6 +4342,164 @@ button:active:not(:disabled) {
           </div>
         </section>
 
+        <section id="section-bili-auth" data-page="bilibili" class="card span-all">
+          <h2 data-note="凭据仅加密存放在本机独立数据目录，绝不上传"><span class="ob-step-pill">1</span>连接你的 Bilibili 账号（App 扫码 / Cookie 导入）</h2>
+          <div class="meta">连接后，哈基米既能在 QQ 群聊中直接读懂大家发的 B 站视频（自动拉取 AI/CC 字幕与热评），也能在后台接收并回复你的 B 站私信与评论通知。建议使用哈基米专属小号扫码登录。</div>
+
+          <div id="biliAccountCard" class="bili-account-card is-offline">
+            <div class="bili-account-left">
+              <div class="bili-avatar-wrap" id="biliAvatarWrap">
+                <span id="biliAvatarFallback">📺</span>
+                <img id="biliAvatarImg" alt="" referrerpolicy="no-referrer" hidden>
+              </div>
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <strong id="biliAccountName" style="font-size:16px">尚未连接 B 站账号</strong>
+                  <span class="pill" id="biliAccountBadge">未登录</span>
+                  <span class="pill b" id="biliRelationBadge" hidden>互关未知</span>
+                </div>
+                <div class="meta" id="biliAccountMeta" style="margin-top:4px">点击下方「生成扫码二维码」，打开手机哔哩哔哩 App 扫一扫即可秒连。</div>
+              </div>
+            </div>
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <button type="button" class="primary" id="biliQrStartBtn">📱 生成扫码二维码</button>
+              <button type="button" class="small" id="biliVerifyBtn">🔄 在线校验状态</button>
+              <button type="button" class="small danger" id="biliLogoutBtn" hidden>退出账号</button>
+            </div>
+          </div>
+
+          <div id="biliQrStage" class="bili-qr-box" hidden>
+            <div class="bili-qr-img-frame">
+              <img id="biliQrImg" alt="Bilibili 扫码登录二维码">
+            </div>
+            <strong id="biliQrStatusTitle">请使用手机哔哩哔哩 App 扫描二维码</strong>
+            <div class="meta" id="biliQrStatusHint">打开 B 站 App →「我的」右上角扫一扫 → 在手机上点击确认登录</div>
+            <div class="row" style="gap:8px;margin-top:4px">
+              <button type="button" class="small" id="biliQrRefreshBtn">重新生成</button>
+              <button type="button" class="small" id="biliQrCancelBtn">取消扫码</button>
+            </div>
+          </div>
+
+          <details class="settings-group" style="margin-top:14px">
+            <summary>🔑 备用方式：手动粘贴浏览器 Cookie（SESSDATA + bili_jct）</summary>
+            <div class="settings-content">
+              <div class="meta" style="margin-bottom:8px">支持直接粘贴整条浏览器请求头 Cookie 字符串（自动提取 <code>SESSDATA</code>、<code>bili_jct</code>、<code>buvid3</code>），或分别填入字段；保存前会自动验证有效性，验证失败不会覆盖原登录态。</div>
+              <label for="biliRawCookie">整串 Cookie（可选，粘贴后自动识别）</label>
+              <textarea id="biliRawCookie" rows="2" placeholder="例如：SESSDATA=xxx; bili_jct=0123456789abcdef0123456789abcdef; buvid3=xxx" autocomplete="off"></textarea>
+              <div class="row" style="flex-wrap:wrap;gap:10px;margin-top:8px">
+                <div style="flex:1;min-width:200px">
+                  <label for="biliSessdata">SESSDATA</label>
+                  <input type="password" id="biliSessdata" placeholder="可留空（若已在上方整串粘贴）" autocomplete="new-password">
+                </div>
+                <div style="flex:1;min-width:200px">
+                  <label for="biliJct">bili_jct (32位十六进制 CSRF)</label>
+                  <input type="password" id="biliJct" placeholder="可留空（若已在上方整串粘贴）" autocomplete="new-password">
+                </div>
+              </div>
+              <div class="row" style="margin-top:10px;gap:10px">
+                <button type="button" class="small primary" id="biliSaveCookieBtn">验证并保存 Cookie</button>
+                <span class="meta" id="biliCookieMsg"></span>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <section id="section-bili-config" data-page="bilibili" class="card span-all">
+          <h2 data-note="白名单外严禁收发私信，默认关闭公开评论防误发"><span class="ob-step-pill">2</span>主人绑定、后台自动监听与安全边界</h2>
+          <div class="row" style="flex-wrap:wrap;gap:12px">
+            <div style="flex:1;min-width:200px">
+              <label for="biliOwnerMid">主人 B 站 UID (ownerMid)</label>
+              <input type="text" id="biliOwnerMid" placeholder="输入你自己的 B 站数字 UID（非小号自身 UID）">
+            </div>
+            <div style="flex:1;min-width:160px">
+              <label for="biliOwnerName">对主人的称呼</label>
+              <input type="text" id="biliOwnerName" placeholder="主人">
+            </div>
+            <div style="flex:2;min-width:240px">
+              <label for="biliAllowMids">额外白名单 B 站 UID（逗号分隔，可选）</label>
+              <input type="text" id="biliAllowMids" placeholder="仅白名单内的 UID 允许收发 B 站私信">
+            </div>
+          </div>
+
+          <div class="bili-switch-grid">
+            <label class="bili-switch-item">
+              <input type="checkbox" id="biliEnabled">
+              <div>
+                <strong>启用后台自动监听唤醒</strong>
+                <div class="meta">开启后定时检查新私信/通知，自动带着当前角色卡唤醒哈基米回复（首次启用仅建游标，不刷历史旧消息）。</div>
+              </div>
+            </label>
+            <label class="bili-switch-item">
+              <input type="checkbox" id="biliListenDm" checked>
+              <div>
+                <strong>监听主人与白名单私信</strong>
+                <div class="meta">你在 B 站给猫猫发私信或甩视频分享卡片时，猫猫会自动看片并在私信里回你。</div>
+              </div>
+            </label>
+            <label class="bili-switch-item">
+              <input type="checkbox" id="biliListenMentions">
+              <div>
+                <strong>监听评论区 @提及 与 回复通知</strong>
+                <div class="meta">检测「回复我的」与「@我的」收件箱（受白名单过滤保护）。</div>
+              </div>
+            </label>
+            <label class="bili-switch-item">
+              <input type="checkbox" id="biliAllowSendDm" checked>
+              <div>
+                <strong>允许哈基米发送 B 站私信</strong>
+                <div class="meta">强制锁定仅可发给上方「主人 UID」与「额外白名单 UID」，杜绝群发风控（建议双方账号互相关注）。</div>
+              </div>
+            </label>
+            <label class="bili-switch-item">
+              <input type="checkbox" id="biliAllowPublicComment">
+              <div>
+                <strong>允许发表公开视频评论 / 楼中楼回复</strong>
+                <div class="meta">默认关闭以防误发；开启后哈基米可调用 <code>bili_reply_comment</code> 在视频下留言（受下方每日配额硬限制）。</div>
+              </div>
+            </label>
+          </div>
+
+          <div class="row" style="flex-wrap:wrap;gap:14px;margin-top:14px;align-items:flex-end">
+            <div style="min-width:160px">
+              <label for="biliPollSec">后台监听轮询间隔（秒）</label>
+              <input type="number" id="biliPollSec" min="10" max="600" step="5" value="25">
+            </div>
+            <div style="min-width:160px">
+              <label for="biliDailyCommentLimit">每日公开评论上限（条）</label>
+              <input type="number" id="biliDailyCommentLimit" min="0" max="50" step="1" value="10">
+            </div>
+            <div style="flex:1;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <button type="button" class="primary" id="biliSaveConfigBtn">💾 保存 B 站配置</button>
+              <span class="meta" id="biliSaveConfigMsg" role="status"></span>
+            </div>
+          </div>
+          <div class="meta" id="biliPollerDiag" style="margin-top:8px"></div>
+        </section>
+
+        <section id="section-bili-test-dm" data-page="bilibili" class="card">
+          <h2>✉️ B 站私信连通实测</h2>
+          <div class="meta">向主人 B 站账号发一条测试私信，当场检验 Cookie `bili_jct` 与双方关注关系是否畅通（注意：收信人不能是当前扫码登录的同一个号）。</div>
+          <label for="biliTestDmMid">收信人 UID（留空默认用主人 UID）</label>
+          <input type="text" id="biliTestDmMid" placeholder="留空自动使用主人 UID">
+          <label for="biliTestDmText">测试消息内容</label>
+          <textarea id="biliTestDmText" rows="2">哈喽！我是 AGY 哈基米，B 站私信通道已经打通啦～🐾</textarea>
+          <div class="row" style="margin-top:8px;gap:8px">
+            <button type="button" id="biliTestDmBtn">发送测试私信</button>
+            <span class="meta" id="biliTestDmMsg"></span>
+          </div>
+        </section>
+
+        <section id="section-bili-test-video" data-page="bilibili" class="card">
+          <h2>🎬 视频看片解析速测</h2>
+          <div class="meta">输入任意 <code>BV</code> 号或视频链接，测试哈基米调用 <code>bili_read_video</code> 读取标题、UP主、WBI 字幕与热评的效果。</div>
+          <div class="row" style="margin-top:8px;gap:8px">
+            <input type="text" id="biliPreviewTarget" placeholder="如：BV1GJ411x7h7 或 https://www.bilibili.com/video/BV..." style="flex:1">
+            <button type="button" id="biliPreviewBtn">解析视频</button>
+          </div>
+          <div class="meta" id="biliPreviewMsg" style="margin-top:6px"></div>
+          <div id="biliPreviewOutput" class="bili-preview-box" hidden></div>
+        </section>
+
         <section id="section-mode" data-page="overview" class="card span-all">
       <h2>运行模式</h2>
       <div class="mode-row" id="modeRow">
@@ -4310,7 +4576,10 @@ button:active:not(:disabled) {
         <p>每条消息发给猫猫时，按 <code>沙箱协议 (AGENTS.md) → 人格角色卡 → 本轮消息快照</code> 拼装，保存后下一轮立即生效。</p>
       </div>
 
-      <h3>人格列表 <span class="meta" id="roleListHint"></span></h3>
+      <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:4px">
+        <h3 style="margin:0">人格列表 <span class="meta" id="roleListHint"></span></h3>
+        <button type="button" class="small" id="refreshRolesBtn">↻ 刷新列表</button>
+      </div>
       <div class="meta" style="margin-bottom:8px">点击卡片上的「⚡ 启用此人格」即可立即切换生效；点击卡片或「编辑内容」可在下方直接修改并保存。</div>
       <div id="roleList" class="persona-list">加载中…</div>
 
@@ -4910,6 +5179,13 @@ button:active:not(:disabled) {
         <tr><td>qq_send_private_message</td><td>发私聊；可选 <code>replyToMessageId</code> 引用/回复</td></tr>
         <tr><td>qq_slang_query</td><td>查询已确认黑话/梗/网络表达（只读）</td></tr>
         <tr><td>qq_slang_submit</td><td>AI 提交陌生词/黑话给管理员筛选</td></tr>
+        <tr><td>bili_status</td><td>查询已连接的 B 站账号状态、主人 UID 与开关配额（只读）</td></tr>
+        <tr><td>bili_read_video</td><td>读取 B 站视频元信息、简介、官方/AI 中文字幕与热门评论（只读）</td></tr>
+        <tr><td>bili_search_videos</td><td>按关键词搜索 B 站视频（WBI 签名，只读）</td></tr>
+        <tr><td>bili_get_inbox</td><td>读取 B 站「回复我的」与「@我的」通知收件箱（只读）</td></tr>
+        <tr><td>bili_get_dm_messages</td><td>读取与主人或白名单 UID 的 B 站私信记录（只读，白名单保护）</td></tr>
+        <tr><td>bili_send_dm</td><td>向主人或白名单 UID 发送 B 站私信（支持附带表情包 <code>stickerId</code>）</td></tr>
+        <tr><td>bili_reply_comment</td><td>发表视频/动态评论或二级回复（需控制台显式开启公开评论开关，受每日配额限制）</td></tr>
       </table>
       <div class="meta" style="margin-top:10px">二代仿真模式工具：qq_get_prompt / qq_get_unread_messages / qq_get_recent_messages / qq_social_state / qq_send_burst / qq_send_message / qq_wait_for_messages / qq_set_wake_config / qq_mark_read / qq_memory_* / qq_slang_query / qq_slang_submit 等。</div>
     </section>
@@ -5345,6 +5621,8 @@ async function api(path, method, body, _retried = 0) {
     return { ok: false, error: `HTTP ${res.status}: ${textBody.slice(0, 160)}` };
   }
 }
+var currentConsolePage = 'overview';
+var usageIsFlatPricing = false;
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 // 上游静默时长的人话渲染：只用于 OneBot 网关 健康提示（秒 / 分钟 / 小时）。
 function fmtAgoMs(ms) {
@@ -5544,7 +5822,8 @@ function resetRoleForm() {
   setRoleMsg('已切回新建人格模式');
 }
 
-async function refreshRoles() {
+let lastRolesRenderSig = '';
+async function refreshRoles({ force = false } = {}) {
   try {
     const r = await api('/api/roles');
     if (r.limits?.injectMaxChars) {
@@ -5556,7 +5835,20 @@ async function refreshRoles() {
     roleCache = Array.isArray(r.summaries) && r.summaries.length === names.length
       ? r.summaries
       : names.map((name) => ({ name, chars: 0, bytes: 0, excerpt: '', truncated: false }));
+    const nextSig = JSON.stringify({
+      current: r.current || '',
+      editMode: roleEditorState.mode,
+      editName: roleEditorState.name || '',
+      injectMax: roleInjectMax,
+      items: roleCache.map((it) => [it.name, it.chars, it.bytes, it.excerpt, it.truncated, it.hasModeTags, it.injectedV1, it.injectedV2]),
+    });
     const box = document.getElementById('roleList');
+    if (!force && nextSig === lastRolesRenderSig && box && box.children.length > 0) {
+      const hint = document.getElementById('roleListHint');
+      if (hint) hint.textContent = roleCache.length ? `共 ${roleCache.length} 个 · 当前启用：${r.current || '无'}` : '';
+      return;
+    }
+    lastRolesRenderSig = nextSig;
     box.replaceChildren();
     if (!roleCache.length) {
       const empty = document.createElement('div');
@@ -6366,7 +6658,7 @@ async function refreshDshModel(force = false, opts = {}) {
       msgEl.textContent = force ? `✅ 已刷新模型库（${msFamilies.length} 款基座模型）` : '';
       msgEl.className = force ? 'meta ok' : 'meta';
     }
-    if (isAgy && typeof ensureLiveStream === 'function') ensureLiveStream();
+    if (isAgy && currentConsolePage === 'live' && !document.hidden && typeof ensureLiveStream === 'function') ensureLiveStream();
     return r;
   } catch (error) {
     if (msgEl) {
@@ -7906,6 +8198,7 @@ document.getElementById('consoleTokenRandom').addEventListener('click', () => ch
 // Presentation layer: keep every existing control mounted so drafts and API contracts survive navigation.
 const consolePages = {
   onboarding: ['机器人接入', '三步接入 OneBot，在反重力里开始养猫。', '支持 NapCatQQ、LLOneBot、Lagrange 等任意标准 OneBot v11 协议端，可视化测试并勾选群聊白名单。'],
+  bilibili: ['B站接入', '扫码连上哔哩哔哩，陪你一起看片聊天。', '零依赖扫码接入 B 站账号，支持群聊直接读懂 BV 视频字幕与热评，以及私信与评论安全互动。'],
   overview: ['运行总览', '让每一次连接，都自然发生。', '掌握 OneBot 机器人与 Antigravity 猫猫的实时状态。'],
   live: ['实时围观', '所思所行，尽收眼底。', '实时观看 AGY CLI 的流式思考、工具调用与回复，并随时向任意会话插话或中止回合。'],
   sessions: ['会话与审批', '让每一段对话，都有迹可循。', '查看 QQ 与 Antigravity 引擎的会话映射，以及待处理的请求。'],
@@ -7918,7 +8211,6 @@ const consolePages = {
   operations: ['调试与运维', '让桥接，始终井然有序。', '测试消息、引导 AI，或维护桥接进程与会话工作区。'],
   reference: ['工具参考', '每一种能力，都清晰可见。', '查看桥接提供给哈基米的全部安全 MCP 工具与用途。']
 };
-let currentConsolePage = 'overview';
 let toastTimer;
 function showConsoleToast(message) {
   const toast = document.getElementById('consoleToast');
@@ -8121,10 +8413,22 @@ document.addEventListener('click', (ev) => {
     }
   }
 });
+const consolePageAliases = {
+  roles: 'persona',
+  role: 'persona',
+  v2: 'social-v2',
+  v1: 'social-v1',
+  bili: 'bilibili',
+};
+function normalizeConsolePage(page) {
+  const raw = String(page || '').trim();
+  const mapped = Object.hasOwn(consolePageAliases, raw) ? consolePageAliases[raw] : raw;
+  return Object.hasOwn(consolePages, mapped) ? mapped : 'overview';
+}
 window.setConsolePage = setConsolePage;
 
 function setConsolePage(page, { updateHash = true, focus = false, target = '' } = {}) {
-  if (!Object.hasOwn(consolePages, page)) page = 'overview';
+  page = normalizeConsolePage(page);
   currentConsolePage = page;
   document.querySelectorAll('[data-page]').forEach(el => { el.hidden = el.dataset.page !== page; });
   document.querySelectorAll('#mainNav [data-view]').forEach(button => {
@@ -8143,13 +8447,18 @@ function setConsolePage(page, { updateHash = true, focus = false, target = '' } 
   triggerPageCardCascade(page);
   if (page === 'overview') requestAnimationFrame(() => syncLiquidEffortThumb({ immediate: true }));
   if (page === 'slang') requestAnimationFrame(syncSlangTabIndicator);
+  if (page === 'persona' && typeof refreshRoles === 'function') void refreshRoles({ force: true });
+  if (page === 'bilibili' && typeof refreshBiliAdmin === 'function') void refreshBiliAdmin({ fillForm: !biliFormLoaded });
+  if (page !== 'bilibili' && typeof stopBiliQrPollLoop === 'function') stopBiliQrPollLoop();
   // 语音库按需加载：进入二代仿真页时才探测（避免每次开控制台都压网关）。
   if (page === 'social-v2' && typeof loadVoiceLibrary === 'function') loadVoiceLibrary();
   if (page === 'onboarding' && typeof loadOnboardingConfig === 'function') loadOnboardingConfig();
-  // 实时围观按需建立 SSE 流（agy-cli 模式下也会自动连接）。
-  if (page === 'live' && typeof ensureLiveStream === 'function') {
+  // 实时围观仅在 live 页且前台可见时建立 SSE 流，切离页面立即释放连接，杜绝占满 Chromium 同源 6 连接上限。
+  if (page === 'live' && !document.hidden && typeof ensureLiveStream === 'function') {
     ensureLiveStream();
     if (typeof scheduleLiveAutoScroll === 'function') scheduleLiveAutoScroll();
+  } else if (page !== 'live' && typeof teardownLiveStream === 'function') {
+    teardownLiveStream();
   }
   if (focus) {
     document.getElementById('mainContent').focus({ preventScroll: true });
@@ -8163,8 +8472,10 @@ document.querySelectorAll('[data-view]').forEach(button => {
   });
 });
 window.addEventListener('hashchange', () => {
-  const page = location.hash.slice(1);
-  if (Object.hasOwn(consolePages, page) || !page) setConsolePage(page, { updateHash: false });
+  const raw = location.hash.slice(1);
+  if (!raw || Object.hasOwn(consolePages, raw) || Object.hasOwn(consolePageAliases, raw)) {
+    setConsolePage(raw, { updateHash: false });
+  }
 });
 document.querySelector('.skip-link').addEventListener('click', event => {
   event.preventDefault();
@@ -8210,7 +8521,7 @@ function updateOverview(status, modeLabel) {
       metricDsh.className = 'ok';
       metricDshHint.textContent = `${agy.defaultModel || currentLiveModel || 'Antigravity'} · ${useClientLs ? '免 CLI 直连' : '随时响应'}`;
     }
-    if (typeof ensureLiveStream === 'function') ensureLiveStream();
+    if (currentConsolePage === 'live' && !document.hidden && typeof ensureLiveStream === 'function') ensureLiveStream();
   } else {
     connection.textContent = ready ? '推理引擎已连接' : '推理引擎未连接';
     connection.className = 'status-badge ' + (ready ? 'online' : 'offline');
@@ -8223,6 +8534,7 @@ function updateOverview(status, modeLabel) {
   }
   const obStatus = status.onebot || status.onebot;
   renderOnebotHealth(obStatus);
+  if (typeof renderBiliNavBadge === 'function') renderBiliNavBadge(status.bilibili);
   const banner = document.getElementById('onboardingQuickBanner');
   if (banner) {
     const hasAllow = ((status.allowGroups || []).length > 0) || ((status.allowPrivate || []).length > 0) || Boolean(status.ownerQQ);
@@ -8270,6 +8582,8 @@ document.getElementById('refreshConsole').addEventListener('click', async functi
     window.triggerPageCardCascade(currentConsolePage);
   }
   const tasks = [refresh(), refreshSessions(), refreshPending(), refreshSocialStatus(), refreshV2Activity(), refreshDshModel(false)];
+  if (currentConsolePage === 'persona') tasks.push(refreshRoles({ force: true }));
+  if (currentConsolePage === 'bilibili' && typeof refreshBiliAdmin === 'function') tasks.push(refreshBiliAdmin({ verify: true, fillForm: false }));
   if (currentConsolePage === 'live' && typeof refreshLiveStatus === 'function') tasks.push(refreshLiveStatus());
   await Promise.allSettled(tasks);
   this.disabled = false;
@@ -8543,7 +8857,6 @@ document.getElementById('usageChartControls').addEventListener('click', async (e
 // 金额一律在渲染时算，价目表改了不需要重算历史。
 let usageSelectedKey = '';
 let usageConversationsCache = [];
-let usageIsFlatPricing = false;
 
 function usageNum(n) {
   const v = Number(n) || 0;
@@ -9111,7 +9424,7 @@ function getOrCreateLiveTurn(ev) {
   head.className = 'live-turn-head';
 
   const keyPill = document.createElement('span');
-  keyPill.className = 'pill ' + (sessionKey.startsWith('private:') ? 'b' : 'g');
+  keyPill.className = 'pill ' + ((sessionKey.startsWith('private:') || sessionKey.startsWith('bili-')) ? 'b' : 'g');
   keyPill.textContent = sessionKey;
 
   const statusPill = document.createElement('span');
@@ -9471,8 +9784,9 @@ function scheduleLiveReconnect() {
 let mcpLivePollTimer = null;
 
 async function connectLiveStream() {
-  if (window.__CAT_MCP_APP__) {
-    setLiveConnState('online', '已连接 · MCP 实时流');
+  // 客户端内嵌模式（MCP App / Sidecar 面板）统一采用零长连接的轻量轮询，彻底规避 Chromium 同源 6 连接池耗尽风险！
+  if (window.__CAT_MCP_APP__ || (window.__CAT_SIDECAR__ && window.__CAT_SIDECAR__.embedded)) {
+    setLiveConnState('online', window.__CAT_MCP_APP__ ? '已连接 · MCP 实时流' : '已连接 · 内嵌实时流');
     await refreshLiveStatus();
     if (!mcpLivePollTimer) {
       mcpLivePollTimer = setInterval(() => {
@@ -9480,7 +9794,7 @@ async function connectLiveStream() {
         if (currentConsolePage === 'live' || currentActiveTurns > 0) {
           void refreshLiveStatus();
         }
-      }, 1800);
+      }, 1500);
     }
     return;
   }
@@ -9503,7 +9817,7 @@ async function connectLiveStream() {
     const fetchFn = (window.sidecar && typeof window.sidecar.fetch === 'function')
       ? window.sidecar.fetch.bind(window.sidecar)
       : window.fetch.bind(window);
-    const res = await fetchFn('api/live/stream', { method: 'GET', headers, signal: controller.signal, cache: 'no-store' });
+    const res = await fetchFn('api/live/stream?v=2', { method: 'GET', headers, signal: controller.signal, cache: 'no-store' });
     if (res.status === 401) {
       setLiveConnState('offline', '未授权（请检查令牌）');
       return;
@@ -9545,13 +9859,27 @@ async function connectLiveStream() {
 }
 
 function ensureLiveStream() {
+  if (document.hidden || currentConsolePage !== 'live') return;
   if (liveStreamStarted) return;
   liveStreamStarted = true;
   connectLiveStream();
 }
 
+function teardownLiveStream() {
+  liveStreamStarted = false;
+  clearTimeout(liveReconnectTimer);
+  if (liveStreamAbort) {
+    try { liveStreamAbort.abort(); } catch {}
+    liveStreamAbort = null;
+  }
+  if (mcpLivePollTimer) {
+    clearInterval(mcpLivePollTimer);
+    mcpLivePollTimer = null;
+  }
+}
+
 function reconnectLiveStreamNow() {
-  if (!liveStreamStarted) return;
+  if (!liveStreamStarted || document.hidden || currentConsolePage !== 'live') return;
   liveReconnectDelay = 1500;
   connectLiveStream();
 }
@@ -10346,6 +10674,10 @@ document.querySelectorAll('[data-view]').forEach((button) => {
 });
 
 // 首次加载时若无指定 hash 且尚未完成首次接入，自动展示「机器人接入」向导
+var biliFormLoaded = false;
+var biliActiveQrId = '';
+var biliQrPollTimer = null;
+
 setConsolePage(location.hash.slice(1) || 'overview', { updateHash: false });
 loadOnboardingConfig().then(() => {
   if (!location.hash && !obAutoRedirectDone) {
@@ -10363,18 +10695,372 @@ async function runPeriodicConsolePoll() {
   if (document.hidden || pollBusy) return;
   pollBusy = true;
   try {
-    await Promise.allSettled([refresh(), refreshSessions(), refreshPending(), refreshSocialStatus(), refreshSlang()]);
+    const tasks = [refresh(), refreshSessions(), refreshPending(), refreshSocialStatus(), refreshSlang()];
+    if (currentConsolePage === 'persona') tasks.push(refreshRoles());
+    if (currentConsolePage === 'bilibili' && typeof refreshBiliAdmin === 'function') tasks.push(refreshBiliAdmin({ fillForm: false }));
+    await Promise.allSettled(tasks);
   } finally {
     pollBusy = false;
   }
 }
-refresh(); refreshRoles(); refreshWhitelist(); refreshSessions(); refreshPending(); refreshPresets(); loadSocialForm(); loadV2Config(); refreshV2Activity(); loadV2ToolLog(); loadV2SessionOptions(); refreshSocialStatus(); refreshSlang(); loadSlangConfig(); loadSecurity(); refreshSimPrompt(); refreshDshModel(); refreshUsage(); refreshUsageChart(); refreshUsageRecent();
+document.getElementById('refreshRolesBtn')?.addEventListener('click', async () => {
+  await refreshRoles({ force: true });
+  showConsoleToast('已刷新人格角色卡列表');
+});
+
+// ── Bilibili 扫码连接与配置交互控制器 ──────────────────────────────────────
+function renderBiliNavBadge(biliSummary) {
+  const navBadge = document.getElementById('navBiliBadge');
+  if (!navBadge) return;
+  if (biliSummary && biliSummary.loggedIn) {
+    navBadge.textContent = biliSummary.enabled ? '监听中' : '已连接';
+  } else {
+    navBadge.textContent = '扫码';
+  }
+}
+
+function stopBiliQrPollLoop() {
+  if (biliQrPollTimer) {
+    clearInterval(biliQrPollTimer);
+    biliQrPollTimer = null;
+  }
+}
+
+function renderBiliStatusCard(data) {
+  const st = data?.status || {};
+  const cfg = data?.config || {};
+  const poller = data?.poller || {};
+  renderBiliNavBadge({ loggedIn: Boolean(st.loggedIn), enabled: Boolean(cfg.enabled) });
+
+  const card = document.getElementById('biliAccountCard');
+  const nameEl = document.getElementById('biliAccountName');
+  const badgeEl = document.getElementById('biliAccountBadge');
+  const relBadgeEl = document.getElementById('biliRelationBadge');
+  const metaEl = document.getElementById('biliAccountMeta');
+  const avatarImg = document.getElementById('biliAvatarImg');
+  const avatarFallback = document.getElementById('biliAvatarFallback');
+  const logoutBtn = document.getElementById('biliLogoutBtn');
+  const qrStartBtn = document.getElementById('biliQrStartBtn');
+  const diagEl = document.getElementById('biliPollerDiag');
+
+  if (!card || !nameEl) return;
+
+  if (st.loggedIn && st.account) {
+    card.classList.remove('is-offline');
+    const acc = st.account;
+    nameEl.textContent = `${acc.uname || 'B站用户'} (UID: ${acc.mid})`;
+    badgeEl.textContent = `Lv.${acc.level || 0} · 已连接`;
+    badgeEl.className = 'pill g';
+    qrStartBtn.textContent = '📱 切换账号扫码';
+    logoutBtn.hidden = false;
+
+    const firstChar = Array.from(String(acc.uname || 'B'))[0] || 'B';
+    avatarFallback.textContent = firstChar;
+    if (acc.face) {
+      avatarImg.onerror = () => { avatarImg.hidden = true; };
+      if (avatarImg.src !== acc.face) avatarImg.src = acc.face;
+      avatarImg.hidden = false;
+    } else {
+      avatarImg.hidden = true;
+    }
+
+    if (st.relation && st.relation.ok) {
+      relBadgeEl.hidden = false;
+      relBadgeEl.textContent = st.relation.mutual ? '✓ 与主人已互关' : st.relation.label;
+      relBadgeEl.className = st.relation.mutual ? 'pill g' : 'pill y';
+    } else {
+      relBadgeEl.hidden = true;
+    }
+
+    const quotaUsed = st.quota ? `${st.quota.commentsUsed}/${st.quota.commentsLimit}` : '0/10';
+    const banInfo = st.ban?.active ? ` ｜ ⚠️ 风控退避保护中（剩余 ${st.ban.minutesLeft} 分钟）` : ' ｜ 风控健康度：正常';
+    metaEl.textContent = `今日公开评论配额：${quotaUsed}${acc.money !== undefined ? ` ｜ 硬币：${acc.money}` : ''}${banInfo}`;
+  } else {
+    card.classList.add('is-offline');
+    nameEl.textContent = st.onlineError ? 'B站登录态已过期' : '尚未连接 B 站账号';
+    badgeEl.textContent = st.onlineError ? '需重登' : '未登录';
+    badgeEl.className = st.onlineError ? 'pill r' : 'pill';
+    relBadgeEl.hidden = true;
+    avatarImg.hidden = true;
+    avatarFallback.textContent = '📺';
+    qrStartBtn.textContent = '📱 生成扫码二维码';
+    logoutBtn.hidden = !st.credentials?.present;
+    metaEl.textContent = st.onlineError || '点击右侧「生成扫码二维码」，用手机哔哩哔哩 App 扫一扫即可连接（凭据仅存本机 state/，绝不外传）。';
+  }
+
+  if (diagEl) {
+    const parts = [];
+    parts.push(`后台自动监听：${cfg.enabled ? (poller.running ? '运行中' : '待启动') : '已关闭'}`);
+    if (poller.lastPollAt) {
+      parts.push(`最近巡检：${new Date(poller.lastPollAt).toLocaleTimeString('zh-CN', { hour12: false })}`);
+    }
+    if (poller.lastError) {
+      parts.push(`最近提示：${poller.lastError}`);
+    }
+    diagEl.textContent = parts.join(' · ');
+  }
+}
+
+function fillBiliConfigForm(cfg = {}) {
+  document.getElementById('biliOwnerMid').value = cfg.ownerMid || '';
+  document.getElementById('biliOwnerName').value = cfg.ownerName || '主人';
+  document.getElementById('biliAllowMids').value = Array.isArray(cfg.allowMids) ? cfg.allowMids.join(', ') : '';
+  document.getElementById('biliEnabled').checked = Boolean(cfg.enabled);
+  document.getElementById('biliListenDm').checked = cfg.listenDm !== false;
+  document.getElementById('biliListenMentions').checked = Boolean(cfg.listenMentions);
+  document.getElementById('biliAllowSendDm').checked = cfg.allowSendDm !== false;
+  document.getElementById('biliAllowPublicComment').checked = Boolean(cfg.allowPublicComment);
+  document.getElementById('biliPollSec').value = String(cfg.pollIntervalSec || 25);
+  document.getElementById('biliDailyCommentLimit').value = String(cfg.dailyCommentLimit ?? 10);
+  biliFormLoaded = true;
+}
+
+async function refreshBiliAdmin({ verify = false, fillForm = false } = {}) {
+  try {
+    const r = await api(`/api/bili/admin/status${verify ? '?verify=1' : ''}`);
+    if (r && r.ok) {
+      renderBiliStatusCard(r);
+      if (fillForm && r.config) fillBiliConfigForm(r.config);
+    }
+    return r;
+  } catch (err) {
+    return { ok: false, error: err?.message ?? String(err) };
+  }
+}
+
+async function startBiliQrFlow() {
+  const stage = document.getElementById('biliQrStage');
+  const img = document.getElementById('biliQrImg');
+  const title = document.getElementById('biliQrStatusTitle');
+  const hint = document.getElementById('biliQrStatusHint');
+  const startBtn = document.getElementById('biliQrStartBtn');
+  const refreshBtn = document.getElementById('biliQrRefreshBtn');
+  const metaEl = document.getElementById('biliAccountMeta');
+  stopBiliQrPollLoop();
+  const prevLabel = startBtn ? startBtn.textContent : '📱 生成扫码二维码';
+  if (startBtn) {
+    startBtn.disabled = true;
+    startBtn.textContent = '⏳ 正在生成…';
+  }
+  if (refreshBtn) refreshBtn.disabled = true;
+  try {
+    const r = await api('/api/bili/admin/qr/start', 'POST', {});
+    if (!r || !r.ok || !r.image) {
+      const errMsg = r?.error || '生成二维码失败';
+      if (metaEl) metaEl.textContent = '❌ ' + errMsg;
+      showConsoleToast('❌ ' + errMsg);
+      return;
+    }
+    biliActiveQrId = r.id;
+    img.src = r.image;
+    title.textContent = '请使用手机哔哩哔哩 App 扫描二维码';
+    hint.textContent = '打开 B 站 App →「我的」右上角扫一扫 → 在手机上点击确认登录（有效期 3 分钟）';
+    stage.hidden = false;
+    if (typeof animateSubPanel === 'function') animateSubPanel(stage);
+    stage.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+    biliQrPollTimer = setInterval(async () => {
+      if (document.hidden || currentConsolePage !== 'bilibili' || !biliActiveQrId) return;
+      try {
+        const p = await api('/api/bili/admin/qr/poll', 'POST', { id: biliActiveQrId });
+        if (!p.ok) {
+          title.textContent = '扫码状态异常';
+          hint.textContent = p.error || '请点击重新生成';
+          stopBiliQrPollLoop();
+          return;
+        }
+        if (p.status === 'scanned') {
+          title.textContent = '📱 已扫码！请在手机上点击「确认登录」';
+          hint.textContent = '等待手机端确认授权中…';
+        } else if (p.status === 'expired') {
+          title.textContent = '⌛ 二维码已过期';
+          hint.textContent = '请点击下方「重新生成」获取新二维码';
+          stopBiliQrPollLoop();
+        } else if (p.status === 'success') {
+          stopBiliQrPollLoop();
+          biliActiveQrId = '';
+          stage.hidden = true;
+          showConsoleToast(`🎉 B站扫码成功：${p.account?.uname || ''} (UID:${p.account?.mid || ''})`);
+          await refreshBiliAdmin({ verify: true, fillForm: !biliFormLoaded });
+        } else if (p.status === 'error' || p.status === 'cancelled') {
+          title.textContent = '扫码已结束';
+          hint.textContent = p.error || '请点击重新生成';
+          stopBiliQrPollLoop();
+        }
+      } catch {}
+    }, 2200);
+  } catch (err) {
+    const errMsg = '二维码生成失败：' + (err?.message ?? err);
+    if (metaEl) metaEl.textContent = '❌ ' + errMsg;
+    showConsoleToast('❌ ' + errMsg);
+  } finally {
+    if (startBtn) {
+      startBtn.disabled = false;
+      startBtn.textContent = prevLabel;
+    }
+    if (refreshBtn) refreshBtn.disabled = false;
+  }
+}
+
+document.getElementById('biliQrStartBtn')?.addEventListener('click', startBiliQrFlow);
+document.getElementById('biliQrRefreshBtn')?.addEventListener('click', startBiliQrFlow);
+document.getElementById('biliQrCancelBtn')?.addEventListener('click', async () => {
+  stopBiliQrPollLoop();
+  const id = biliActiveQrId;
+  biliActiveQrId = '';
+  document.getElementById('biliQrStage').hidden = true;
+  if (id) {
+    try { await api('/api/bili/admin/qr/cancel', 'POST', { id }); } catch {}
+  }
+});
+document.getElementById('biliVerifyBtn')?.addEventListener('click', async () => {
+  const r = await refreshBiliAdmin({ verify: true, fillForm: !biliFormLoaded });
+  if (r?.ok && r.status?.loggedIn) {
+    showConsoleToast(`✅ B站在线校验正常：${r.status.account?.uname} (UID:${r.status.account?.mid})`);
+  } else {
+    showConsoleToast(r?.status?.onlineError || '当前尚未登录 B 站账号');
+  }
+});
+document.getElementById('biliLogoutBtn')?.addEventListener('click', async () => {
+  const ok = await uiConfirm('确定要退出当前连接的 B 站账号并清除本机保存的登录凭据吗？');
+  if (!ok) return;
+  stopBiliQrPollLoop();
+  document.getElementById('biliQrStage').hidden = true;
+  await api('/api/bili/admin/logout', 'POST', {});
+  await refreshBiliAdmin({ verify: false, fillForm: false });
+  showConsoleToast('已退出 B 站账号');
+});
+document.getElementById('biliSaveCookieBtn')?.addEventListener('click', async () => {
+  const msgEl = document.getElementById('biliCookieMsg');
+  const rawCookie = document.getElementById('biliRawCookie').value.trim();
+  const sessdata = document.getElementById('biliSessdata').value.trim();
+  const bili_jct = document.getElementById('biliJct').value.trim();
+  msgEl.textContent = '正在向 B 站校验凭据…';
+  msgEl.className = 'meta';
+  try {
+    const r = await api('/api/bili/admin/cookie', 'POST', { rawCookie, sessdata, bili_jct });
+    if (r.ok && r.account) {
+      document.getElementById('biliRawCookie').value = '';
+      document.getElementById('biliSessdata').value = '';
+      document.getElementById('biliJct').value = '';
+      msgEl.textContent = `✅ 已验证并登录：${r.account.uname} (UID: ${r.account.mid})`;
+      msgEl.className = 'meta ok';
+      await refreshBiliAdmin({ verify: true, fillForm: !biliFormLoaded });
+    } else {
+      msgEl.textContent = '❌ ' + (r.error || 'Cookie 验证失败');
+      msgEl.className = 'meta err';
+    }
+  } catch (err) {
+    msgEl.textContent = '❌ ' + (err?.message ?? err);
+    msgEl.className = 'meta err';
+  }
+});
+document.getElementById('biliSaveConfigBtn')?.addEventListener('click', async () => {
+  const msgEl = document.getElementById('biliSaveConfigMsg');
+  msgEl.textContent = '保存中…';
+  msgEl.className = 'meta';
+  try {
+    const payload = {
+      ownerMid: document.getElementById('biliOwnerMid').value.trim(),
+      ownerName: document.getElementById('biliOwnerName').value.trim() || '主人',
+      allowMids: document.getElementById('biliAllowMids').value.trim(),
+      enabled: document.getElementById('biliEnabled').checked,
+      listenDm: document.getElementById('biliListenDm').checked,
+      listenMentions: document.getElementById('biliListenMentions').checked,
+      allowSendDm: document.getElementById('biliAllowSendDm').checked,
+      allowPublicComment: document.getElementById('biliAllowPublicComment').checked,
+      pollIntervalSec: Number(document.getElementById('biliPollSec').value) || 25,
+      dailyCommentLimit: Number(document.getElementById('biliDailyCommentLimit').value ?? 10),
+    };
+    const r = await api('/api/bili/admin/config', 'POST', { config: payload });
+    if (r.ok) {
+      renderBiliStatusCard(r);
+      fillBiliConfigForm(r.config);
+      msgEl.textContent = r.warn ? `✅ 已保存 · ⚠️ ${r.warn}` : '✅ 已保存并立即生效';
+      msgEl.className = r.warn ? 'meta warn' : 'meta ok';
+      showConsoleToast(r.warn ? '已保存配置（请注意主人 UID 提示）' : '已保存 B 站接入配置');
+    } else {
+      msgEl.textContent = '❌ ' + (r.error || '保存失败');
+      msgEl.className = 'meta err';
+    }
+  } catch (err) {
+    msgEl.textContent = '❌ ' + (err?.message ?? err);
+    msgEl.className = 'meta err';
+  }
+});
+document.getElementById('biliTestDmBtn')?.addEventListener('click', async () => {
+  const msgEl = document.getElementById('biliTestDmMsg');
+  const toMid = document.getElementById('biliTestDmMid').value.trim() || document.getElementById('biliOwnerMid').value.trim();
+  const text = document.getElementById('biliTestDmText').value.trim();
+  msgEl.textContent = '发送中…';
+  msgEl.className = 'meta';
+  try {
+    const r = await api('/api/bili/admin/test-dm', 'POST', { toMid, text });
+    if (r.ok) {
+      msgEl.textContent = `✅ 已送达 UID:${r.toMid}（回执: ${(r.receipts || []).join(', ')}）`;
+      msgEl.className = 'meta ok';
+    } else {
+      msgEl.textContent = '❌ ' + (r.error || '发送失败');
+      msgEl.className = 'meta err';
+    }
+  } catch (err) {
+    msgEl.textContent = '❌ ' + (err?.message ?? err);
+    msgEl.className = 'meta err';
+  }
+});
+document.getElementById('biliPreviewBtn')?.addEventListener('click', async () => {
+  const target = document.getElementById('biliPreviewTarget').value.trim();
+  const msgEl = document.getElementById('biliPreviewMsg');
+  const outEl = document.getElementById('biliPreviewOutput');
+  if (!target) {
+    msgEl.textContent = '❌ 请输入 BV 号或视频链接';
+    msgEl.className = 'meta err';
+    return;
+  }
+  msgEl.textContent = '正在拉取视频信息、字幕与热评…';
+  msgEl.className = 'meta';
+  outEl.hidden = true;
+  try {
+    const r = await api('/api/bili/admin/video-preview?target=' + encodeURIComponent(target));
+    if (!r.ok) {
+      msgEl.textContent = '❌ ' + (r.error || '解析失败');
+      msgEl.className = 'meta err';
+      return;
+    }
+    msgEl.textContent = `✅ 解析成功：${r.bvid}（时长 ${r.durationText}）`;
+    msgEl.className = 'meta ok';
+    const lines = [
+      `【标题】${r.title}`,
+      `【UP主】${r.owner?.name} (UID: ${r.owner?.mid})  ｜  播放 ${r.stat?.view} · 弹幕 ${r.stat?.danmaku} · 点赞 ${r.stat?.like} · 硬币 ${r.stat?.coin}`,
+      r.desc ? `【简介】${r.desc.slice(0, 220)}${r.desc.length > 220 ? '…' : ''}` : '',
+      r.subtitle
+        ? `\n【字幕 (${r.subtitle.lanDoc || r.subtitle.lan}, 共 ${r.subtitle.totalLines} 行)】\n` + r.subtitle.lines.slice(0, 8).join('\n')
+        : '\n【字幕】（该视频暂无公开 CC/AI 字幕轨道，或需先扫码登录才能拉取 AI 字幕）',
+      Array.isArray(r.comments) && r.comments.length
+        ? `\n【热门评论 (${r.comments.length} 条)】\n` + r.comments.slice(0, 5).map((c, idx) => `${idx + 1}. [♥${c.like}] ${c.uname}：${c.message}`).join('\n')
+        : '',
+    ].filter(Boolean);
+    outEl.textContent = lines.join('\n');
+    outEl.hidden = false;
+  } catch (err) {
+    msgEl.textContent = '❌ ' + (err?.message ?? err);
+    msgEl.className = 'meta err';
+  }
+});
+refresh(); refreshRoles(); refreshBiliAdmin({ fillForm: true }); refreshWhitelist(); refreshSessions(); refreshPending(); refreshPresets(); loadSocialForm(); loadV2Config(); refreshV2Activity(); loadV2ToolLog(); loadV2SessionOptions(); refreshSocialStatus(); refreshSlang(); loadSlangConfig(); loadSecurity(); refreshSimPrompt(); refreshDshModel(); refreshUsage(); refreshUsageChart(); refreshUsageRecent();
 setInterval(runPeriodicConsolePoll, 4000);
 // 用量看板只在本页可见且面板处于前台时轮询，防止隐藏 iframe 耗尽 Electron 连接池
 setInterval(() => { if (document.hidden || currentConsolePage !== 'usage') return; refreshUsage(); refreshUsageChart(); refreshUsageRecent(); }, 4000);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) void runPeriodicConsolePoll();
+  if (document.hidden) {
+    teardownLiveStream();
+  } else {
+    if (currentConsolePage === 'live') ensureLiveStream();
+    void runPeriodicConsolePoll();
+  }
 });
+window.addEventListener('pagehide', teardownLiveStream);
+window.addEventListener('beforeunload', teardownLiveStream);
 // 主题切换（纯前端，默认深色模式；手动切换后写入 localStorage）
 (function () {
   var root = document.documentElement;

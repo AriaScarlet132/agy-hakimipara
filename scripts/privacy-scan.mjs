@@ -30,7 +30,7 @@ const DEFAULT_RULES = {
     { name: '私钥头', pattern: '-----BEGIN [A-Z ]*PRIVATE KEY-----', flags: '' },
     { name: '带凭据的 URL', pattern: 'https?://[^/\\s:@]+:[^/\\s:@]+@', flags: 'i' },
   ],
-  denyFiles: ['config.json', 'state/', 'audio/', '*.log', '*.bak', '*.bak-*', 'roles/*.md.bak*'],
+  denyFiles: ['config.json', 'state/', 'audio/', '*.log', '*.bak', '*.bak-*', 'roles/*.md.bak*', '*credentials*.json'],
   allowPaths: [
     'scripts/privacy-',
     'config.example.json',
@@ -46,10 +46,12 @@ const DEFAULT_RULES = {
     { path: 'src/onebot-client.js', rules: ['疑似凭据赋值（有实际值）'] },
     { path: 'src/agy-client.js', rules: ['疑似凭据赋值（有实际值）'] },
     { path: 'src/web-search.js', rules: ['疑似凭据赋值（有实际值）'] },
+    { path: 'src/bili-client.js', rules: ['疑似凭据赋值（有实际值）'] },
     { path: 'public/console.html', rules: ['疑似凭据赋值（有实际值）'] },
     { path: 'scripts/test-onebot-client.mjs', rules: ['疑似凭据赋值（有实际值）'] },
     { path: 'scripts/test-agy-client.mjs', rules: ['疑似凭据赋值（有实际值）'] },
     { path: 'scripts/test-qq-model-view.mjs', rules: ['疑似凭据赋值（有实际值）'] },
+    { path: 'scripts/test-bili-client.mjs', rules: ['疑似凭据赋值（有实际值）'] },
   ],
 };
 
@@ -206,9 +208,22 @@ function isRuleAllowedForFile(normalizedPath, ruleName) {
   return false;
 }
 
+const ALLOWED_BUILTIN_ROLES = new Set([
+  'roles/README.md',
+  'roles/傲娇助手.md',
+  'roles/宝宝.md',
+  'roles/小猫.md',
+  'roles/星空猫娘.md',
+  'roles/正常群友.md',
+  'roles/贴吧老哥.md',
+]);
+
 const findings = [];
 for (const rel of files) {
   const normalized = rel.split(path.sep).join('/');
+  if (normalized.startsWith('roles/') && !ALLOWED_BUILTIN_ROLES.has(normalized)) {
+    findings.push({ kind: 'file', rule: '非公开内置角色卡禁止入库（私人人格卡保护）', file: normalized, masked: '' });
+  }
   for (const { glob, re } of denyFileRes) {
     if (re.test(normalized)) findings.push({ kind: 'file', rule: `不应入库的文件（${glob}）`, file: normalized, masked: '' });
   }

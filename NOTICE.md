@@ -45,11 +45,13 @@ Required Notice:
 | `js-yaml` | MIT | 角色与提示词元数据解析 |
 | `zod` | MIT | MCP 工具输入参数 Schema 强校验 |
 
-### 2.1.1 内置开源贴图资源致谢
+### 2.1.1 内置开源组件与贴图资源致谢
 
-| 资源包 | 许可 | 著作权与来源 |
+| 组件 / 资源包 | 许可 | 著作权与来源 |
 | --- | --- | --- |
 | `assets/stickers/gemini-neko/`（Gemini猫娘 v2.2，48 张） | MIT | Copyright (c) 2026 jiangnanquan (<https://github.com/jiangnanquan/agy-meme>)，完整许可文本随附于 `assets/stickers/gemini-neko/LICENSE` |
+| `src/vendor/qrcode.js`（零依赖 QR 矩阵编码器） | MIT | Copyright (c) 2009 Kazuhiko Arase，完整许可文本随附于 `src/vendor/qrcode.LICENSE` |
+| Bilibili 扫码连接与 WBI 接口协议参考 | MIT | 参考致谢 `dsh-bili-whale` (<https://github.com/Alterssss/dsh-bili-whale>) 社区公开接口实践 |
 
 ### 2.2 已彻底移除的组件声明
 
@@ -71,6 +73,7 @@ Required Notice:
 | --- | --- | --- | --- |
 | 本机 Google Antigravity 客户端内置引擎 / `agy` CLI | 白名单会话内的聊天上下文、图片与工具返回结果 | 启用 | 在控制台暂停会话或停止插件 |
 | 用户配置的 OneBot v11 端点（默认本机 `127.0.0.1`） | 收发的 QQ 消息段、表情与只读群/好友查询动作 | 启用 | 在控制台「机器人接入」页修改或断开 |
+| Bilibili Web 接口（`passport.bilibili.com` / `api.bilibili.com` / `api.vc.bilibili.com`） | 用户主动开启 B 站扫码登录、视频阅读或私信/评论互动时的接口请求（凭据仅存本机 `state/`，绝不外传） | 默认关闭 | 在控制台「B站接入」页扫码连接、控制开关或退出登录 |
 | `web_search`（自定义搜索 API 或 Bing 回退） | 搜索关键词（含群黑话自动研究词条） | 启用 | 关闭黑话自动研究或不配置搜索 API |
 | `web_fetch` / 媒体下载 | 模型查阅的公网网页 URL 或聊天图片 CDN 地址 | 启用 | 由 `src/safe-fetch.js` 强制拦截一切内网、回环及保留 IP |
 

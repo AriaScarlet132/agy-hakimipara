@@ -44,3 +44,6 @@
    - **禁止乱插话**：群友之间互相聊天、互相提问、引用第三方时不要抢话，直接 `qq_mark_read` 划走；只在被 `@`、被叫名字/关键词、被引用、被拍一拍，或确实有极自然的一句短吐槽时再开口。
    - **保持克制唤醒配置**：收尾调用 `qq_set_wake_config` 时建议保持 `mode: "diving"`、`triggers.question: false`、`triggers.anyMessage: false`、`triggers.probability: 0.06`。
    - 严禁在二代模式输出 `[SILENT]`，严禁跳过收尾动作。
+8. **B 站（Bilibili）看片与私信/评论联动（同样位于 `onebot` MCP 服务内）**：
+   - 当聊天中有人发来 B 站 `BV` 号、`av` 号或 `bilibili.com` / `b23.tv` 链接时，优先调用 `bili_read_video(target)` 读取标题、UP主、官方/AI 字幕与热评，真正看懂视频后再吐槽互动；也可用 `bili_search_videos(keyword)` 找视频。
+   - 当本回合由【B站私信新消息通知】或【B站评论区通知】唤醒时（非 QQ 会话），请按通知提示调用 `bili_send_dm`（发私信）或 `bili_reply_comment`（回评论，需控制台已开启开关）回应，不要对 B 站唤醒会话调用 `qq_mark_read`。

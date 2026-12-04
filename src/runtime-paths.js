@@ -112,15 +112,23 @@ export function ensureRuntimeInitialized(dataDir = resolveDataDir()) {
     fs.writeFileSync(modeStatePath, `${JSON.stringify({ mode: 'reserved2' }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
   }
 
-  // 3. 初始化/同步隔离沙箱工作区 cat-workspace
+  // 3. 初始化/同步隔离沙箱工作区 cat-workspace（同步系统协议 AGENTS.md，绝不触碰 roles/ 用户角色卡）
   const dstCatWs = path.join(dataDir, 'cat-workspace');
   const dstPluginDir = path.join(dstCatWs, '.agents', 'plugins', 'qq-cat-runtime');
   fs.mkdirSync(dstPluginDir, { recursive: true });
 
   const srcAgentsMd = path.join(CODE_ROOT, 'cat-workspace', 'AGENTS.md');
   const dstAgentsMd = path.join(dstCatWs, 'AGENTS.md');
-  if (!fs.existsSync(dstAgentsMd) && fs.existsSync(srcAgentsMd)) {
-    fs.copyFileSync(srcAgentsMd, dstAgentsMd);
+  if (fs.existsSync(srcAgentsMd)) {
+    try {
+      const nextText = fs.readFileSync(srcAgentsMd, 'utf8');
+      const curText = fs.existsSync(dstAgentsMd) ? fs.readFileSync(dstAgentsMd, 'utf8') : '';
+      if (nextText !== curText) {
+        fs.writeFileSync(dstAgentsMd, nextText, 'utf8');
+      }
+    } catch (err) {
+      if (err?.code !== 'ENOSPC' || !fs.existsSync(dstAgentsMd)) throw err;
+    }
   }
 
   // 同步运行时插件守卫脚本与 MCP 路由（注入当前 CODE_ROOT 与 QQ_CAT_DATA_DIR，支持任意安装位置；磁盘满 ENOSPC 时保留既有文件优雅降级）

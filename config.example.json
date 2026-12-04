@@ -262,5 +262,17 @@
     "maxTokens": 4096,
     "maxResults": 8,
     "timeoutMs": 35000
+  },
+  "bilibili": {
+    "enabled": false,
+    "ownerMid": "",
+    "ownerName": "主人",
+    "allowMids": [],
+    "listenDm": true,
+    "listenMentions": false,
+    "pollIntervalSec": 25,
+    "allowSendDm": true,
+    "allowPublicComment": false,
+    "dailyCommentLimit": 10
   }
 }

@@ -1411,11 +1411,15 @@ export class AgyApiClient {
     const exitCode = await new Promise((resolve) => {
       let child;
       try {
+        const boundKey = this._resolveSessionKey(sessionId);
         child = this._spawn(this.binaryPath, cliArgs, {
           cwd: this.workspaceDir,
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true,
-          env: { ...process.env },
+          env: {
+            ...process.env,
+            ...(boundKey ? { QQ_BRIDGE_SELF_KEY: boundKey } : {}),
+          },
         });
       } catch (error) {
         spawnError = error;
