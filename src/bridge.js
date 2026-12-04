@@ -21,6 +21,7 @@ import { checkPluginUpdate, getInstalledPluginDir, getLocalVersionInfo } from '.
 import { mdToPlain, splitForQQ, truncateText, truncateTextTail } from './md-to-plain.js';
 import { SENSITIVE_RE } from './sensitive.js';
 import { looksLikeUnfinished } from './v2-wait.js';
+import { createReplyDecider, eligible, evidence, MODES as REPLY_DECIDER_MODES, OpenAIDecisions, ordinaryMessage } from './reply-decider.js';
 import { compactModelMessage, describeAge, sanitizeUntrustedText } from './qq-model-view.js';
 import { safeFetchBuffer, looksLikeImageBuffer } from './safe-fetch.js';
 import { normalizeImageForModel } from './media-normalize.js';
@@ -735,6 +736,9 @@ function loadConfig() {
       contextGuard: file.agy?.contextGuard,
     },
     onebot: normalizeOneBotConfig(file.onebot ?? {}),
+    replyDecider: {
+      apiKeyFile: typeof file.replyDecider?.apiKeyFile === 'string' ? file.replyDecider.apiKeyFile.trim() : ''
+    },
     // 空 => 每个会话在 state/agents/<key> 下建独立工作目录
     sessionCwd: file.sessionCwd ?? '',
     agentPreset: file.agentPreset ?? 'qq-chat',
@@ -1537,6 +1541,21 @@ async function main() {
   hardenStateDirAcl();
   acquireLock();
   loadState();
+
+  const decisionsClient = new OpenAIDecisions({
+    apiKeyFile: cfg.replyDecider.apiKeyFile ? path.resolve(ROOT, cfg.replyDecider.apiKeyFile) : ''
+  });
+  // Keep the Decisions credential out of the environment inherited by agy and its tools.
+  delete process.env.OPENAI_API_KEY;
+  const replyDeciderFile = path.join(STATE_DIR, 'reply-decider.json');
+  const replyDeciderAudit = createCappedLogger(path.join(STATE_DIR, 'reply-decider.audit.jsonl'), 1000);
+  const replyDecider = createReplyDecider({
+    mode: readJsonSafe(replyDeciderFile, null)?.mode,
+    saveMode: (state) => atomicWriteJson(replyDeciderFile, state),
+    client: decisionsClient,
+    appendAudit: (record) => replyDeciderAudit(JSON.stringify(record) + '\n')
+  });
+  const replyDecisionsInFlight = new WeakSet();
 
   // ── 群聊黑话/网络用语学习（slang） ──────────────────────────────────────
   let slangEntries = [];
@@ -5624,6 +5643,23 @@ async function main() {
           }
           log(`控制台：已更新 AstrBot 上下文定量换新护栏 (enabled=${nextGuard.enabled}, maxTokens=${nextGuard.maxContextTokens}, maxTurns=${nextGuard.maxTurnsPerConv}, idleMin=${nextGuard.idleResetMinutes})`);
           sendJson({ ok: true, contextGuard: nextGuard });
+          return;
+        }
+
+        if (url.pathname === '/api/reply-decider' && ['GET', 'POST'].includes(req.method)) {
+          if (!tokenMatches || isSidecarReq || req.headers['x-agent-token'] !== undefined || req.headers['x-agent-call'] !== undefined) {
+            sendJson({ ok: false, error: '该接口仅控制台可用' }, 403);
+            return;
+          }
+          if (req.method === 'POST') {
+            const body = await readBody();
+            if (!REPLY_DECIDER_MODES.has(body?.mode)) {
+              sendJson({ ok: false, error: 'mode 必须是 off、shadow 或 active' }, 400);
+              return;
+            }
+            replyDecider.setMode(body.mode);
+          }
+          sendJson(await replyDecider.status());
           return;
         }
 
@@ -13074,7 +13110,7 @@ async function main() {
   }
 
   // ── 二代仿真模式（reserved2）唤醒调度 ──────────────────────────────────
-  function appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, isOwner, messageId, media = [], userId = null, forwardIds = []) {
+  function appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, isOwner, messageId, media = [], userId = null, forwardIds = [], decisionInput = {}) {
     const st = getSocialV2State(key);
     const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
     const unreadLimit = Number(cfg.socialV2?.context?.unreadLimit) || 30;
@@ -13134,6 +13170,7 @@ async function main() {
       hasMedia: safeMedia.length > 0,
       forwardIds: safeForwardIds,
       hasForward: safeForwardIds.length > 0,
+      ...decisionInput,
       time: Date.now()
     };
     st.lastUnreadSeq = msg.seq;
@@ -13157,6 +13194,7 @@ async function main() {
       if (topicHit || participantHit) t.lastMentionAt = Date.now();
     }
     saveSocialV2State();
+    return msg;
   }
 
   // 二代拍一拍事件写入最近/未读消息流，让 AI 能看到“谁拍了拍谁/拍了拍我”。
@@ -13714,6 +13752,86 @@ async function main() {
     return `${roleLine}${identityLine}${tokenLine}【提醒】你还没有完成回合收尾。请调用 qq_set_wake_config 设置下一次唤醒条件（例如继续潜水多久、@/名字/关键词/提问/概率/指定成员等），或者调用 qq_mark_read 表示你看过且决定不接。这是为了防止你忘记收尾后进入“永眠”。注意：设置潜水前先用 qq_wait_for_messages(timeoutMs=${preSleepMs}) 完成沉睡前观察；等待期间有人说话时查看 newMessages，判断不需要你参与即可收尾。`;
   }
 
+  const gatedWakeReasons = new Set(['anyMessage', 'keyword', 'probability', 'decision_gate']);
+
+  function decisionMessageV2(message, botId) {
+    return {
+      seq: message.seq,
+      kind: !message.recalled && message.decisionText ? 'message' : 'ineligible',
+      sender_id: message.isSelf ? botId : message.userId,
+      sender_name: message.sender,
+      sender_names: [message.decisionNickname],
+      text: message.recalled || message.kind === 'poke' || message.hasMedia || message.hasForward
+        || message.decisionText === null || /[@＠]|\[CQ:/i.test(message.plain ?? '')
+        ? '' : message.decisionText ?? message.plain ?? ''
+    };
+  }
+
+  async function applyReplyGateV2(key, st, reason) {
+    const decisionOnly = reason === 'decision_gate';
+    const restoreSleep = () => {
+      if (!st.pendingWakeTimer && !st.sleepTimer && !isConversationBusyV2(key, st)
+          && !st.wakeConfig.infinite && st.wakeConfig.sleepUntil) setupSleepTimerV2(key);
+    };
+    if (replyDecider.mode === 'off' || (decisionOnly && replyDecider.mode !== 'active')) {
+      if (decisionOnly) restoreSleep();
+      return !decisionOnly;
+    }
+
+    const batch = st.unread.slice();
+    const botId = selfUserId;
+    const batchEvents = batch.map((message) => decisionMessageV2(message, botId));
+    if (!botId || !eligible(key, batchEvents, botId)) {
+      if (decisionOnly) restoreSleep();
+      return !decisionOnly;
+    }
+    if (replyDecisionsInFlight.has(st)) {
+      scheduleWakeV2(key, reason);
+      return false;
+    }
+
+    const observedSeq = st.lastUnreadSeq;
+    const readSeq = st.lastReadThroughSeq;
+    const sessionId = state.sessions[key];
+    const policy = sessionPolicy(key);
+    const wakeCount = st.wakeConfig.wakeCount;
+    const gateEpoch = st.replyGateEpoch;
+    const canWake = () => socialV2.conversations.get(canonicalV2Key(key)) === st
+      && currentMode === 'reserved2' && cfg.socialV2?.enabled !== false && !socialV2.paused
+      && isSessionAllowedInCurrentMode(key) && state.sessions[key] === sessionId
+      && sessionPolicy(key) === policy && st.wakeConfig.wakeCount === wakeCount
+      && st.replyGateEpoch === gateEpoch && !isConversationBusyV2(key, st);
+    const hasDirectedWake = () => st.pendingWakeTimer && !gatedWakeReasons.has(String(st.pendingWakeReason).split(':')[0]);
+    const isFresh = () => canWake() && !hasDirectedWake() && st.lastUnreadSeq === observedSeq
+      && st.lastReadThroughSeq === readSeq && st.unread.length === batch.length
+      && st.unread.every((message, index) => message === batch[index]);
+
+    const history = st.recentMessages.map((message) => decisionMessageV2(message, botId));
+    replyDecisionsInFlight.add(st);
+    let status;
+    try {
+      status = await replyDecider.evaluate({
+        scope: key,
+        observedSeq,
+        dialogue: evidence(history, batchEvents, botId, [selfNickname]),
+        isFresh,
+        suppress: () => {
+          acknowledgeMessagesV2(st, observedSeq);
+          saveSocialV2State();
+        }
+      });
+    } finally {
+      replyDecisionsInFlight.delete(st);
+    }
+    appendActivity(key + ' [reply-decider] ' + status);
+    if (!canWake() || hasDirectedWake()) return false;
+    if (status === 'silent' || status === 'unavailable_skipped' || (decisionOnly && status === 'stale')) {
+      restoreSleep();
+      return false;
+    }
+    return st.unread.length > 0;
+  }
+
   async function sendWakePromptV2(key, reason) {
     if (cfg.socialV2?.enabled === false) return;
     if (currentMode !== 'reserved2' || socialV2.paused) return;
@@ -13774,6 +13892,10 @@ async function main() {
       log(`[reserved2] 唤醒频率超限，${Math.round(waitMs / 1000)}s 后重试 ${key}（${reason}）`);
       return;
     }
+    if (key.startsWith('group:') && gatedWakeReasons.has(String(reason).split(':')[0])
+        && (replyDecider.mode !== 'off' || reason === 'decision_gate')) {
+      if (!await applyReplyGateV2(key, st, reason)) return;
+    }
     // Only a real new wake resets observation; skipped/busy candidates must
     // preserve the current turn's progress through its required wait window.
     if (st.rateLimitRetryTimer) {
@@ -13784,7 +13906,7 @@ async function main() {
     st.preSleepWaitObservedAt = 0;
     st.preSleepWaitAccumMs = 0;
     cancelReplyCheckV2(key); // 本次唤醒已接管，清理仍在排队的回复检查
-    const wakeTime = now;
+    const wakeTime = Date.now();
     st.wakeTimes.push(wakeTime);
     if (st.wakeTimes.length > 200) st.wakeTimes = st.wakeTimes.slice(-200);
     // 无论提前唤醒还是超时唤醒，都清理有限潜水定时器与 sleepUntil，避免状态残留/重复唤醒
@@ -13795,7 +13917,7 @@ async function main() {
       st.sleepTimer = null;
     }
     st.wakeConfig.sleepUntil = null;
-    st.wakeConfig.lastWakeAt = now;
+    st.wakeConfig.lastWakeAt = wakeTime;
     st.wakeConfig.wakeCount = (st.wakeConfig.wakeCount || 0) + 1;
     st.lastWakeReason = reason;
     saveSocialV2State();
@@ -13919,7 +14041,8 @@ async function main() {
     anyMessage: 50,
     replyCheck: 40,
     timeout: 30,
-    proactiveCheck: 20
+    proactiveCheck: 20,
+    decision_gate: -1
   };
 
   // 唤醒原因可能带子类型（如 keyword:小鲸鱼、speaker:昵称），取冒号前的基名计算优先级。
@@ -13968,10 +14091,12 @@ async function main() {
       log(`[reserved2] 会话繁忙，暂存唤醒原因 ${key}（${reason}@seq${seq}，原因=${busyReasonV2(key, st)}）`);
       return;
     }
-    cancelReplyCheckV2(key); // 真实唤醒已接管，取消普通回复检查，避免 30s 后再补一刀
-    if (st.sleepTimer) {
-      clearTimeout(st.sleepTimer);
-      st.sleepTimer = null;
+    if (reason !== 'decision_gate') {
+      cancelReplyCheckV2(key); // 真实唤醒已接管，取消普通回复检查，避免 30s 后再补一刀
+      if (st.sleepTimer) {
+        clearTimeout(st.sleepTimer);
+        st.sleepTimer = null;
+      }
     }
     st.pendingWakeReason = reason;
     const batchMs = boundedTimerDelay(Number(st.wakeConfig?.batchWindowMs) || 8000, 8000, 1000, 3600000);
@@ -14113,6 +14238,7 @@ async function main() {
   function clearSocialV2Timers(key) {
     const st = socialV2.conversations.get(key);
     if (!st) return;
+    st.replyGateEpoch = (st.replyGateEpoch ?? 0) + 1;
     if (st.pendingWakeTimer) {
       clearTimeout(st.pendingWakeTimer);
       st.pendingWakeTimer = null;
@@ -14345,10 +14471,28 @@ async function main() {
     }
 
     // Store scope-local evidence for the browser and profile tools in owner private chat too.
+    let storedMessage;
     if (currentMode === 'reserved2' || (currentMode === 'closed-agent' && isOwnerQqSessionKey(key))) {
       const sender = kind === 'group' ? (event.sender?.card || event.sender?.nickname || String(event.user_id)) : '私聊';
       const allForwardIds = [...new Set([...extractForwardIds(event.message ?? []), ...quotedForwardIds])];
-      appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, isOwner, event.message_id ?? event.msg_id ?? null, mediaList, event.user_id ?? null, allForwardIds);
+      const decisionInput = {};
+      if (kind === 'group') {
+        const segments = Array.isArray(event.message) ? event.message : undefined;
+        const text = segments ? segments.map((segment) => segment?.data?.text ?? '').join('') : event.message;
+        const candidate = {
+          kind: event.post_type,
+          sender_id: event.user_id,
+          text,
+          reply_to: event.reply_to,
+          mentions: event.mentions,
+          segments
+        };
+        decisionInput.decisionNickname = event.sender?.nickname !== sender ? event.sender?.nickname : undefined;
+        decisionInput.decisionText = !quoteTargetIsSelf && !mediaList.length && !allForwardIds.length && ordinaryMessage(candidate)
+          ? text.trim() : null;
+      }
+      storedMessage = appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, isOwner,
+        event.message_id ?? event.msg_id ?? null, mediaList, event.user_id ?? null, allForwardIds, decisionInput);
     }
     // 二代仿真模式（reserved2）：唤醒调度
     if (currentMode === 'reserved2') {
@@ -14368,6 +14512,8 @@ async function main() {
         const reason = evaluateWakeTriggerV2(key, st, event, kind, textContent, plainContent, quoteTargetIsSelf);
         if (reason) {
           scheduleWakeV2(key, reason);
+        } else if (replyDecider.mode === 'active' && storedMessage?.decisionText) {
+          scheduleWakeV2(key, 'decision_gate');
         }
       }
       appendActivity(`${key} [reserved2] 消息已入未读：${textContent.slice(0, 80)}`);
@@ -14615,6 +14761,7 @@ async function main() {
       hasMedia: false,
       forwardIds: [],
       hasForward: false,
+      decisionText: undefined,
       recalled: true
     });
     for (const field of ['recentMessages', 'unread']) {

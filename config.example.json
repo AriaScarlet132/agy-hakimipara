@@ -32,6 +32,9 @@
     "injectEveryNWakes": 4,
     "injectDedupeWindowMs": 8000
   },
+  "replyDecider": {
+    "apiKeyFile": ""
+  },
   "ownerQQ": null,
   "sessionCwd": "",
   "agentPreset": "qq-chat-v2",
