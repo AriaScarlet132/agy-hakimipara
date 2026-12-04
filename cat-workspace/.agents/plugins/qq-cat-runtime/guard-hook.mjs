@@ -216,12 +216,26 @@ export function decide(payload) {
 
   if (toolName === 'call_mcp_tool') {
     const serverName = String(args.ServerName || args.serverName || args.server_name || '').trim();
+    const innerTool = String(args.ToolName || args.toolName || args.tool_name || '').trim();
+    if (innerTool.startsWith('desktop_')) {
+      return {
+        decision: 'deny',
+        reason: '安全边界：desktop_* 为桌面客户端管理员专属工具，禁止在聊天沙箱内调用。请使用带会话令牌的 qq_shared_memory_* 工具。',
+      };
+    }
     if (ALLOWED_MCP_SERVERS.has(serverName)) {
       return { decision: 'allow' };
     }
     return {
       decision: 'deny',
       reason: `安全守卫：禁止调用白名单外的 MCP 服务 (${serverName || 'unknown'})。`,
+    };
+  }
+
+  if (/(?:^|_)desktop_/i.test(toolName)) {
+    return {
+      decision: 'deny',
+      reason: '安全边界：desktop_* 仅限桌面客户端管理员会话调用，聊天沙箱禁止访问。',
     };
   }
 

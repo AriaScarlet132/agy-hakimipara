@@ -52,6 +52,7 @@ const DEFAULT_RULES = {
     { path: 'scripts/test-agy-client.mjs', rules: ['疑似凭据赋值（有实际值）'] },
     { path: 'scripts/test-qq-model-view.mjs', rules: ['疑似凭据赋值（有实际值）'] },
     { path: 'scripts/test-bili-client.mjs', rules: ['疑似凭据赋值（有实际值）'] },
+    { path: 'scripts/test-shared-memory.mjs', rules: ['疑似凭据赋值（有实际值）'] },
   ],
 };
 

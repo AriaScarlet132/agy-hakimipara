@@ -62,6 +62,24 @@ function selfKeyGuard(key) {
   return '';
 }
 
+function canonicalSharedMemoryKey(value) {
+  const s = String(value ?? '').trim();
+  const qq = canonicalKey(s);
+  if (qq) return qq;
+  const mBili = /^bili-dm:(\d{1,20})$/.exec(s);
+  if (mBili) return `bili-dm:${mBili[1]}`;
+  return '';
+}
+
+function sharedMemoryKeyGuard(key) {
+  const target = canonicalSharedMemoryKey(key);
+  if (!target) return SELF_KEY_DENIAL;
+  if (!RAW_SELF_KEY_ENV) return '';
+  const bound = canonicalSharedMemoryKey(RAW_SELF_KEY_ENV);
+  if (!bound || bound !== target) return SELF_KEY_DENIAL;
+  return '';
+}
+
 function loadConfig() {
   try {
     let text = fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8');
@@ -1853,6 +1871,125 @@ server.tool(
       return { content: [{ type: 'text', text: serializeModelData(data) }] };
     } catch (error) {
       return { content: [{ type: 'text', text: `发表 B 站评论失败：${error?.message ?? error}` }], isError: true };
+    }
+  },
+);
+
+// ── 跨端共享记忆工具集（桌面客户端专属全权限工具 + 猫猫会话受限工具） ──────────
+// 纵深防御：若当前 MCP 进程由聊天沙箱注入了 QQ_BRIDGE_SELF_KEY，物理跳过注册 desktop_* 工具！
+if (!RAW_SELF_KEY_ENV) {
+  server.tool(
+    'desktop_hakimi_memory_list',
+    '【桌面客户端主人专用】读取与 QQ / B站 哈基米猫猫实时共用的「跨端共享记忆账本」（含主人私密记忆 owner、公开日常记忆 public 以及猫猫在各群记录的群聊见闻 group_fun）。当用户在桌面客户端询问“猫猫今天在群里聊了什么好玩的”“哈基米记得我什么”时直接调用。',
+    {
+      visibility: z.enum(['all', 'owner', 'public']).optional().describe('筛选可见层：all（默认）、owner（主人私密）、public（公开日常）'),
+      category: z.enum(['all', 'preference', 'event', 'note', 'group_fun']).optional().describe('筛选分类：group_fun 为猫猫在群聊记录的趣事'),
+      keyword: z.string().optional().describe('可选搜索关键词'),
+      limit: z.number().int().min(1).max(100).optional().describe('返回条数，默认 50'),
+    },
+    async ({ visibility = 'all', category = 'all', keyword = '', limit = 50 }) => {
+      if (RAW_SELF_KEY_ENV) return { content: [{ type: 'text', text: SELF_KEY_DENIAL }], isError: true };
+      try {
+        const q = new URLSearchParams({ visibility, category, keyword, limit: String(limit) });
+        const data = await agentApi(`/api/shared-memory/desktop/list?${q.toString()}`, { timeoutMs: 15000 });
+        return { content: [{ type: 'text', text: serializeModelData(data) }] };
+      } catch (error) {
+        return { content: [{ type: 'text', text: `读取跨端共享记忆失败：${error?.message ?? error}` }], isError: true };
+      }
+    },
+  );
+
+  server.tool(
+    'desktop_hakimi_memory_add',
+    '【桌面客户端主人专用】向与 QQ / B站 哈基米猫猫共用的「跨端共享记忆账本」写入一条记忆。默认 visibility="owner"（仅在桌面客户端、主人 QQ 私聊与主人 B站私信中互通，公开 QQ 群物理不可见，保护隐私）；若希望猫猫在公开群聊也能自然提及，可设为 visibility="public"。',
+    {
+      content: z.string().min(1).max(360).describe('要同步给哈基米记住的内容（简明扼要的一句话）'),
+      visibility: z.enum(['owner', 'public']).optional().describe('可见范围：owner（默认，仅主人私聊与桌面互通）或 public（公开群聊也可提及的脱敏日常）'),
+      category: z.enum(['preference', 'event', 'note', 'group_fun']).optional().describe('分类：preference（喜好约定）、event（近期动态）、note（备忘）'),
+      pinned: z.boolean().optional().describe('是否置顶常驻（不随容量淘汰），默认 false'),
+    },
+    async ({ content, visibility = 'owner', category = 'note', pinned = false }) => {
+      if (RAW_SELF_KEY_ENV) return { content: [{ type: 'text', text: SELF_KEY_DENIAL }], isError: true };
+      try {
+        const data = await agentApi('/api/shared-memory/desktop/add', {
+          method: 'POST',
+          body: JSON.stringify({ content, visibility, category, pinned }),
+          timeoutMs: 15000,
+        });
+        return { content: [{ type: 'text', text: serializeModelData(data) }] };
+      } catch (error) {
+        return { content: [{ type: 'text', text: `写入跨端共享记忆失败：${error?.message ?? error}` }], isError: true };
+      }
+    },
+  );
+
+  server.tool(
+    'desktop_hakimi_memory_delete',
+    '【桌面客户端主人专用】按 id 删除一条过时的跨端共享记忆。',
+    {
+      id: z.string().describe('记忆条目 ID（如 sm_xxxxxx，可先通过 desktop_hakimi_memory_list 查询）'),
+    },
+    async ({ id }) => {
+      if (RAW_SELF_KEY_ENV) return { content: [{ type: 'text', text: SELF_KEY_DENIAL }], isError: true };
+      try {
+        const data = await agentApi('/api/shared-memory/desktop/delete', {
+          method: 'POST',
+          body: JSON.stringify({ id: String(id || '') }),
+          timeoutMs: 15000,
+        });
+        return { content: [{ type: 'text', text: serializeModelData(data) }] };
+      } catch (error) {
+        return { content: [{ type: 'text', text: `删除跨端共享记忆失败：${error?.message ?? error}` }], isError: true };
+      }
+    },
+  );
+}
+
+server.tool(
+  'qq_shared_memory_list',
+  '查看跨端共享记忆账本（主人私聊会话可查看完整共享记忆，公开群聊仅返回脱敏公开日常记忆）。注意：唤醒提示词通常已自动附带精选共享记忆，仅在需要按关键词检索更多条目时调用。',
+  {
+    key: z.string().describe('当前会话 key，格式 group:群号、private:QQ号 或 bili-dm:UID'),
+    token: z.string().describe('当前会话令牌'),
+    keyword: z.string().optional().describe('可选搜索关键词'),
+  },
+  async ({ key, token, keyword = '' }) => {
+    const denied = sharedMemoryKeyGuard(key);
+    if (denied) return { content: [{ type: 'text', text: denied }], isError: true };
+    try {
+      const q = new URLSearchParams({ key: canonicalSharedMemoryKey(key), keyword });
+      const data = await agentApi(`/api/socialV2/shared-memory?${q.toString()}`, {
+        headers: { 'x-agent-token': token },
+      });
+      return { content: [{ type: 'text', text: serializeModelData(data) }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `读取共享记忆失败：${error?.message ?? error}` }], isError: true };
+    }
+  },
+);
+
+server.tool(
+  'qq_shared_memory_add',
+  '将值得跨端同步给主人桌面客户端记住的事情写入「跨端共享记忆账本」：① 在主人 QQ 私聊或 B站私信中记录主人交代的新近况/约定（默认 owner 私密层）；② 在群聊中遇到特别好玩的梗或群友趣事想回去讲给主人听时记录（服务端自动锁定为 public 群聊见闻）。不要每轮滥用，仅在确实有值得跨端留存的新信息时调用。',
+  {
+    key: z.string().describe('当前会话 key，格式 group:群号、private:QQ号 或 bili-dm:UID'),
+    token: z.string().describe('当前会话令牌'),
+    content: z.string().min(1).max(360).describe('简明记录内容（勿包含任何隐私或凭据）'),
+    visibility: z.enum(['owner', 'public']).optional().describe('可见层（群聊会话会被服务端强制锁定为 public）'),
+    category: z.enum(['preference', 'event', 'note', 'group_fun']).optional().describe('分类'),
+  },
+  async ({ key, token, content, visibility, category }) => {
+    const denied = sharedMemoryKeyGuard(key);
+    if (denied) return { content: [{ type: 'text', text: denied }], isError: true };
+    try {
+      const data = await agentApi('/api/socialV2/shared-memory-add', {
+        method: 'POST',
+        headers: { 'x-agent-token': token },
+        body: JSON.stringify({ key: canonicalSharedMemoryKey(key), content, visibility, category }),
+      });
+      return { content: [{ type: 'text', text: serializeModelData(data) }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `写入共享记忆失败：${error?.message ?? error}` }], isError: true };
     }
   },
 );

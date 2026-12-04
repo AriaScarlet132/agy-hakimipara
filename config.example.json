@@ -297,5 +297,13 @@
       "纯搬运"
     ],
     "roamShareTarget": ""
+  },
+  "sharedMemory": {
+    "enabled": true,
+    "injectOwnerPrivate": true,
+    "injectGroupPublic": true,
+    "allowCatWritePublic": true,
+    "maxEntries": 120,
+    "promptInjectMax": 12
   }
 }

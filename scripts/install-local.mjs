@@ -111,6 +111,7 @@ export function installLocalPlugin({ destRoot = '' } = {}) {
     ['src', 'bridge.js'],
     ['src', 'bili-client.js'],
     ['src', 'bili-qr.js'],
+    ['src', 'shared-memory.js'],
     ['src', 'codex-imagegen.js'],
     ['src', 'mcp-onebot-safe.js'],
     ['src', 'mcp-console-app.js'],

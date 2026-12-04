@@ -4186,6 +4186,27 @@ button:active:not(:disabled) {
     border: 1px solid var(--card-border);
     background: rgba(127, 127, 127, 0.05);
   }
+  .sm-entry-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .sm-entry-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 11px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--card-border);
+    background: rgba(127, 127, 127, 0.05);
+  }
+  .sm-entry-item.is-pinned {
+    border-color: rgba(59, 130, 246, 0.42);
+    background: linear-gradient(135deg, rgba(59, 130, 246, 0.09) 0%, rgba(139, 92, 246, 0.05) 100%);
+  }
 
 </style>
 </head>
@@ -4778,6 +4799,89 @@ button:active:not(:disabled) {
       </div>
       <div class="meta" id="simPromptRestart"></div>
     </section>
+<section id="section-shared-memory" data-page="persona" class="card span-all">
+      <h2 data-note="桌面客户端 ↔ 主人私聊 100% 互通 · 公开群聊物理隔离私密层">🧠 跨端共享记忆账本（同一灵魂 · 双层安全隔离）</h2>
+      <div class="meta">让平时在桌面 Antigravity 客户端里陪你写代码聊天的 AI，与手机 QQ 私聊、B站私信及群聊里的哈基米共用同一份动态记忆：在桌面客户端随口说一句「帮我记进哈基米共享记忆」，出门用手机找猫猫接着就能聊；猫猫白天在群里遇到的趣事也会记回来讲给你听。</div>
+
+      <div class="bili-switch-grid">
+        <label class="bili-switch-item">
+          <input type="checkbox" id="smEnabled" checked>
+          <div>
+            <strong>启用跨端共享记忆互通</strong>
+            <div class="meta">总开关：连接桌面客户端 <code>desktop_hakimi_memory_*</code> 与聊天沙箱。</div>
+          </div>
+        </label>
+        <label class="bili-switch-item">
+          <input type="checkbox" id="smInjectOwner" checked>
+          <div>
+            <strong>主人私聊全量互通（🔒私密 + 🌐公开）</strong>
+            <div class="meta">管理员 QQ 私聊与主人 B站私信自动注入完整共享记忆，无缝承接桌面话题。</div>
+          </div>
+        </label>
+        <label class="bili-switch-item">
+          <input type="checkbox" id="smInjectGroup" checked>
+          <div>
+            <strong>公开群聊仅注入脱敏日常（🌐公开层）</strong>
+            <div class="meta">服务端物理剥离 <code>🔒主人私密</code> 条目，群友绝无可能套出你的桌面工作与代码隐私。</div>
+          </div>
+        </label>
+        <label class="bili-switch-item">
+          <input type="checkbox" id="smAllowCatWrite" checked>
+          <div>
+            <strong>允许猫猫记录群聊趣事见闻</strong>
+            <div class="meta">猫猫在群里遇到好玩的梗可记入公开见闻，你在桌面客户端一问便知。</div>
+          </div>
+        </label>
+      </div>
+
+      <div class="row" style="margin-top:10px;gap:12px;flex-wrap:wrap;align-items:flex-end">
+        <div style="min-width:150px">
+          <label for="smInjectMax">每次唤醒最多注入条数</label>
+          <input type="number" id="smInjectMax" min="0" max="40" step="1" value="12">
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="small primary" id="smSaveCfgBtn">💾 保存共享记忆设置</button>
+          <span class="meta" id="smCfgMsg" role="status"></span>
+        </div>
+      </div>
+
+      <div class="divider" style="margin:14px 0"></div>
+
+      <h3 style="margin-top:0">➕ 手动添加跨端记忆</h3>
+      <div class="row" style="flex-wrap:wrap;gap:10px">
+        <select id="smNewVis" style="width:auto;min-width:210px">
+          <option value="owner">🔒 主人私密（仅桌面 + 主人私聊可见）</option>
+          <option value="public">🌐 公开日常（群聊也可自然提及）</option>
+        </select>
+        <select id="smNewCat" style="width:auto;min-width:140px">
+          <option value="preference">❤️ 偏好与约定</option>
+          <option value="event">📅 近期动态</option>
+          <option value="note">📌 备忘笔记</option>
+          <option value="group_fun">🐾 群聊趣事</option>
+        </select>
+        <label style="display:inline-flex;align-items:center;gap:5px;margin:0;width:auto">
+          <input type="checkbox" id="smNewPinned" style="width:auto"> 📌 置顶常驻
+        </label>
+      </div>
+      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
+        <input type="text" id="smNewContent" placeholder="例如：主人最近在戒奶茶减肥，晚上聊夜宵时记得提醒他…" style="flex:1;min-width:240px">
+        <button type="button" class="primary" id="smAddBtn">写入共享记忆</button>
+      </div>
+
+      <div class="row" style="justify-content:space-between;align-items:center;margin-top:16px;flex-wrap:wrap;gap:8px">
+        <div class="row" style="gap:6px;flex-wrap:wrap" id="smFilterTabs">
+          <button type="button" class="tag active" data-sm-filter="all">全部</button>
+          <button type="button" class="tag" data-sm-filter="owner">🔒 主人私密</button>
+          <button type="button" class="tag" data-sm-filter="public">🌐 公开日常</button>
+          <button type="button" class="tag" data-sm-filter="group_fun">🐾 群聊见闻</button>
+        </div>
+        <div class="row" style="gap:8px">
+          <button type="button" class="small" id="smRefreshBtn">↻ 刷新</button>
+          <button type="button" class="small danger" id="smClearBtn">清空当前筛选</button>
+        </div>
+      </div>
+      <div id="smEntryList" class="sm-entry-list"><span class="meta">加载共享记忆中…</span></div>
+    </section>
 <section id="section-social-v1" data-page="social-v1" class="card span-all">
       <h2>一代仿真模式（reserved）</h2>
       <div class="meta" id="socialStatus">加载中…</div>
@@ -5331,6 +5435,8 @@ button:active:not(:disabled) {
         <tr><td>bili_get_dm_messages</td><td>读取与主人或白名单 UID 的 B 站私信记录（只读，白名单保护）</td></tr>
         <tr><td>bili_send_dm</td><td>向主人或白名单 UID 发送 B 站私信（支持附带表情包 <code>stickerId</code>）</td></tr>
         <tr><td>bili_reply_comment</td><td>发表视频/动态评论或二级回复（需控制台显式开启公开评论开关，受每日配额限制）</td></tr>
+        <tr><td>desktop_hakimi_memory_*</td><td>桌面客户端主人专用（list/add/delete）：读写全量跨端共享记忆（聊天沙箱内物理拦截）</td></tr>
+        <tr><td>qq_shared_memory_*</td><td>猫猫会话共享记忆（list/add）：主人私聊互通完整记忆，公开群聊强制锁定仅读写公开层</td></tr>
       </table>
       <div class="meta" style="margin-top:10px">二代仿真模式工具：qq_get_prompt / qq_get_unread_messages / qq_get_recent_messages / qq_social_state / qq_send_burst / qq_send_message / qq_wait_for_messages / qq_set_wake_config / qq_mark_read / qq_memory_* / qq_slang_query / qq_slang_submit 等。</div>
     </section>
@@ -5770,6 +5876,8 @@ var currentConsolePage = 'overview';
 var usageIsFlatPricing = false;
 var obLoadedGroupsMeta = new Map();
 var cgFormInitialized = false;
+var smCurrentFilter = 'all';
+var smFormInitialized = false;
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 // 上游静默时长的人话渲染：只用于 OneBot 网关 健康提示（秒 / 分钟 / 小时）。
 function fmtAgoMs(ms) {
@@ -8648,7 +8756,10 @@ function setConsolePage(page, { updateHash = true, focus = false, target = '' } 
   triggerPageCardCascade(page);
   if (page === 'overview') requestAnimationFrame(() => syncLiquidEffortThumb({ immediate: true }));
   if (page === 'slang') requestAnimationFrame(syncSlangTabIndicator);
-  if (page === 'persona' && typeof refreshRoles === 'function') void refreshRoles({ force: true });
+  if (page === 'persona' && typeof refreshRoles === 'function') {
+    void refreshRoles({ force: true });
+    if (typeof refreshSharedMemory === 'function') void refreshSharedMemory({ fillForm: !smFormInitialized });
+  }
   if (page === 'bilibili' && typeof refreshBiliAdmin === 'function') void refreshBiliAdmin({ fillForm: !biliFormLoaded });
   if (page !== 'bilibili' && typeof stopBiliQrPollLoop === 'function') stopBiliQrPollLoop();
   // 语音库按需加载：进入二代仿真页时才探测（避免每次开控制台都压网关）。
@@ -8784,7 +8895,10 @@ document.getElementById('refreshConsole').addEventListener('click', async functi
     window.triggerPageCardCascade(currentConsolePage);
   }
   const tasks = [refresh(), refreshSessions(), refreshPending(), refreshSocialStatus(), refreshV2Activity(), refreshDshModel(false)];
-  if (currentConsolePage === 'persona') tasks.push(refreshRoles({ force: true }));
+  if (currentConsolePage === 'persona') {
+    tasks.push(refreshRoles({ force: true }));
+    if (typeof refreshSharedMemory === 'function') tasks.push(refreshSharedMemory({ fillForm: false }));
+  }
   if (currentConsolePage === 'bilibili' && typeof refreshBiliAdmin === 'function') tasks.push(refreshBiliAdmin({ verify: true, fillForm: false }));
   if (currentConsolePage === 'live' && typeof refreshLiveStatus === 'function') tasks.push(refreshLiveStatus());
   await Promise.allSettled(tasks);
@@ -11040,6 +11154,222 @@ document.getElementById('refreshRolesBtn')?.addEventListener('click', async () =
   showConsoleToast('已刷新人格角色卡列表');
 });
 
+// ── 跨端共享记忆账本控制器 ────────────────────────────────────────────────
+function fillSharedMemoryForm(cfg) {
+  if (!cfg || typeof cfg !== 'object') return;
+  document.getElementById('smEnabled').checked = cfg.enabled !== false;
+  document.getElementById('smInjectOwner').checked = cfg.injectOwnerPrivate !== false;
+  document.getElementById('smInjectGroup').checked = cfg.injectGroupPublic !== false;
+  document.getElementById('smAllowCatWrite').checked = cfg.allowCatWritePublic !== false;
+  document.getElementById('smInjectMax').value = String(cfg.promptInjectMax ?? 12);
+  smFormInitialized = true;
+}
+
+async function refreshSharedMemory({ fillForm = false } = {}) {
+  const box = document.getElementById('smEntryList');
+  if (!box) return;
+  try {
+    const q = new URLSearchParams();
+    if (smCurrentFilter === 'owner' || smCurrentFilter === 'public') q.set('visibility', smCurrentFilter);
+    else if (smCurrentFilter === 'group_fun') q.set('category', 'group_fun');
+    q.set('limit', '100');
+    const r = await api('/api/shared-memory/admin/list?' + q.toString());
+    if (!r || !r.ok) {
+      box.innerHTML = `<span class="meta err">读取失败：${esc(r?.error || '未知错误')}</span>`;
+      return;
+    }
+    if (fillForm && r.config) fillSharedMemoryForm(r.config);
+    const items = Array.isArray(r.items) ? r.items : [];
+    if (!items.length) {
+      box.innerHTML = '<div class="empty-state"><strong>暂无匹配的跨端共享记忆</strong><p>你可以在上方手动添加，或直接在桌面客户端对 AI 说「帮我记进哈基米共享记忆：…」。</p></div>';
+      return;
+    }
+    const catMap = {
+      preference: '❤️ 偏好约定',
+      event: '📅 近期动态',
+      note: '📌 备忘笔记',
+      group_fun: '🐾 群聊见闻',
+    };
+    box.replaceChildren();
+    for (const it of items) {
+      const row = document.createElement('div');
+      row.className = 'sm-entry-item' + (it.pinned ? ' is-pinned' : '');
+      const left = document.createElement('div');
+      left.style.flex = '1';
+      left.style.minWidth = '220px';
+
+      const badges = document.createElement('div');
+      badges.style.display = 'flex';
+      badges.style.gap = '6px';
+      badges.style.flexWrap = 'wrap';
+      badges.style.alignItems = 'center';
+      badges.style.marginBottom = '4px';
+
+      const visPill = document.createElement('span');
+      visPill.className = 'pill ' + (it.visibility === 'owner' ? 'r' : 'g');
+      visPill.textContent = it.visibility === 'owner' ? '🔒 主人私密' : '🌐 公开日常';
+      badges.appendChild(visPill);
+
+      const catPill = document.createElement('span');
+      catPill.className = 'pill b';
+      catPill.textContent = catMap[it.category] || '📌 记忆';
+      badges.appendChild(catPill);
+
+      if (it.pinned) {
+        const pinPill = document.createElement('span');
+        pinPill.className = 'pill y';
+        pinPill.textContent = '📌 置顶常驻';
+        badges.appendChild(pinPill);
+      }
+
+      const srcMeta = document.createElement('span');
+      srcMeta.className = 'meta';
+      const timeStr = it.updatedAt ? new Date(it.updatedAt).toLocaleString('zh-CN', { hour12: false }) : '';
+      srcMeta.textContent = `来源: ${it.source || 'desktop'}${timeStr ? ' · ' + timeStr : ''}`;
+      badges.appendChild(srcMeta);
+
+      const contentDiv = document.createElement('div');
+      contentDiv.textContent = it.content;
+      left.append(badges, contentDiv);
+
+      const actions = document.createElement('div');
+      actions.className = 'row';
+      actions.style.gap = '6px';
+
+      const pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = 'small';
+      pinBtn.textContent = it.pinned ? '取消置顶' : '置顶';
+      pinBtn.addEventListener('click', async () => {
+        await api('/api/shared-memory/admin/update', 'POST', { id: it.id, pinned: !it.pinned });
+        await refreshSharedMemory();
+      });
+
+      const visBtn = document.createElement('button');
+      visBtn.type = 'button';
+      visBtn.className = 'small';
+      visBtn.textContent = it.visibility === 'owner' ? '转为公开' : '设为主人私密';
+      visBtn.addEventListener('click', async () => {
+        const nextV = it.visibility === 'owner' ? 'public' : 'owner';
+        const resUp = await api('/api/shared-memory/admin/update', 'POST', { id: it.id, visibility: nextV });
+        if (!resUp.ok) showConsoleToast('❌ ' + (resUp.error || '修改失败'));
+        await refreshSharedMemory();
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'small danger';
+      delBtn.textContent = '删除';
+      delBtn.addEventListener('click', async () => {
+        await api('/api/shared-memory/admin/delete', 'POST', { id: it.id });
+        await refreshSharedMemory();
+      });
+
+      actions.append(pinBtn, visBtn, delBtn);
+      row.append(left, actions);
+      box.appendChild(row);
+    }
+  } catch (err) {
+    box.innerHTML = `<span class="meta err">加载失败：${esc(err?.message ?? err)}</span>`;
+  }
+}
+
+document.getElementById('smSaveCfgBtn')?.addEventListener('click', async function () {
+  this.disabled = true;
+  const msgEl = document.getElementById('smCfgMsg');
+  msgEl.textContent = '保存中…';
+  msgEl.className = 'meta';
+  try {
+    const payload = {
+      enabled: document.getElementById('smEnabled').checked,
+      injectOwnerPrivate: document.getElementById('smInjectOwner').checked,
+      injectGroupPublic: document.getElementById('smInjectGroup').checked,
+      allowCatWritePublic: document.getElementById('smAllowCatWrite').checked,
+      promptInjectMax: Number(document.getElementById('smInjectMax').value ?? 12),
+    };
+    const r = await api('/api/shared-memory/admin/config', 'POST', { config: payload });
+    if (r.ok) {
+      fillSharedMemoryForm(r.config);
+      msgEl.textContent = '✅ 已保存并立即生效';
+      msgEl.className = 'meta ok';
+      showConsoleToast('已保存跨端共享记忆设置');
+    } else {
+      msgEl.textContent = '❌ ' + (r.error || '保存失败');
+      msgEl.className = 'meta err';
+    }
+  } finally {
+    this.disabled = false;
+  }
+});
+
+document.getElementById('smAddBtn')?.addEventListener('click', async function () {
+  const inputEl = document.getElementById('smNewContent');
+  const content = inputEl.value.trim();
+  if (!content) {
+    showConsoleToast('请先输入要记住的内容');
+    return;
+  }
+  this.disabled = true;
+  try {
+    const r = await api('/api/shared-memory/admin/upsert', 'POST', {
+      content,
+      visibility: document.getElementById('smNewVis').value,
+      category: document.getElementById('smNewCat').value,
+      pinned: document.getElementById('smNewPinned').checked,
+      source: 'console',
+    });
+    if (r.ok) {
+      inputEl.value = '';
+      document.getElementById('smNewPinned').checked = false;
+      showConsoleToast(r.downgradedToOwner
+        ? '⚠️ 检测到敏感路径/凭据特征，已自动保护性存入「🔒主人私密」层'
+        : '✅ 已写入跨端共享记忆');
+      await refreshSharedMemory();
+    } else {
+      showConsoleToast('❌ ' + (r.error || '写入失败'));
+    }
+  } finally {
+    this.disabled = false;
+  }
+});
+
+document.getElementById('smNewContent')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault();
+    document.getElementById('smAddBtn')?.click();
+  }
+});
+
+document.querySelectorAll('#smFilterTabs [data-sm-filter]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    smCurrentFilter = btn.dataset.smFilter || 'all';
+    document.querySelectorAll('#smFilterTabs [data-sm-filter]').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+    void refreshSharedMemory();
+  });
+});
+
+document.getElementById('smRefreshBtn')?.addEventListener('click', () => void refreshSharedMemory({ fillForm: false }));
+document.getElementById('smClearBtn')?.addEventListener('click', async () => {
+  const visLabel = smCurrentFilter === 'owner'
+    ? '主人私密'
+    : smCurrentFilter === 'public'
+      ? '公开日常'
+      : smCurrentFilter === 'group_fun'
+        ? '群聊见闻'
+        : '全部';
+  if (!(await uiConfirm(`确定要清空「${visLabel}」跨端共享记忆吗？`))) return;
+  const payload = smCurrentFilter === 'group_fun'
+    ? { visibility: 'all', category: 'group_fun' }
+    : { visibility: (smCurrentFilter === 'owner' || smCurrentFilter === 'public') ? smCurrentFilter : 'all', category: 'all' };
+  const r = await api('/api/shared-memory/admin/clear', 'POST', payload);
+  if (r.ok) {
+    showConsoleToast(`已清空 ${r.removedCount || 0} 条共享记忆`);
+    await refreshSharedMemory();
+  }
+});
+
 document.getElementById('cgSaveBtn')?.addEventListener('click', async function () {
   this.disabled = true;
   const msgEl = document.getElementById('cgStatusMsg');
@@ -11494,7 +11824,7 @@ document.getElementById('biliPreviewBtn')?.addEventListener('click', async funct
     this.disabled = false;
   }
 });
-refresh(); refreshRoles(); refreshBiliAdmin({ fillForm: true }); refreshWhitelist(); refreshSessions(); refreshPending(); refreshPresets(); loadSocialForm(); loadV2Config(); refreshV2Activity(); loadV2ToolLog(); loadV2SessionOptions(); refreshSocialStatus(); refreshSlang(); loadSlangConfig(); loadSecurity(); refreshSimPrompt(); refreshDshModel(); refreshUsage(); refreshUsageChart(); refreshUsageRecent();
+refresh(); refreshRoles(); refreshSharedMemory({ fillForm: true }); refreshBiliAdmin({ fillForm: true }); refreshWhitelist(); refreshSessions(); refreshPending(); refreshPresets(); loadSocialForm(); loadV2Config(); refreshV2Activity(); loadV2ToolLog(); loadV2SessionOptions(); refreshSocialStatus(); refreshSlang(); loadSlangConfig(); loadSecurity(); refreshSimPrompt(); refreshDshModel(); refreshUsage(); refreshUsageChart(); refreshUsageRecent();
 setInterval(runPeriodicConsolePoll, 4000);
 // 用量看板只在本页可见且面板处于前台时轮询，防止隐藏 iframe 耗尽 Electron 连接池
 setInterval(() => { if (document.hidden || currentConsolePage !== 'usage') return; refreshUsage(); refreshUsageChart(); refreshUsageRecent(); }, 4000);

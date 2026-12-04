@@ -30,3 +30,10 @@ description: 打开和管理 AGY哈基米控制台 · HAKIMI☆PARA 插件（作
 1. 点击 `[AGY哈基米控制台](sidecar://agy-hakimipara/cat_studio/)` 打开面板，切到 **「🔌 机器人接入」** 页。
 2. 选择对应的 OneBot v11 框架预设卡片（推荐 **NapCat · 反向 WebSocket**、**OpenQQ**、**SnowLuma** 或 **LLOneBot / Lagrange**）。
 3. 复制面板显示的反向 WebSocket 地址填入机器人框架的网络配置中，保存后在面板内一键勾选允许发言的群聊与管理员即可开始养哈基米！
+
+## 4. 桌面客户端 ↔ QQ / B站 跨端共享记忆工具
+
+当用户在桌面客户端希望与 QQ / B站 里的哈基米共享记忆，或询问猫猫在群里发生了什么趣事时，可直接调用 `agy-hakimipara_onebot` 服务中的桌面专属工具：
+- `desktop_hakimi_memory_list`：查看全部跨端共享记忆（含 `owner` 主人私密层、`public` 公开日常层与 `group_fun` 猫猫群聊见闻）。
+- `desktop_hakimi_memory_add`：将主人的近况、偏好或约定同步写入共享记忆本（默认 `visibility: "owner"` 仅对主人 QQ 私聊与主人 B站私信互通，对公开群聊物理隐藏；设为 `"public"` 则群聊也可自然提及）。
+- `desktop_hakimi_memory_delete`：删除过时的共享记忆条目。

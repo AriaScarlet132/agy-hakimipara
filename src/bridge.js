@@ -16,6 +16,7 @@ import { AgyApiClient, AGY_EFFORT_OPTIONS, normalizeContextGuardConfig, resolveA
 import { CODE_ROOT, ensureRuntimeInitialized } from './runtime-paths.js';
 import { resolveCodexBinary, generateImageWithCodex } from './codex-imagegen.js';
 import { BiliAuthError, createBiliClient, normalizeBiliConfig } from './bili-client.js';
+import { createSharedMemoryStore, normalizeSharedMemoryConfig } from './shared-memory.js';
 import { checkPluginUpdate, getInstalledPluginDir, getLocalVersionInfo, performOnlineUpdate } from './self-updater.js';
 import { callClientLsRpc, discoverClientLanguageServer } from './client-ls-runner.js';
 import { mdToPlain, splitForQQ, truncateText, truncateTextTail } from './md-to-plain.js';
@@ -72,6 +73,7 @@ const SOCIAL_V2_FILE = path.join(STATE_DIR, 'social-v2.json');
 // 单独一个文件：它属于操作者配置，不能随 social-v2.json 的会话状态一起被重置清掉。
 const INITIAL_PROMPTS_FILE = path.join(STATE_DIR, 'initial-prompts.json');
 const STICKER_FILE = path.join(STATE_DIR, 'stickers.json');
+const SHARED_MEMORY_FILE = path.join(STATE_DIR, 'shared-memory.json');
 const FEEDBACK_FILE = path.join(STATE_DIR, 'feedback.json');
 const TOOL_LOG_FILE = path.join(STATE_DIR, 'tool-calls.jsonl');
 const TOKEN_USAGE_FILE = path.join(STATE_DIR, 'token-usage.jsonl');
@@ -3169,6 +3171,23 @@ async function main() {
     }
   }
 
+  // ── 跨端共享记忆账本（桌面客户端 ↔ 主人私聊 ↔ 公开群聊 双层隔离） ─────────
+  cfg.sharedMemory = normalizeSharedMemoryConfig(cfg.sharedMemory);
+  const sharedMemory = createSharedMemoryStore({
+    filePath: SHARED_MEMORY_FILE,
+    getConfig: () => cfg.sharedMemory,
+  });
+
+  function isOwnerQqSessionKey(key) {
+    const owner = cfg.ownerQQ != null && String(cfg.ownerQQ).trim() !== '' ? String(cfg.ownerQQ).trim() : '';
+    return Boolean(owner && key === `private:${owner}`);
+  }
+
+  function isOwnerBiliSessionKey(sessionKey) {
+    const ownerMid = String(cfg.bilibili?.ownerMid || '').trim();
+    return Boolean(ownerMid && sessionKey === `bili-dm:${ownerMid}`);
+  }
+
   // ── Bilibili 连接与增量监听运行时状态 ────────────────────────────────────
   cfg.bilibili = normalizeBiliConfig(cfg.bilibili);
   const biliClient = createBiliClient({ dataDir: ROOT });
@@ -3181,7 +3200,19 @@ async function main() {
     lastError: '',
     timer: null,
     wakeCounter: new Map(),
+    sessionTokens: new Map(),
   };
+
+  function getBiliSessionToken(sessionId) {
+    const key = String(sessionId || '').trim();
+    if (!key) return '';
+    let tok = biliRuntime.sessionTokens.get(key);
+    if (!tok) {
+      tok = crypto.randomBytes(24).toString('hex');
+      biliRuntime.sessionTokens.set(key, tok);
+    }
+    return tok;
+  }
 
   async function triggerBiliRoamShare(bCfg, { force = false } = {}) {
     if (biliRuntime.roamBusy) return { ok: false, error: '正在执行逛 B 站选题中，请稍候' };
@@ -3306,8 +3337,17 @@ async function main() {
     const injectEvery = Math.max(1, Number(cfg.role?.injectEveryNWakes ?? 4) || 4);
     const needRole = isFreshConv || rot.rotated || Boolean(manualCarry) || count === 1 || (count - 1) % injectEvery === 0;
     const roleHint = needRole ? currentRoleHintV2() : '';
+    const sharedMemBlock = sharedMemory.buildPromptInjection({
+      isOwnerSession: isOwnerBiliSessionKey(sessionId),
+      isGroupSession: false,
+    });
+    const biliSessionTokenLine = /^bili-dm:\d{1,20}$/.test(sessionId)
+      ? `【会话身份与令牌】key="${sessionId}"，token="${getBiliSessionToken(sessionId)}"（如需调用 qq_shared_memory_add / qq_shared_memory_list 跨端记录约定或见闻，请传入此 key 与 token）`
+      : '';
     const fullPrompt = [
       roleHint ? `【当前角色设定】\n${roleHint}` : '',
+      sharedMemBlock ? sharedMemBlock.trim() : '',
+      biliSessionTokenLine,
       promptBody,
     ].filter(Boolean).join('\n\n');
 
@@ -4159,6 +4199,16 @@ async function main() {
       for (const st of socialV2.conversations.values()) {
         if (st?.agentToken && tokenEq(token, st.agentToken)) return true;
       }
+      for (const bTok of biliRuntime.sessionTokens.values()) {
+        if (bTok && tokenEq(token, bTok)) return true;
+      }
+      return false;
+    };
+    const isBiliAgentToken = (token) => {
+      if (typeof token !== 'string' || !token) return false;
+      for (const bTok of biliRuntime.sessionTokens.values()) {
+        if (bTok && tokenEq(token, bTok)) return true;
+      }
       return false;
     };
     // 二代会话工具必须仍命中当前模式的白名单/准入；避免白名单移除后旧 agentToken 继续读状态。
@@ -4486,7 +4536,8 @@ async function main() {
           const tokenlessAgentAllowed = url.pathname === '/api/status'
             || url.pathname.startsWith('/api/send/')
             || url.pathname.startsWith('/api/images/')
-            || url.pathname.startsWith('/api/bili/agent/');
+            || url.pathname.startsWith('/api/bili/agent/')
+            || url.pathname.startsWith('/api/shared-memory/desktop/');
           if (!tokenlessAgentAllowed) {
             sendJson({ ok: false, error: '未授权：该接口的智能体调用必须携带有效的会话令牌' }, 403);
             return;
@@ -4516,24 +4567,27 @@ async function main() {
         // 空 agent token 一律拒绝，防止 MCP 传入空字符串时被当作“管理端/无 token”绕过校验
         const closedAgentMedia = currentMode === 'closed-agent' && [
           '/api/socialV2/sticker-list', '/api/socialV2/sticker-image',
-          '/api/socialV2/send-sticker', '/api/socialV2/self-image'
+          '/api/socialV2/send-sticker', '/api/socialV2/self-image',
+          '/api/socialV2/shared-memory', '/api/socialV2/shared-memory-add',
         ].includes(url.pathname);
+        const biliSharedMemPass = (url.pathname === '/api/socialV2/shared-memory' || url.pathname === '/api/socialV2/shared-memory-add')
+          && isBiliAgentToken(String(req.headers['x-agent-token'] || ''));
         if (req.headers['x-agent-token'] === '') {
           sendJson({ ok: false, error: 'agent token 不能为空' }, 403);
           return;
         }
         // 暂停二代 AI 时，所有带 agent token 的 v2 工具调用一律拒绝
-        if (!closedAgentMedia && socialV2.paused && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/'))) {
+        if (!closedAgentMedia && !biliSharedMemPass && socialV2.paused && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/'))) {
           sendJson({ ok: false, error: 'AI 已暂停，当前不允许执行 v2 工具' }, 403);
           return;
         }
         // 二代模式总开关：关闭后 agent token 调用的 v2 工具全部拒绝（控制台仍可管理）
-        if (!closedAgentMedia && cfg.socialV2?.enabled === false && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/'))) {
+        if (!closedAgentMedia && !biliSharedMemPass && cfg.socialV2?.enabled === false && req.headers['x-agent-token'] && (url.pathname.startsWith('/api/socialV2/') || url.pathname.startsWith('/api/send/') || url.pathname.startsWith('/api/images/'))) {
           sendJson({ ok: false, error: '二代模式已关闭，当前不允许执行 v2 工具' }, 403);
           return;
         }
         // 模式隔离：带 agent token 的 v2 接口只允许在 reserved2 模式下使用
-        if (req.headers['x-agent-token'] && url.pathname.startsWith('/api/socialV2/') && currentMode !== 'reserved2' && !closedAgentMedia) {
+        if (req.headers['x-agent-token'] && url.pathname.startsWith('/api/socialV2/') && currentMode !== 'reserved2' && !closedAgentMedia && !biliSharedMemPass) {
           sendJson({ ok: false, error: '该接口仅 reserved2 模式可用' }, 403);
           return;
         }
@@ -9299,6 +9353,188 @@ async function main() {
           sendJson({ ok: true, port: boundBridgePort, url: targetUrl });
           return;
         }
+        // ── 跨端共享记忆账本路由（控制台管理员 / 桌面客户端专属 / 群聊沙箱受限） ──
+        if (url.pathname.startsWith('/api/shared-memory/admin/')) {
+          if (req.headers['x-agent-token'] || req.headers['x-agent-call'] !== undefined) {
+            sendJson({ ok: false, error: '该共享记忆管理接口仅控制台管理员可用' }, 403);
+            return;
+          }
+          if (req.method === 'GET' && url.pathname === '/api/shared-memory/admin/list') {
+            const visibility = String(url.searchParams.get('visibility') || 'all');
+            const category = String(url.searchParams.get('category') || 'all');
+            const keyword = String(url.searchParams.get('keyword') || '');
+            const limit = Number(url.searchParams.get('limit')) || 100;
+            const resList = sharedMemory.query({ canReadOwner: true, visibility, category, keyword, limit });
+            sendJson({ ok: true, config: normalizeSharedMemoryConfig(cfg.sharedMemory), ...resList });
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/shared-memory/admin/config') {
+            const body = await readBody();
+            const incoming = (body && typeof body.config === 'object' && body.config) ? body.config : body;
+            const nextSm = normalizeSharedMemoryConfig({ ...(cfg.sharedMemory ?? {}), ...incoming });
+            const configFile = path.join(ROOT, 'config.json');
+            const file = readConfigObject(configFile);
+            file.sharedMemory = nextSm;
+            atomicWriteJson(configFile, file);
+            cfg.sharedMemory = nextSm;
+            log(`控制台：已更新跨端共享记忆设置 (enabled=${nextSm.enabled}, ownerPrivate=${nextSm.injectOwnerPrivate}, groupPublic=${nextSm.injectGroupPublic})`);
+            sendJson({ ok: true, config: nextSm });
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/shared-memory/admin/upsert') {
+            try {
+              const body = await readBody();
+              const r = sharedMemory.upsert({
+                content: body?.content,
+                visibility: body?.visibility || 'owner',
+                category: body?.category || 'note',
+                source: body?.source || 'console',
+                pinned: Boolean(body?.pinned),
+                canWriteOwner: true,
+              });
+              log(`控制台：写入跨端共享记忆 [${r.entry.visibility}] ${r.entry.content.slice(0, 50)}`);
+              sendJson(r);
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/shared-memory/admin/update') {
+            try {
+              const body = await readBody();
+              const r = sharedMemory.updateById(body?.id, body || {}, { canWriteOwner: true });
+              sendJson(r);
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/shared-memory/admin/delete') {
+            const body = await readBody();
+            const r = sharedMemory.removeById(body?.id, { canWriteOwner: true });
+            sendJson(r, r.ok ? 200 : 404, { safeError: true });
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/shared-memory/admin/clear') {
+            const body = await readBody();
+            const vis = body?.visibility || 'all';
+            const cat = body?.category || 'all';
+            const r = sharedMemory.clear({ visibility: vis, category: cat, canWriteOwner: true });
+            log(`控制台：已清空跨端共享记忆 (visibility=${vis}, category=${cat}, 共 ${r.removedCount} 条)`);
+            sendJson(r);
+            return;
+          }
+          sendJson({ ok: false, error: '未知的共享记忆管理接口' }, 404);
+          return;
+        }
+
+        // 桌面客户端日常会话专属通道（对应的 desktop_hakimi_memory_* 工具在猫猫沙箱 PreToolUse 中被物理硬拦截）
+        if (url.pathname.startsWith('/api/shared-memory/desktop/')) {
+          if (req.method === 'GET' && url.pathname === '/api/shared-memory/desktop/list') {
+            const visibility = String(url.searchParams.get('visibility') || 'all');
+            const category = String(url.searchParams.get('category') || 'all');
+            const keyword = String(url.searchParams.get('keyword') || '');
+            const limit = Number(url.searchParams.get('limit')) || 50;
+            sendJson({ ok: true, ...sharedMemory.query({ canReadOwner: true, visibility, category, keyword, limit }) });
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/shared-memory/desktop/add') {
+            try {
+              const body = await readBody();
+              const r = sharedMemory.upsert({
+                content: body?.content,
+                visibility: body?.visibility || 'owner',
+                category: body?.category || 'note',
+                source: 'desktop',
+                pinned: Boolean(body?.pinned),
+                canWriteOwner: true,
+              });
+              log(`[shared-memory] 桌面客户端写入共享记忆 [${r.entry.visibility}]: ${r.entry.content.slice(0, 60)}`);
+              appendActivity(`共享记忆 [桌面写入·${r.entry.visibility}]：${r.entry.content.slice(0, 50)}`);
+              sendJson(r);
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
+            }
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/shared-memory/desktop/delete') {
+            const body = await readBody();
+            const r = sharedMemory.removeById(body?.id, { canWriteOwner: true });
+            sendJson(r, r.ok ? 200 : 404, { safeError: true });
+            return;
+          }
+          sendJson({ ok: false, error: '未知的桌面共享记忆接口' }, 404);
+          return;
+        }
+
+        // 猫猫会话内共享记忆通道（强制核验会话令牌 x-agent-token 与实时白名单准入，按主人私聊 vs 公开群聊严格隔离权限）
+        if (url.pathname.startsWith('/api/socialV2/shared-memory')) {
+          const agentTok = String(req.headers['x-agent-token'] || '').trim();
+          const verifySharedMemSession = (rawKey) => {
+            const trimmed = String(rawKey || '').trim();
+            const biliMatch = /^bili-dm:(\d{1,20})$/.exec(trimmed);
+            if (biliMatch) {
+              const mid = biliMatch[1];
+              const expectedBiliTok = biliRuntime.sessionTokens.get(trimmed);
+              if (!agentTok || !expectedBiliTok || !tokenEq(agentTok, expectedBiliTok) || !getAllowedBiliMids().includes(mid)) {
+                return null;
+              }
+              const isOwner = isOwnerBiliSessionKey(trimmed);
+              return { cKey: trimmed, isOwner, sourceTag: isOwner ? 'bili-owner' : trimmed };
+            }
+            const cKey = canonicalV2Key(trimmed);
+            const stV2 = cKey ? socialV2.conversations.get(cKey) : null;
+            if (!cKey || !stV2 || !agentTok || !stV2.agentToken || !tokenEq(agentTok, stV2.agentToken) || !v2SessionAllowed(cKey)) {
+              return null;
+            }
+            const isOwner = isOwnerQqSessionKey(cKey);
+            return { cKey, isOwner, sourceTag: isOwner ? 'qq-owner' : cKey };
+          };
+
+          if (req.method === 'GET' && url.pathname === '/api/socialV2/shared-memory') {
+            const auth = verifySharedMemSession(url.searchParams.get('key'));
+            if (!auth) {
+              sendJson({ ok: false, error: '会话令牌无效或会话不在允许范围内' }, 403);
+              return;
+            }
+            const category = String(url.searchParams.get('category') || 'all');
+            const keyword = String(url.searchParams.get('keyword') || '');
+            const resList = sharedMemory.query({
+              canReadOwner: auth.isOwner,
+              visibility: auth.isOwner ? 'all' : 'public',
+              category,
+              keyword,
+              limit: 30,
+            });
+            sendJson({ ok: true, isOwnerSession: auth.isOwner, ...resList });
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/socialV2/shared-memory-add') {
+            try {
+              const body = await readBody();
+              const auth = verifySharedMemSession(body?.key);
+              if (!auth) {
+                sendJson({ ok: false, error: '会话令牌无效或会话不在允许范围内' }, 403);
+                return;
+              }
+              const r = sharedMemory.upsert({
+                content: body?.content,
+                visibility: auth.isOwner ? (body?.visibility || 'owner') : 'public',
+                category: body?.category || (auth.isOwner ? 'note' : 'group_fun'),
+                source: auth.sourceTag,
+                pinned: auth.isOwner ? Boolean(body?.pinned) : false,
+                canWriteOwner: auth.isOwner,
+              });
+              log(`[shared-memory] 猫猫会话 (${auth.cKey}) 写入共享记忆 [${r.entry.visibility}]: ${r.entry.content.slice(0, 60)}`);
+              appendActivity(`共享记忆 [${auth.cKey}·${r.entry.visibility}]：${r.entry.content.slice(0, 50)}`);
+              sendJson(r);
+            } catch (err) {
+              sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
+            }
+            return;
+          }
+        }
+
         // ── Bilibili 扫码连接、配置管理与智能体安全代理路由 ────────────────────
         if (url.pathname.startsWith('/api/bili/admin/')) {
           if (req.headers['x-agent-token'] || req.headers['x-agent-call'] !== undefined) {
@@ -11915,14 +12151,28 @@ async function main() {
       if (wakeSnapshot) {
         promptText += `\n\n【本次消息快照】\n${JSON.stringify(wakeSnapshot)}\n以上消息已提供，无需重复查询；partial=true 时用 qq_get_unread_messages(afterSeq=readThroughSeq) 继续读取。先处理当前消息；回复前如需确认后续补充，用 qq_wait_for_messages(purpose="reply") 补足短静默，已安静够久会立即返回，不要先长等。收尾只确认你已处理的 readThroughSeq（本地 seq，非 QQ messageId），传给 qq_mark_read 或 qq_set_wake_config 的 throughSeq；新到消息留待处理。`;
       }
-    } else if (rotatedReason && !opts.silent) {
-      const roleHint = currentRoleHint();
-      const ctxBlock = buildContextBlock(key);
-      promptText = [
-        roleHint || '',
-        ctxBlock ? `【前情对话接力】\n${ctxBlock}` : '',
-        promptText,
-      ].filter(Boolean).join('\n\n');
+    } else if (!opts.silent) {
+      const isOwnerNow = isOwnerQqSessionKey(key);
+      const sharedMemBlock = sharedMemory.buildPromptInjection({
+        isOwnerSession: isOwnerNow,
+        isGroupSession: key.startsWith('group:'),
+      });
+      const closedAgentTokLine = (currentMode === 'closed-agent' && isOwnerNow)
+        ? `【会话身份与令牌】key="${key}"，token="${getSocialV2State(key).agentToken}"（如需调用 qq_shared_memory_add / qq_shared_memory_list 跨端记录约定，请传入此 key 与 token）\n\n`
+        : '';
+      if (rotatedReason) {
+        const roleHint = currentRoleHint();
+        const ctxBlock = buildContextBlock(key);
+        promptText = [
+          roleHint || '',
+          sharedMemBlock ? sharedMemBlock.trim() : '',
+          closedAgentTokLine ? closedAgentTokLine.trim() : '',
+          ctxBlock ? `【前情对话接力】\n${ctxBlock}` : '',
+          promptText,
+        ].filter(Boolean).join('\n\n');
+      } else if (sharedMemBlock || closedAgentTokLine) {
+        promptText = `${sharedMemBlock}${closedAgentTokLine}${promptText}`;
+      }
     }
     let content = [{ type: 'text', text: withSlangContext(promptText, key) }];
     if (Array.isArray(opts.media) && opts.media.length > 0) {
@@ -13208,6 +13458,10 @@ async function main() {
     const tokenLine = `【会话令牌】${st.agentToken}（调用二代状态工具时请在参数中带上此令牌）\n\n`;
     const memoryText = formatMemoryV2(st);
     const memoryLine = memoryText ? `${memoryText}\n\n` : '';
+    const sharedMemLine = sharedMemory.buildPromptInjection({
+      isOwnerSession: isOwnerQqSessionKey(key),
+      isGroupSession: key.startsWith('group:'),
+    });
     // 注意：黑话表不在这里注入，deliverPromptNow 的 withSlangContext 会统一注入，
     // 避免唤醒 prompt 出现两份黑话表。
     const participationText = formatParticipationV2(st);
@@ -13259,7 +13513,7 @@ async function main() {
       : '';
     // 时间感放在 base 的最末尾：紧接着就是【唤醒】原因与行动指令，位置最显眼。
     const timeSenseLine = buildTimeSenseLine(st);
-    const base = roleLine + identityLine + tokenLine + initialPromptLine + antiAiLine + proactiveLine + stickerLine + imageGenLine + replyLine + statusLine + wakeLine + memoryLine + carryoverLine + participationLine + preSleepLine + timeSenseLine;
+    const base = roleLine + identityLine + tokenLine + initialPromptLine + antiAiLine + proactiveLine + stickerLine + imageGenLine + replyLine + statusLine + wakeLine + sharedMemLine + memoryLine + carryoverLine + participationLine + preSleepLine + timeSenseLine;
     // 唤醒原因里的那条消息本身多旧：`atMention@seq194` 这种形态能反查到原消息。
     const triggeredSeq = wakeReasonSeq(reason);
     const triggeredMsg = triggeredSeq ? findV2MessageBySeq(st, triggeredSeq) : null;
