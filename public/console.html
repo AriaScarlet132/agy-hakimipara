@@ -4143,6 +4143,49 @@ button:active:not(:disabled) {
   :root:not([data-theme="dark"]) .bili-preview-box {
     background: rgba(248, 250, 252, 0.85);
   }
+  .bili-preview-visual {
+    margin-top: 10px;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--card-border);
+    background: rgba(15, 23, 42, 0.35);
+    text-align: center;
+    padding: 8px;
+  }
+  .bili-preview-visual img {
+    max-width: 100%;
+    max-height: 280px;
+    border-radius: 8px;
+    display: inline-block;
+  }
+  .quota-guard-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 12px;
+    padding: 12px 15px;
+    border-radius: 14px;
+    border: 1px solid rgba(59, 130, 246, 0.26);
+    background: linear-gradient(135deg, rgba(59, 130, 246, 0.08) 0%, rgba(99, 102, 241, 0.05) 100%);
+  }
+  .quota-guard-banner.is-warn {
+    border-color: rgba(245, 158, 11, 0.45);
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.16) 0%, rgba(239, 68, 68, 0.07) 100%);
+    box-shadow: 0 6px 20px -6px rgba(245, 158, 11, 0.18);
+  }
+  .quota-preset-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 0 8px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    border: 1px solid var(--card-border);
+    background: rgba(127, 127, 127, 0.05);
+  }
 
 </style>
 </head>
@@ -4319,6 +4362,14 @@ button:active:not(:disabled) {
             </div>
           </div>
 
+          <div id="obQuotaGuardBanner" class="quota-guard-banner">
+            <div style="flex:1;min-width:240px">
+              <strong id="obQuotaGuardTitle">🛡️ 群聊额度保护贴士：热闹大群建议开启「大群省流档」</strong>
+              <div class="meta" id="obQuotaGuardDesc" style="margin-top:3px">百人以上活跃水群消息密集，若开启随机插话或同时勾选多个大群，可能快速消耗客户端周额度；点击右侧按钮可一键设为「仅 @提及 / 叫名字 / 拍一拍才唤醒」，省流 80% 以上。</div>
+            </div>
+            <button type="button" class="small primary" id="obApplyEcoPresetBtn">🛡️ 一键开启大群省流保护</button>
+          </div>
+
           <div style="margin-top:14px">
             <div class="row" style="flex-wrap:wrap;gap:12px">
               <div style="flex:1;min-width:180px">
@@ -4474,6 +4525,48 @@ button:active:not(:disabled) {
             </div>
           </div>
           <div class="meta" id="biliPollerDiag" style="margin-top:8px"></div>
+
+          <details class="settings-group" style="margin-top:14px">
+            <summary>🐋 自主逛 B 站看片分享（0-Token 本地静默选题护栏 · 不自动点赞）</summary>
+            <div class="settings-content">
+              <div class="meta" style="margin-bottom:10px">本地脚本仅在设定的作息时间窗内静默筛选未看过的新鲜视频（不命中窗口或已达日上限时 <b>0 Token 消耗</b>），预先打包好字幕、热评与 FFmpeg 九宫格画面后再单次唤醒哈基米品鉴分享；全程严禁自动点赞以防触发 <code>-403</code> 风控。修改后点上方「💾 保存 B 站配置」生效。</div>
+              <label class="bili-switch-item" style="margin-bottom:10px">
+                <input type="checkbox" id="biliRoamEnabled">
+                <div>
+                  <strong>启用每日定时静默逛 B 站分享</strong>
+                  <div class="meta">仅在作息窗口内触发，自动记录最近 300 条已看 BV 号去重，绝不重复刷同一支视频。</div>
+                </div>
+              </label>
+              <div class="row" style="flex-wrap:wrap;gap:12px">
+                <div style="flex:1;min-width:160px">
+                  <label for="biliRoamWindow">每日作息时间窗</label>
+                  <input type="text" id="biliRoamWindow" placeholder="20:00-23:30" value="20:00-23:30">
+                </div>
+                <div style="min-width:150px">
+                  <label for="biliRoamDailyMax">每日最多逛片次数</label>
+                  <input type="number" id="biliRoamDailyMax" min="0" max="5" step="1" value="1">
+                </div>
+                <div style="flex:2;min-width:240px">
+                  <label for="biliRoamShareTarget">看完分享到哪里（如 group:群号 / private:QQ号，留空发主人 B 站私信）</label>
+                  <input type="text" id="biliRoamShareTarget" placeholder="留空默认发主人 B 站私信，或填白名单 group:123456">
+                </div>
+              </div>
+              <div class="row" style="flex-wrap:wrap;gap:12px;margin-top:8px">
+                <div style="flex:1;min-width:220px">
+                  <label for="biliRoamKeywords">爱看的选题关键词（逗号分隔）</label>
+                  <input type="text" id="biliRoamKeywords" placeholder="哈基米, 猫咪, 鬼畜">
+                </div>
+                <div style="flex:1;min-width:220px">
+                  <label for="biliRoamBlacklist">屏蔽黑名单词（逗号分隔）</label>
+                  <input type="text" id="biliRoamBlacklist" placeholder="带货, 擦边, 标题党, 纯搬运">
+                </div>
+              </div>
+              <div class="row" style="margin-top:10px;gap:10px;flex-wrap:wrap">
+                <button type="button" class="small" id="biliRoamNowBtn">🎲 立即试逛一次（选片并唤醒分享）</button>
+                <span class="meta" id="biliRoamNowMsg"></span>
+              </div>
+            </div>
+          </details>
         </section>
 
         <section id="section-bili-test-dm" data-page="bilibili" class="card">
@@ -4490,13 +4583,23 @@ button:active:not(:disabled) {
         </section>
 
         <section id="section-bili-test-video" data-page="bilibili" class="card">
-          <h2>🎬 视频看片解析速测</h2>
-          <div class="meta">输入任意 <code>BV</code> 号或视频链接，测试哈基米调用 <code>bili_read_video</code> 读取标题、UP主、WBI 字幕与热评的效果。</div>
-          <div class="row" style="margin-top:8px;gap:8px">
-            <input type="text" id="biliPreviewTarget" placeholder="如：BV1GJ411x7h7 或 https://www.bilibili.com/video/BV..." style="flex:1">
+          <h2>🎬 视频看片解析速测（FFmpeg 九宫格 + 字幕热评）</h2>
+          <div class="meta">输入任意 <code>BV</code> 号或视频链接，实测哈基米调用 <code>bili_read_video</code> 抽取 <b>FFmpeg 3×3 九宫格雪碧图 / 高清封面</b> + WBI 字幕 + 热评的效果。</div>
+          <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
+            <input type="text" id="biliPreviewTarget" placeholder="如：BV1Wf1bzsE2f 或 https://www.bilibili.com/video/BV..." style="flex:1;min-width:180px">
+            <select id="biliPreviewVisualMode" style="width:auto;min-width:155px">
+              <option value="auto">🖼️ 自动（无字幕抽九宫格）</option>
+              <option value="grid">🎞️ 强制 3×3 九宫格雪碧图</option>
+              <option value="cover">🏞️ 仅高清封面</option>
+              <option value="none">📄 纯文本最速</option>
+            </select>
             <button type="button" id="biliPreviewBtn">解析视频</button>
           </div>
           <div class="meta" id="biliPreviewMsg" style="margin-top:6px"></div>
+          <div id="biliPreviewVisualWrap" class="bili-preview-visual" hidden>
+            <img id="biliPreviewVisualImg" alt="视频视觉抽帧预览">
+            <div class="meta" id="biliPreviewVisualCaption" style="margin-top:4px"></div>
+          </div>
           <div id="biliPreviewOutput" class="bili-preview-box" hidden></div>
         </section>
 
@@ -4761,6 +4864,14 @@ button:active:not(:disabled) {
         <button id="v2ResetBtn" class="danger">重置二代状态</button>
         <button id="v2ConfigSaveTop" style="font-weight:bold;padding:6px 14px">保存当前参数</button>
         <span class="meta" id="v2ActivityStatus">读取中…</span>
+      </div>
+
+      <div class="quota-preset-bar">
+        <strong style="font-size:13px">⚡ 唤醒能耗快捷档（立即同步至所有现有群会话）：</strong>
+        <button type="button" class="small primary" data-v2-eco-preset="eco">🛡️ 大群省流档（仅 @/叫名字唤醒 · 防吸干周额度）</button>
+        <button type="button" class="small" data-v2-eco-preset="balanced">⚖️ 均衡群友档（6% 概率自然接话 · 默认）</button>
+        <button type="button" class="small" data-v2-eco-preset="lively">🔥 活跃热聊档（15% 概率 · 私密好友小群）</button>
+        <span class="meta" id="v2EcoPresetMsg"></span>
       </div>
 
       <details class="settings-group"><summary>工具开关（关闭后 AI 不再调用该工具；即时拦截生效）</summary><div class="settings-content">
@@ -5623,6 +5734,7 @@ async function api(path, method, body, _retried = 0) {
 }
 var currentConsolePage = 'overview';
 var usageIsFlatPricing = false;
+var obLoadedGroupsMeta = new Map();
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 // 上游静默时长的人话渲染：只用于 OneBot 网关 健康提示（秒 / 分钟 / 小时）。
 function fmtAgoMs(ms) {
@@ -8535,6 +8647,7 @@ function updateOverview(status, modeLabel) {
   const obStatus = status.onebot || status.onebot;
   renderOnebotHealth(obStatus);
   if (typeof renderBiliNavBadge === 'function') renderBiliNavBadge(status.bilibili);
+  if (typeof evaluateObQuotaRisk === 'function') evaluateObQuotaRisk();
   const banner = document.getElementById('onboardingQuickBanner');
   if (banner) {
     const hasAllow = ((status.allowGroups || []).length > 0) || ((status.allowPrivate || []).length > 0) || Boolean(status.ownerQQ);
@@ -10116,6 +10229,7 @@ async function loadOnboardingConfig() {
       document.getElementById('obOwnerQQ').value = w.ownerQQ != null ? String(w.ownerQQ) : '';
       document.getElementById('obAllowGroups').value = (w.allow?.groups || []).join(', ');
       document.getElementById('obAllowPrivate').value = (w.allow?.private || []).join(', ');
+      if (typeof evaluateObQuotaRisk === 'function') evaluateObQuotaRisk();
     }
   } catch (err) {
     // ignore transient load failure
@@ -10347,7 +10461,134 @@ function parseCsvIdSet(inputId) {
 
 function writeCsvIdSet(inputId, idSet) {
   document.getElementById(inputId).value = [...idSet].join(', ');
+  if (inputId === 'obAllowGroups' && typeof evaluateObQuotaRisk === 'function') evaluateObQuotaRisk();
 }
+
+function evaluateObQuotaRisk() {
+  const banner = document.getElementById('obQuotaGuardBanner');
+  const titleEl = document.getElementById('obQuotaGuardTitle');
+  const descEl = document.getElementById('obQuotaGuardDesc');
+  const grpInput = document.getElementById('obAllowGroups');
+  if (!banner || !titleEl || !descEl || !grpInput) return;
+
+  const ids = [...parseCsvIdSet('obAllowGroups')];
+  const bigGroups = [];
+  for (const gid of ids) {
+    const meta = obLoadedGroupsMeta.get(gid);
+    if (meta && meta.member_count >= 80) {
+      bigGroups.push(`${meta.group_name || gid} (${meta.member_count}人)`);
+    }
+  }
+  const activeMode = lastKnownStatus?.mode || 'reserved2';
+  const isChatAllMode = activeMode === 'chat';
+
+  if (isChatAllMode && ids.length > 0) {
+    banner.classList.add('is-warn');
+    titleEl.textContent = '⚠️ 高频耗额预警：当前处于「聊天模式（每条必回）」，群聊极易吸干周额度！';
+    descEl.textContent = `你已勾选 ${ids.length} 个群聊，在「聊天模式」下群友每发一句话都会唤醒模型。强烈建议点击右侧按钮切回「二代仿真 + 大群省流保护」！`;
+  } else if (bigGroups.length > 0 || ids.length >= 3) {
+    banner.classList.add('is-warn');
+    const detail = bigGroups.length > 0
+      ? `检测到已勾选热闹大群：${bigGroups.slice(0, 3).join('、')}${bigGroups.length > 3 ? ' 等' : ''}`
+      : `当前已同时开启 ${ids.length} 个白名单群聊`;
+    titleEl.textContent = `⚠️ 周额度防吸干提醒：${detail}`;
+    descEl.textContent = '百人活跃群刷屏极快，强烈建议点击右侧「一键开启大群省流保护」，关闭普通消息随机插话与冷场开话题，仅在被 @、叫名字或拍一拍时才唤醒！';
+  } else {
+    banner.classList.remove('is-warn');
+    titleEl.textContent = '🛡️ 群聊额度保护贴士：热闹大群建议开启「大群省流档」';
+    descEl.textContent = '百人以上活跃水群消息密集，若同时勾选多个大群可能快速消耗周额度；点击右侧按钮可一键设为「仅 @提及 / 叫名字 / 拍一拍才唤醒」，省流 80% 以上。';
+  }
+}
+
+document.getElementById('obAllowGroups')?.addEventListener('input', evaluateObQuotaRisk);
+
+async function applyV2WakeEcoPreset(presetId) {
+  const presets = {
+    eco: {
+      label: '🛡️ 大群省流档',
+      wake: {
+        defaultMode: 'diving',
+        recommendedProbability: 0,
+        recommendedAtMention: true,
+        recommendedNameMention: true,
+        recommendedQuestion: false,
+        recommendedPoke: true,
+        maxWakePerMinute: 1,
+        maxWakePerHour: 10,
+      },
+      proactive: {
+        enabled: false,
+      },
+    },
+    balanced: {
+      label: '⚖️ 均衡群友档',
+      wake: {
+        defaultMode: 'diving',
+        recommendedProbability: 0.06,
+        recommendedAtMention: true,
+        recommendedNameMention: true,
+        recommendedQuestion: false,
+        recommendedPoke: true,
+        maxWakePerMinute: 2,
+        maxWakePerHour: 24,
+      },
+      proactive: {
+        enabled: true,
+        probability: 0.25,
+      },
+    },
+    lively: {
+      label: '🔥 活跃热聊档',
+      wake: {
+        defaultMode: 'diving',
+        recommendedProbability: 0.15,
+        recommendedAtMention: true,
+        recommendedNameMention: true,
+        recommendedQuestion: false,
+        recommendedPoke: true,
+        maxWakePerMinute: 3,
+        maxWakePerHour: 40,
+      },
+      proactive: {
+        enabled: true,
+        probability: 0.35,
+      },
+    },
+  };
+  const chosen = presets[presetId];
+  if (!chosen) return;
+  try {
+    if (lastKnownStatus && lastKnownStatus.mode !== 'reserved2' && presetId === 'eco') {
+      await api('/api/mode', 'POST', { mode: 'reserved2' });
+    }
+    const r = await api('/api/socialV2/config', 'POST', {
+      enabled: true,
+      wake: chosen.wake,
+      proactive: chosen.proactive,
+      forceSyncSessions: true,
+    });
+    if (r && r.ok) {
+      if (typeof loadV2Config === 'function') await loadV2Config();
+      await refresh();
+      const syncHint = r.forceSyncedCount ? `（已同步刷新 ${r.forceSyncedCount} 个存量会话）` : '';
+      const v2Msg = document.getElementById('v2EcoPresetMsg');
+      if (v2Msg) {
+        v2Msg.textContent = `✅ 已切换至 ${chosen.label}${syncHint}`;
+        v2Msg.className = 'meta ok';
+      }
+      showConsoleToast(`✅ 已启用 ${chosen.label}${syncHint}`);
+    } else {
+      showConsoleToast('❌ 应用预设失败：' + (r?.error || '未知错误'));
+    }
+  } catch (err) {
+    showConsoleToast('❌ 应用预设失败：' + (err?.message ?? err));
+  }
+}
+
+document.getElementById('obApplyEcoPresetBtn')?.addEventListener('click', () => applyV2WakeEcoPreset('eco'));
+document.querySelectorAll('[data-v2-eco-preset]').forEach((btn) => {
+  btn.addEventListener('click', () => applyV2WakeEcoPreset(btn.dataset.v2EcoPreset));
+});
 
 document.getElementById('obLoadContactsBtn').addEventListener('click', async function () {
   this.disabled = true;
@@ -10373,6 +10614,7 @@ document.getElementById('obLoadContactsBtn').addEventListener('click', async fun
       gBox.innerHTML = '<div class="meta" style="padding:8px">暂未读取到群聊列表（可在下方手动输入群号）</div>';
     } else {
       for (const g of r.groups) {
+        obLoadedGroupsMeta.set(String(g.group_id), g);
         const row = document.createElement('div');
         row.className = 'ob-contact-item';
         const lbl = document.createElement('label');
@@ -10433,6 +10675,7 @@ document.getElementById('obLoadContactsBtn').addEventListener('click', async fun
     }
 
     document.getElementById('obContactGrid').hidden = false;
+    evaluateObQuotaRisk();
     if (typeof window.staggerRevealCards === 'function') {
       window.staggerRevealCards(
         Array.from(document.querySelectorAll('#obGroupsPicker .ob-contact-item, #obFriendsPicker .ob-contact-item')).slice(0, 24),
@@ -10773,8 +11016,9 @@ function renderBiliStatusCard(data) {
     }
 
     const quotaUsed = st.quota ? `${st.quota.commentsUsed}/${st.quota.commentsLimit}` : '0/10';
+    const ffmpegInfo = st.capabilities?.ffmpegAvailable ? ' ｜ 🎞️ FFmpeg 九宫格抽帧：已就绪' : ' ｜ 🏞️ 画面解析：封面省流模式';
     const banInfo = st.ban?.active ? ` ｜ ⚠️ 风控退避保护中（剩余 ${st.ban.minutesLeft} 分钟）` : ' ｜ 风控健康度：正常';
-    metaEl.textContent = `今日公开评论配额：${quotaUsed}${acc.money !== undefined ? ` ｜ 硬币：${acc.money}` : ''}${banInfo}`;
+    metaEl.textContent = `今日公开评论配额：${quotaUsed}${acc.money !== undefined ? ` ｜ 硬币：${acc.money}` : ''}${ffmpegInfo}${banInfo}`;
   } else {
     card.classList.add('is-offline');
     nameEl.textContent = st.onlineError ? 'B站登录态已过期' : '尚未连接 B 站账号';
@@ -10790,7 +11034,8 @@ function renderBiliStatusCard(data) {
 
   if (diagEl) {
     const parts = [];
-    parts.push(`后台自动监听：${cfg.enabled ? (poller.running ? '运行中' : '待启动') : '已关闭'}`);
+    parts.push(`后台监听：${cfg.enabled ? (poller.running ? '运行中' : '待启动') : '已关闭'}`);
+    parts.push(`自主逛片：${cfg.roamEnabled ? `已开启 (${cfg.roamWindow}, 今日 ${st.capabilities?.roamUsedToday || 0}/${cfg.roamDailyMax} 次)` : '已关闭'}`);
     if (poller.lastPollAt) {
       parts.push(`最近巡检：${new Date(poller.lastPollAt).toLocaleTimeString('zh-CN', { hour12: false })}`);
     }
@@ -10812,6 +11057,12 @@ function fillBiliConfigForm(cfg = {}) {
   document.getElementById('biliAllowPublicComment').checked = Boolean(cfg.allowPublicComment);
   document.getElementById('biliPollSec').value = String(cfg.pollIntervalSec || 25);
   document.getElementById('biliDailyCommentLimit').value = String(cfg.dailyCommentLimit ?? 10);
+  document.getElementById('biliRoamEnabled').checked = Boolean(cfg.roamEnabled);
+  document.getElementById('biliRoamWindow').value = cfg.roamWindow || '20:00-23:30';
+  document.getElementById('biliRoamDailyMax').value = String(cfg.roamDailyMax ?? 1);
+  document.getElementById('biliRoamShareTarget').value = cfg.roamShareTarget || '';
+  document.getElementById('biliRoamKeywords').value = Array.isArray(cfg.roamKeywords) ? cfg.roamKeywords.join(', ') : '哈基米, 猫咪, 鬼畜';
+  document.getElementById('biliRoamBlacklist').value = Array.isArray(cfg.roamBlacklist) ? cfg.roamBlacklist.join(', ') : '带货, 擦边, 标题党, 纯搬运';
   biliFormLoaded = true;
 }
 
@@ -10971,6 +11222,12 @@ document.getElementById('biliSaveConfigBtn')?.addEventListener('click', async ()
       allowPublicComment: document.getElementById('biliAllowPublicComment').checked,
       pollIntervalSec: Number(document.getElementById('biliPollSec').value) || 25,
       dailyCommentLimit: Number(document.getElementById('biliDailyCommentLimit').value ?? 10),
+      roamEnabled: document.getElementById('biliRoamEnabled').checked,
+      roamWindow: document.getElementById('biliRoamWindow').value.trim() || '20:00-23:30',
+      roamDailyMax: Number(document.getElementById('biliRoamDailyMax').value ?? 1),
+      roamShareTarget: document.getElementById('biliRoamShareTarget').value.trim(),
+      roamKeywords: document.getElementById('biliRoamKeywords').value.trim(),
+      roamBlacklist: document.getElementById('biliRoamBlacklist').value.trim(),
     };
     const r = await api('/api/bili/admin/config', 'POST', { config: payload });
     if (r.ok) {
@@ -11008,34 +11265,74 @@ document.getElementById('biliTestDmBtn')?.addEventListener('click', async () => 
     msgEl.className = 'meta err';
   }
 });
-document.getElementById('biliPreviewBtn')?.addEventListener('click', async () => {
+document.getElementById('biliRoamNowBtn')?.addEventListener('click', async function () {
+  this.disabled = true;
+  const msgEl = document.getElementById('biliRoamNowMsg');
+  msgEl.textContent = '⏳ 正在按选题偏好静默搜片并唤醒哈基米品鉴…';
+  msgEl.className = 'meta';
+  try {
+    const r = await api('/api/bili/admin/roam-now', 'POST', {});
+    if (!r.ok) {
+      msgEl.textContent = '❌ ' + (r.error || '试逛失败');
+      msgEl.className = 'meta err';
+    } else if (!r.triggered) {
+      msgEl.textContent = `ℹ️ 未触发新分享（原因：${r.reason || '暂无未看过的候选视频'}）`;
+      msgEl.className = 'meta';
+    } else if (r.warn) {
+      msgEl.textContent = `⚠️ 已挑出《${r.title}》(${r.bvid}) · ${r.warn}`;
+      msgEl.className = 'meta warn';
+    } else {
+      msgEl.textContent = `✅ 已刷到《${r.title}》(${r.bvid})，已投递给 ${r.deliveredTo}！可前往「实时围观」查看`;
+      msgEl.className = 'meta ok';
+    }
+  } catch (err) {
+    msgEl.textContent = '❌ ' + (err?.message ?? err);
+    msgEl.className = 'meta err';
+  } finally {
+    this.disabled = false;
+  }
+});
+document.getElementById('biliPreviewBtn')?.addEventListener('click', async function () {
   const target = document.getElementById('biliPreviewTarget').value.trim();
+  const visualMode = document.getElementById('biliPreviewVisualMode')?.value || 'auto';
   const msgEl = document.getElementById('biliPreviewMsg');
   const outEl = document.getElementById('biliPreviewOutput');
+  const visWrap = document.getElementById('biliPreviewVisualWrap');
+  const visImg = document.getElementById('biliPreviewVisualImg');
+  const visCap = document.getElementById('biliPreviewVisualCaption');
   if (!target) {
     msgEl.textContent = '❌ 请输入 BV 号或视频链接';
     msgEl.className = 'meta err';
     return;
   }
-  msgEl.textContent = '正在拉取视频信息、字幕与热评…';
+  this.disabled = true;
+  msgEl.textContent = visualMode === 'grid'
+    ? '⏳ 正在拉取视频并调用本机 FFmpeg 抽取 3×3 九宫格雪碧图…'
+    : '⏳ 正在拉取视频信息、画面、字幕与热评…';
   msgEl.className = 'meta';
   outEl.hidden = true;
+  if (visWrap) visWrap.hidden = true;
   try {
-    const r = await api('/api/bili/admin/video-preview?target=' + encodeURIComponent(target));
+    const r = await api(`/api/bili/admin/video-preview?target=${encodeURIComponent(target)}&visual=${encodeURIComponent(visualMode)}`);
     if (!r.ok) {
       msgEl.textContent = '❌ ' + (r.error || '解析失败');
       msgEl.className = 'meta err';
       return;
     }
-    msgEl.textContent = `✅ 解析成功：${r.bvid}（时长 ${r.durationText}）`;
+    msgEl.textContent = `✅ 解析成功：${r.bvid}（时长 ${r.durationText}${r.visual ? ' · ' + r.visual.note : ''}）`;
     msgEl.className = 'meta ok';
+    if (visWrap && visImg && r.visual?.base64 && r.visual?.mimeType) {
+      visImg.src = `data:${r.visual.mimeType};base64,${r.visual.base64}`;
+      if (visCap) visCap.textContent = `${r.visual.note}（约 ${Math.round((r.visual.bytes || 0) / 1024)} KB，仅占 1 张多模态图 Token）`;
+      visWrap.hidden = false;
+    }
     const lines = [
       `【标题】${r.title}`,
       `【UP主】${r.owner?.name} (UID: ${r.owner?.mid})  ｜  播放 ${r.stat?.view} · 弹幕 ${r.stat?.danmaku} · 点赞 ${r.stat?.like} · 硬币 ${r.stat?.coin}`,
       r.desc ? `【简介】${r.desc.slice(0, 220)}${r.desc.length > 220 ? '…' : ''}` : '',
       r.subtitle
         ? `\n【字幕 (${r.subtitle.lanDoc || r.subtitle.lan}, 共 ${r.subtitle.totalLines} 行)】\n` + r.subtitle.lines.slice(0, 8).join('\n')
-        : '\n【字幕】（该视频暂无公开 CC/AI 字幕轨道，或需先扫码登录才能拉取 AI 字幕）',
+        : '\n【字幕】（该视频暂无公开 CC/AI 字幕轨道，已自动启用视觉画面模式兜底）',
       Array.isArray(r.comments) && r.comments.length
         ? `\n【热门评论 (${r.comments.length} 条)】\n` + r.comments.slice(0, 5).map((c, idx) => `${idx + 1}. [♥${c.like}] ${c.uname}：${c.message}`).join('\n')
         : '',
@@ -11045,6 +11342,8 @@ document.getElementById('biliPreviewBtn')?.addEventListener('click', async () =>
   } catch (err) {
     msgEl.textContent = '❌ ' + (err?.message ?? err);
     msgEl.className = 'meta err';
+  } finally {
+    this.disabled = false;
   }
 });
 refresh(); refreshRoles(); refreshBiliAdmin({ fillForm: true }); refreshWhitelist(); refreshSessions(); refreshPending(); refreshPresets(); loadSocialForm(); loadV2Config(); refreshV2Activity(); loadV2ToolLog(); loadV2SessionOptions(); refreshSocialStatus(); refreshSlang(); loadSlangConfig(); loadSecurity(); refreshSimPrompt(); refreshDshModel(); refreshUsage(); refreshUsageChart(); refreshUsageRecent();

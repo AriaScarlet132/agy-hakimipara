@@ -273,6 +273,21 @@
     "pollIntervalSec": 25,
     "allowSendDm": true,
     "allowPublicComment": false,
-    "dailyCommentLimit": 10
+    "dailyCommentLimit": 10,
+    "roamEnabled": false,
+    "roamWindow": "20:00-23:30",
+    "roamDailyMax": 1,
+    "roamKeywords": [
+      "哈基米",
+      "猫咪",
+      "鬼畜"
+    ],
+    "roamBlacklist": [
+      "带货",
+      "擦边",
+      "标题党",
+      "纯搬运"
+    ],
+    "roamShareTarget": ""
   }
 }

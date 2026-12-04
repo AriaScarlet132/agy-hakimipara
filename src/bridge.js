@@ -3172,11 +3172,91 @@ async function main() {
   const biliRuntime = {
     running: false,
     busy: false,
+    roamBusy: false,
     lastPollAt: '',
+    lastRoamCheckAt: 0,
     lastError: '',
     timer: null,
     wakeCounter: new Map(),
   };
+
+  async function triggerBiliRoamShare(bCfg, { force = false } = {}) {
+    if (biliRuntime.roamBusy) return { ok: false, error: '正在执行逛 B 站选题中，请稍候' };
+    if (!force && socialV2.paused) return { ok: true, triggered: false, reason: 'paused' };
+    if (!dshReady) return { ok: false, error: 'AI 推理引擎尚未就绪' };
+
+    biliRuntime.roamBusy = true;
+    try {
+      const pick = await biliClient.runSilentRoamPick(bCfg, { force });
+      if (!pick.triggered || !pick.video) {
+        return { ok: true, ...pick };
+      }
+      const v = pick.video;
+      const subPreview = v.subtitle?.lines?.length
+        ? `【字幕节选 (${v.subtitle.lanDoc || v.subtitle.lan})】\n${v.subtitle.lines.slice(0, 25).join('\n')}`
+        : '【字幕】（无字幕轨道；如需细看画面可调用 bili_read_video 并传 visual="grid" 查看 3×3 九宫格雪碧图）';
+      const cmPreview = Array.isArray(v.comments) && v.comments.length
+        ? `【热评参考】\n${v.comments.slice(0, 5).map((c, i) => `${i + 1}. [♥${c.like}] ${sanitizeUntrustedText(c.uname)}：${sanitizeUntrustedText(c.message)}`).join('\n')}`
+        : '';
+
+      const rawTarget = String(bCfg.roamShareTarget || '').trim();
+      const qqMatch = /^(group|private):(\d{1,20})$/.exec(rawTarget);
+
+      if (qqMatch && isSessionAllowedInCurrentMode(rawTarget)) {
+        const isV2 = currentMode === 'reserved2';
+        let tokenLine = '';
+        if (isV2) {
+          const stV2 = getSocialV2State(rawTarget);
+          tokenLine = `【会话令牌】${stV2.agentToken}\n\n`;
+        }
+        const promptText = [
+          `${tokenLine}【自主逛 B 站发现的新鲜视频（本地 0-Token 静默选题）】`,
+          `选题关键词：${pick.keyword}`,
+          `标题：${sanitizeUntrustedText(v.title)}`,
+          `UP主：${sanitizeUntrustedText(v.owner?.name || '')} ｜ 链接：${v.url} ｜ 时长：${v.durationText}`,
+          v.desc ? `简介：${sanitizeUntrustedText(v.desc.slice(0, 300))}` : '',
+          subPreview,
+          cmPreview,
+          `说明：你刚刚自己闲逛 B 站刷到了上面这条视频。如果觉得确实有趣、有槽点值得分享，请用你自己的角色语气自然地发到当前会话（带上视频标题或链接 ${v.url}，严禁做客服式摘要，严禁尝试自动点赞）；如果觉得平平无奇不值得水群，${isV2 ? '直接结束回合保持潜水即可' : '直接输出 [SILENT]'}。`,
+        ].filter(Boolean).join('\n\n');
+        await deliverPrompt(rawTarget, promptText, { silent: isV2 });
+        log(`[bili-roam] 已刷到视频 ${v.bvid} (${v.title.slice(0, 30)}) 并投递至 QQ 会话 ${rawTarget}`);
+        appendActivity(`B站逛片 刷到 ${v.bvid} → 投递 ${rawTarget}`);
+        return { ok: true, triggered: true, bvid: v.bvid, title: v.title, deliveredTo: rawTarget };
+      }
+
+      if (bCfg.ownerMid && bCfg.allowSendDm) {
+        const dmKey = `bili-dm:${bCfg.ownerMid}`;
+        const promptText = [
+          `【自主逛 B 站发现的新鲜视频（本地 0-Token 静默选题）】`,
+          `选题关键词：${pick.keyword}`,
+          `标题：${sanitizeUntrustedText(v.title)}`,
+          `UP主：${sanitizeUntrustedText(v.owner?.name || '')} ｜ 链接：${v.url} ｜ 时长：${v.durationText}`,
+          v.desc ? `简介：${sanitizeUntrustedText(v.desc.slice(0, 300))}` : '',
+          subPreview,
+          cmPreview,
+          `说明：你刚刚闲逛 B 站刷到了上面这条视频。如果觉得有意思，请调用 \`bili_send_dm(toMid="${bCfg.ownerMid}")\` 自然地分享给${bCfg.ownerName || '主人'}（带上 ${v.bvid} 或链接，也可配一张表情包）；如果觉得没意思就不发。`,
+        ].filter(Boolean).join('\n\n');
+        await dispatchBiliWakePrompt(dmKey, promptText, { fromAdmin: force });
+        log(`[bili-roam] 已刷到视频 ${v.bvid} (${v.title.slice(0, 30)}) 并投递至主人 B 站私信 UID:${bCfg.ownerMid}`);
+        appendActivity(`B站逛片 刷到 ${v.bvid} → 私信主人 UID:${bCfg.ownerMid}`);
+        return { ok: true, triggered: true, bvid: v.bvid, title: v.title, deliveredTo: dmKey };
+      }
+
+      return {
+        ok: true,
+        triggered: true,
+        bvid: v.bvid,
+        title: v.title,
+        deliveredTo: '',
+        warn: '已成功挑出视频，但尚未配置分享目标（请在「自主逛 B 站」填写白名单 group:群号 / private:QQ号，或在上方填写主人 B 站 UID）',
+      };
+    } catch (err) {
+      return { ok: false, error: err?.message ?? String(err) };
+    } finally {
+      biliRuntime.roamBusy = false;
+    }
+  }
 
   function getAllowedBiliMids() {
     const c = normalizeBiliConfig(cfg.bilibili);
@@ -3231,16 +3311,24 @@ async function main() {
   async function runBiliPollTick() {
     if (biliRuntime.busy) return;
     const bCfg = normalizeBiliConfig(cfg.bilibili);
-    if (!bCfg.enabled) {
+    if (!bCfg.enabled && !bCfg.roamEnabled) {
       biliRuntime.running = false;
       return;
     }
     biliRuntime.busy = true;
     biliRuntime.running = true;
     try {
-      const { dms, mentions } = await biliClient.pollNewEvents(bCfg);
+      const { dms, mentions } = bCfg.enabled
+        ? await biliClient.pollNewEvents(bCfg)
+        : { dms: [], mentions: [] };
       biliRuntime.lastPollAt = new Date().toISOString();
       biliRuntime.lastError = '';
+
+      // 自主逛 B 站：每 15 分钟在本地做一次 0-Token 窗口与日配额检查，命中才选片唤醒
+      if (bCfg.roamEnabled && Date.now() - biliRuntime.lastRoamCheckAt >= 15 * 60_000) {
+        biliRuntime.lastRoamCheckAt = Date.now();
+        void triggerBiliRoamShare(bCfg, { force: false });
+      }
 
       if (dms.length > 0) {
         const byMid = new Map();
@@ -3305,7 +3393,7 @@ async function main() {
       biliRuntime.timer = null;
     }
     const bCfg = normalizeBiliConfig(cfg.bilibili);
-    if (!bCfg.enabled) {
+    if (!bCfg.enabled && !bCfg.roamEnabled) {
       biliRuntime.running = false;
       return;
     }
@@ -6229,9 +6317,30 @@ async function main() {
           ];
           const wakeDefaultChanged = body.wake && typeof body.wake === 'object' &&
             WAKE_DEFAULT_KEYS.some((k) => Object.prototype.hasOwnProperty.call(body.wake, k));
-          if (wakeDefaultChanged) refreshAllDefaultWakeConfigsV2();
-          log('控制台：二代仿真配置已更新');
-          sendJson({ ok: true, config: cfg.socialV2 });
+          let forceSyncedCount = 0;
+          if (body.forceSyncSessions === true) {
+            for (const st of socialV2.conversations.values()) {
+              if (st && st.wakeConfig) {
+                st.wakeConfig.confirmedBy = 'default';
+                forceSyncedCount += 1;
+              }
+            }
+            refreshAllDefaultWakeConfigsV2();
+            if (merged.proactive?.enabled === false) {
+              for (const [, t] of socialV2.proactiveTimers.entries()) {
+                clearTimeout(t);
+              }
+              socialV2.proactiveTimers.clear();
+            } else if (currentMode === 'reserved2') {
+              for (const k of socialV2.conversations.keys()) {
+                scheduleProactiveCheckV2(k);
+              }
+            }
+          } else if (wakeDefaultChanged) {
+            refreshAllDefaultWakeConfigsV2();
+          }
+          log(`控制台：二代仿真配置已更新${forceSyncedCount ? `（已强制同步 ${forceSyncedCount} 个存量会话唤醒策略）` : ''}`);
+          sendJson({ ok: true, config: cfg.socialV2, forceSyncedCount });
           return;
         }
         if (req.method === 'GET' && url.pathname === '/api/socialV2/activity') {
@@ -9191,11 +9300,18 @@ async function main() {
           if (req.method === 'GET' && url.pathname === '/api/bili/admin/video-preview') {
             try {
               const target = String(url.searchParams.get('target') || '').trim();
-              const v = await biliClient.readVideo(target, { maxSubtitleLines: 40, maxComments: 6 });
+              const visual = String(url.searchParams.get('visual') || 'auto').trim();
+              const v = await biliClient.readVideo(target, { visual, maxSubtitleLines: 40, maxComments: 6 });
               sendJson(v);
             } catch (err) {
               sendJson({ ok: false, error: err?.message ?? String(err) }, 400, { safeError: true });
             }
+            return;
+          }
+          if (req.method === 'POST' && url.pathname === '/api/bili/admin/roam-now') {
+            const bCfg = normalizeBiliConfig(cfg.bilibili);
+            const r = await triggerBiliRoamShare(bCfg, { force: true });
+            sendJson(r, r.ok ? 200 : 400, { safeError: true });
             return;
           }
           sendJson({ ok: false, error: '未知的 B 站管理接口' }, 404);
@@ -9224,12 +9340,14 @@ async function main() {
             try {
               const target = String(url.searchParams.get('target') || '').trim();
               const page = Number(url.searchParams.get('page')) || 0;
+              const visual = String(url.searchParams.get('visual') || 'auto').trim();
               const includeSubtitles = url.searchParams.get('subtitles') !== '0';
               const includeComments = url.searchParams.get('comments') !== '0';
               const maxSubtitleLines = Number(url.searchParams.get('maxSubLines')) || 120;
               const maxComments = Number(url.searchParams.get('maxComments')) || 10;
               const resVideo = await biliClient.readVideo(target, {
                 page,
+                visual,
                 includeSubtitles,
                 includeComments,
                 maxSubtitleLines,

@@ -9,7 +9,9 @@
  */
 
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { renderQrDataUrl } from './bili-qr.js';
 import { resolveDataDir } from './runtime-paths.js';
@@ -55,7 +57,42 @@ export const DEFAULT_BILI_CONFIG = Object.freeze({
   allowSendDm: true,
   allowPublicComment: false,
   dailyCommentLimit: 10,
+  roamEnabled: false,
+  roamWindow: '20:00-23:30',
+  roamDailyMax: 1,
+  roamKeywords: ['哈基米', '猫咪', '鬼畜'],
+  roamBlacklist: ['带货', '擦边', '标题党', '纯搬运'],
+  roamShareTarget: '',
 });
+
+function parseTagList(raw, fallback = []) {
+  if (Array.isArray(raw)) {
+    return [...new Set(raw.map((x) => String(x ?? '').trim()).filter(Boolean))].slice(0, 20);
+  }
+  if (typeof raw === 'string') {
+    const arr = raw.split(/[,，;；\r\n]+/).map((x) => x.trim()).filter(Boolean);
+    return [...new Set(arr)].slice(0, 20);
+  }
+  return [...fallback];
+}
+
+export function isTimeInWindow(windowStr, dateObj = new Date()) {
+  const m = /^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/.exec(String(windowStr || '').trim());
+  if (!m) return false;
+  const sh = Number(m[1]);
+  const sm = Number(m[2]);
+  const eh = Number(m[3]);
+  const em = Number(m[4]);
+  if (sh > 23 || sm > 59 || eh > 24 || (eh === 24 && em > 0) || em > 59) return false;
+  const startMin = sh * 60 + sm;
+  const endMin = eh * 60 + em;
+  const curMin = dateObj.getHours() * 60 + dateObj.getMinutes();
+  if (startMin <= endMin) {
+    return curMin >= startMin && curMin <= endMin;
+  }
+  // 支持跨零点窗口（如 23:00-01:30）
+  return curMin >= startMin || curMin <= endMin;
+}
 
 export function normalizeBiliConfig(raw = {}) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -74,6 +111,14 @@ export function normalizeBiliConfig(raw = {}) {
   const dailyCommentLimit = Number.isFinite(dailyRaw)
     ? Math.min(50, Math.max(0, Math.round(dailyRaw)))
     : DEFAULT_BILI_CONFIG.dailyCommentLimit;
+  const roamMaxRaw = Number(src.roamDailyMax);
+  const roamDailyMax = Number.isFinite(roamMaxRaw)
+    ? Math.min(5, Math.max(0, Math.round(roamMaxRaw)))
+    : DEFAULT_BILI_CONFIG.roamDailyMax;
+  const roamWinRaw = String(src.roamWindow ?? DEFAULT_BILI_CONFIG.roamWindow).trim();
+  const roamWindow = /^\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}$/.test(roamWinRaw)
+    ? roamWinRaw.replace(/\s+/g, '')
+    : DEFAULT_BILI_CONFIG.roamWindow;
 
   return {
     enabled: Boolean(src.enabled),
@@ -86,6 +131,16 @@ export function normalizeBiliConfig(raw = {}) {
     allowSendDm: src.allowSendDm !== undefined ? Boolean(src.allowSendDm) : true,
     allowPublicComment: Boolean(src.allowPublicComment),
     dailyCommentLimit,
+    roamEnabled: Boolean(src.roamEnabled),
+    roamWindow,
+    roamDailyMax,
+    roamKeywords: src.roamKeywords !== undefined
+      ? parseTagList(src.roamKeywords, DEFAULT_BILI_CONFIG.roamKeywords)
+      : [...DEFAULT_BILI_CONFIG.roamKeywords],
+    roamBlacklist: src.roamBlacklist !== undefined
+      ? parseTagList(src.roamBlacklist, DEFAULT_BILI_CONFIG.roamBlacklist)
+      : [...DEFAULT_BILI_CONFIG.roamBlacklist],
+    roamShareTarget: String(src.roamShareTarget ?? '').trim().slice(0, 64),
   };
 }
 
@@ -353,11 +408,55 @@ const IMAGE_SHORT_TYPE = {
   '.webp': 'webp',
 };
 
+const SAFE_BILI_MEDIA_HOST_RE = /(?:^|\.)(?:hdslb\.com|bilivideo\.com|bilivideo\.cn|akamaized\.net|biliimg\.com)$/i;
+
+let cachedFfmpegBin = undefined;
+
+export function detectFfmpegBinary(explicitPath = '') {
+  const custom = String(explicitPath || process.env.FFMPEG_PATH || '').trim();
+  if (custom && fs.existsSync(custom)) return custom;
+  if (cachedFfmpegBin !== undefined) return cachedFfmpegBin;
+
+  const binNames = process.platform === 'win32' ? ['ffmpeg.exe', 'ffmpeg'] : ['ffmpeg'];
+  const pathDirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    for (const name of binNames) {
+      const full = path.join(dir, name);
+      try {
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          cachedFfmpegBin = full;
+          return full;
+        }
+      } catch {}
+    }
+  }
+  cachedFfmpegBin = '';
+  return '';
+}
+
+function runFfmpegArgs(ffmpegBin, args, timeoutMs = 25_000) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      ffmpegBin,
+      args,
+      { windowsHide: true, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 },
+      (err, _stdout, stderr) => {
+        if (err) {
+          reject(new Error(String(stderr || err.message || 'ffmpeg execution failed').slice(0, 300)));
+          return;
+        }
+        resolve();
+      },
+    );
+  });
+}
+
 export function createBiliClient({
   dataDir = '',
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
   throttleGapMs = THROTTLE_GAP_MS,
+  ffmpegPath = '',
 } = {}) {
   const getStateDir = () => path.join(dataDir ? path.resolve(dataDir) : resolveDataDir(), 'state');
   const credFile = () => path.join(getStateDir(), 'bili-credentials.json');
@@ -366,6 +465,7 @@ export function createBiliClient({
   const cursorFile = () => path.join(getStateDir(), 'bili-cursors.json');
   const quotaFile = () => path.join(getStateDir(), 'bili-quota.json');
   const picCacheFile = () => path.join(getStateDir(), 'bili-pic-uploads.json');
+  const roamFile = () => path.join(getStateDir(), 'bili-roam.json');
 
   let qrSession = null;
   let nextQrStartAt = 0;
@@ -824,6 +924,15 @@ export function createBiliClient({
     const cred = loadStoredCred();
     const banLeftMin = banState.until > now() ? Math.ceil((banState.until - now()) / 60_000) : 0;
     const quota = getTodayQuota(dailyCommentLimit);
+    const resolvedFfmpeg = detectFfmpegBinary(ffmpegPath);
+    const todayStr = new Date(now()).toLocaleDateString('sv-SE');
+    const roamStore = readJsonSafe(roamFile(), { date: todayStr, count: 0, seenBvids: [] }) || {};
+    const roamUsedToday = roamStore.date === todayStr ? (Number(roamStore.count) || 0) : 0;
+    const capabilities = {
+      ffmpegAvailable: Boolean(resolvedFfmpeg),
+      roamUsedToday,
+      seenVideosCount: Array.isArray(roamStore.seenBvids) ? roamStore.seenBvids.length : 0,
+    };
 
     if (!cred) {
       return {
@@ -833,6 +942,7 @@ export function createBiliClient({
         relation: null,
         ban: { active: banLeftMin > 0, minutesLeft: banLeftMin, why: banState.why || '' },
         quota,
+        capabilities,
       };
     }
 
@@ -885,7 +995,144 @@ export function createBiliClient({
       relation,
       ban: { active: banLeftMin > 0, minutesLeft: banLeftMin, why: banState.why || '' },
       quota,
+      capabilities,
     };
+  }
+
+  // ── 安全下载受限体积媒体流 & FFmpeg 3×3 九宫格雪碧图提取 ─────────────────
+  async function fetchSafeBiliBytes(rawUrl, { referer = 'https://www.bilibili.com/', maxBytes = 20 * 1024 * 1024, rangeBytes = 0 } = {}) {
+    const targetUrl = String(rawUrl || '').startsWith('//') ? `https:${rawUrl}` : String(rawUrl || '');
+    const u = new URL(targetUrl);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+      throw new Error('不支持的媒体协议');
+    }
+    if (!SAFE_BILI_MEDIA_HOST_RE.test(u.hostname)) {
+      throw new Error(`安全拦截：非 B 站官方媒体域名 (${u.hostname})`);
+    }
+    u.protocol = 'https:';
+    const headers = {
+      'user-agent': DEFAULT_UA,
+      referer,
+      ...(rangeBytes > 0 ? { range: `bytes=0-${rangeBytes - 1}` } : {}),
+    };
+    await throttle();
+    const res = await fetchImpl(u.href, {
+      headers,
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!res.ok && res.status !== 206) {
+      throw new Error(`媒体拉取失败 HTTP ${res.status}`);
+    }
+    const contentType = String(res.headers?.get?.('content-type') || '');
+    if (!res.body || typeof res.body.getReader !== 'function') {
+      const ab = await res.arrayBuffer();
+      const buf = Buffer.from(ab);
+      return { buffer: buf.length > maxBytes ? buf.subarray(0, maxBytes) : buf, contentType };
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const buf = Buffer.from(value);
+        if (total + buf.length >= maxBytes) {
+          chunks.push(buf.subarray(0, maxBytes - total));
+          total = maxBytes;
+          break;
+        }
+        chunks.push(buf);
+        total += buf.length;
+      }
+    } finally {
+      try { await reader.cancel(); } catch {}
+    }
+    return { buffer: Buffer.concat(chunks), contentType };
+  }
+
+  async function buildVideoVisual({ bvid, cid, durationSec, coverUrl, cred, wbiImg, referer, mode = 'grid' }) {
+    const resolvedFfmpeg = detectFfmpegBinary(ffmpegPath);
+    if (mode === 'grid' && resolvedFfmpeg && bvid && cid && wbiImg) {
+      let tmpDir = '';
+      try {
+        const playQuery = signWbi(
+          { bvid, cid, qn: 16, fnval: 1, fourk: 0, platform: 'html5', high_quality: 0 },
+          wbiImg,
+          now(),
+        );
+        const playRes = await apiGetJson(`${API_ORIGIN}/x/player/wbi/playurl?${playQuery}`, { cred, referer });
+        const durl = playRes?.data?.durl?.[0]?.url || '';
+        if (playRes?.code === 0 && durl) {
+          const { buffer: mp4Buf } = await fetchSafeBiliBytes(durl, {
+            referer,
+            maxBytes: 18 * 1024 * 1024,
+            rangeBytes: 18 * 1024 * 1024,
+          });
+          if (mp4Buf.length > 16 * 1024) {
+            tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-bili-grid-'));
+            const inMp4 = path.join(tmpDir, 'sample.mp4');
+            const outJpg = path.join(tmpDir, 'grid.jpg');
+            fs.writeFileSync(inMp4, mp4Buf);
+            const effDur = Math.max(9, Math.min(Number(durationSec) || 45, 360));
+            const stepSec = Math.max(1, Math.floor(effDur / 9));
+            const vf = `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${stepSec})',scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,tile=3x3`;
+            await runFfmpegArgs(resolvedFfmpeg, [
+              '-hide_banner',
+              '-loglevel', 'error',
+              '-y',
+              '-i', inMp4,
+              '-vf', vf,
+              '-frames:v', '1',
+              '-q:v', '5',
+              outJpg,
+            ]);
+            if (fs.existsSync(outJpg)) {
+              const jpgBuf = fs.readFileSync(outJpg);
+              if (jpgBuf.length > 0 && jpgBuf.length <= 2 * 1024 * 1024) {
+                return {
+                  mode: 'grid-3x3',
+                  mimeType: 'image/jpeg',
+                  bytes: jpgBuf.length,
+                  base64: jpgBuf.toString('base64'),
+                  note: `FFmpeg 3×3 九宫格画面抽帧（步长约 ${stepSec}s）`,
+                };
+              }
+            }
+          }
+        }
+      } catch {
+        // 抽帧异常时平滑回退到封面图，不影响视频阅读主流程
+      } finally {
+        if (tmpDir) {
+          try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+        }
+      }
+    }
+
+    if (coverUrl) {
+      try {
+        const { buffer: covBuf, contentType } = await fetchSafeBiliBytes(coverUrl, {
+          referer,
+          maxBytes: 3 * 1024 * 1024,
+        });
+        if (covBuf.length > 0) {
+          const mime = contentType.includes('png')
+            ? 'image/png'
+            : contentType.includes('webp')
+              ? 'image/webp'
+              : 'image/jpeg';
+          return {
+            mode: 'cover',
+            mimeType: mime,
+            bytes: covBuf.length,
+            base64: covBuf.toString('base64'),
+            note: resolvedFfmpeg ? '视频封面图' : '视频封面图（未检测到 ffmpeg，自动使用封面省流模式）',
+          };
+        }
+      } catch {}
+    }
+    return null;
   }
 
   // ── 视频阅读（元信息 + WBI 字幕 + 热评） ───────────────────────────────────
@@ -916,6 +1163,7 @@ export function createBiliClient({
     page = 0,
     includeSubtitles = true,
     includeComments = true,
+    visual = 'none',
     maxSubtitleLines = 120,
     maxComments = 10,
   } = {}) {
@@ -948,6 +1196,7 @@ export function createBiliClient({
     const cid = String(matchedPageObj?.cid || d.cid || '');
     const activePageNum = Number(matchedPageObj?.page || 1);
     const referer = bvid ? `https://www.bilibili.com/video/${bvid}/` : 'https://www.bilibili.com/';
+    const coverUrl = String(d.pic ?? '').replace(/^http:\/\//i, 'https://');
 
     const summary = {
       ok: true,
@@ -959,6 +1208,7 @@ export function createBiliClient({
       url: bvid
         ? `https://www.bilibili.com/video/${bvid}${activePageNum > 1 ? `?p=${activePageNum}` : ''}`
         : `https://www.bilibili.com/video/av${aid}`,
+      coverUrl,
       title: String(d.title ?? ''),
       desc: String(d.desc ?? '').slice(0, 1500),
       durationSec: Number(matchedPageObj?.duration ?? d.duration ?? 0) || 0,
@@ -1057,6 +1307,33 @@ export function createBiliClient({
           summary.comments = [...tops, ...normal].slice(0, ps);
         }
       } catch {}
+    }
+
+    const normVisual = String(visual || 'none').toLowerCase();
+    if (normVisual === 'grid' || (normVisual === 'auto' && !summary.subtitle)) {
+      summary.visual = await buildVideoVisual({
+        bvid,
+        cid,
+        durationSec: summary.durationSec,
+        coverUrl,
+        cred,
+        wbiImg,
+        referer,
+        mode: 'grid',
+      });
+    } else if (normVisual === 'cover' || (normVisual === 'auto' && summary.subtitle)) {
+      summary.visual = await buildVideoVisual({
+        bvid,
+        cid,
+        durationSec: summary.durationSec,
+        coverUrl,
+        cred,
+        wbiImg,
+        referer,
+        mode: 'cover',
+      });
+    } else {
+      summary.visual = null;
     }
 
     return summary;
@@ -1568,6 +1845,79 @@ export function createBiliClient({
     return { dms: newDms, mentions: newMentions };
   }
 
+  /**
+   * 0-Token 本地静默选题器：
+   * 仅在作息时间窗内且未超日配额时搜索候选，过滤黑名单与历史已读视频后，
+   * 预先提取好字幕 + 热评 + 九宫格雪碧图，最后一次性交付给上层唤醒大模型（绝不空转烧 Token，绝不自动点赞）。
+   */
+  async function runSilentRoamPick(biliCfg = {}, { force = false } = {}) {
+    const cfg = normalizeBiliConfig(biliCfg);
+    if (!force && !cfg.roamEnabled) {
+      return { triggered: false, reason: 'roam_disabled' };
+    }
+    if (!force && cfg.roamDailyMax <= 0) {
+      return { triggered: false, reason: 'daily_max_zero' };
+    }
+    const nowDate = new Date(now());
+    const todayStr = nowDate.toLocaleDateString('sv-SE');
+    if (!force && !isTimeInWindow(cfg.roamWindow, nowDate)) {
+      return { triggered: false, reason: 'outside_window' };
+    }
+
+    const store = readJsonSafe(roamFile(), { date: todayStr, count: 0, seenBvids: [] }) || {
+      date: todayStr,
+      count: 0,
+      seenBvids: [],
+    };
+    const usedToday = store.date === todayStr ? (Number(store.count) || 0) : 0;
+    if (!force && usedToday >= cfg.roamDailyMax) {
+      return { triggered: false, reason: 'daily_quota_reached' };
+    }
+    if (banState.until > now()) {
+      return { triggered: false, reason: 'ban_cooldown' };
+    }
+
+    const keywords = cfg.roamKeywords.length > 0 ? cfg.roamKeywords : ['哈基米'];
+    const pickedKw = keywords[Math.floor(Math.random() * keywords.length)];
+    const searchRes = await searchVideos(pickedKw, { page: 1, limit: 15 });
+    const seenSet = new Set(Array.isArray(store.seenBvids) ? store.seenBvids : []);
+    const blackLower = cfg.roamBlacklist.map((w) => w.toLowerCase());
+
+    const candidates = (searchRes.items || []).filter((item) => {
+      if (!item.bvid || seenSet.has(item.bvid)) return false;
+      const hay = `${item.title} ${item.description || ''}`.toLowerCase();
+      if (blackLower.some((bw) => bw && hay.includes(bw))) return false;
+      return true;
+    });
+
+    if (candidates.length === 0) {
+      return { triggered: false, reason: 'no_fresh_candidates', keyword: pickedKw };
+    }
+
+    const chosen = candidates[0];
+    const detail = await readVideo(chosen.bvid, {
+      visual: 'auto',
+      maxSubtitleLines: 90,
+      maxComments: 8,
+    });
+
+    const nextSeen = [...seenSet, chosen.bvid].slice(-300);
+    atomicWriteSecretJson(roamFile(), {
+      date: todayStr,
+      count: usedToday + 1,
+      lastRoamAt: nowDate.toISOString(),
+      lastBvid: chosen.bvid,
+      seenBvids: nextSeen,
+    });
+
+    return {
+      triggered: true,
+      keyword: pickedKw,
+      video: detail,
+      roamUsedToday: usedToday + 1,
+    };
+  }
+
   return {
     qrStart,
     qrPoll,
@@ -1584,5 +1934,6 @@ export function createBiliClient({
     sendDm,
     sendComment,
     pollNewEvents,
+    runSilentRoamPick,
   };
 }

@@ -9,6 +9,7 @@ import path from 'node:path';
 import {
   BiliAuthError,
   createBiliClient,
+  isTimeInWindow,
   normalizeBiliConfig,
   parseBiliCookieInput,
   parseExactJson,
@@ -89,6 +90,11 @@ const TEST_JCT = '0123456789abcdef0123456789abcdef';
 
   assert.equal(SENSITIVE_RE.test(`SESSDATA=${TEST_SESS}`), true, 'SENSITIVE_RE 应拦截 SESSDATA 凭据泄露');
   assert.equal(SENSITIVE_RE.test(`bili_jct=${TEST_JCT}`), true, 'SENSITIVE_RE 应拦截 bili_jct 凭据泄露');
+
+  // 时间窗校验（普通区间 + 跨零点区间）
+  assert.equal(isTimeInWindow('20:00-23:30', new Date('2026-12-04T21:15:00')), true);
+  assert.equal(isTimeInWindow('20:00-23:30', new Date('2026-12-04T14:00:00')), false);
+  assert.equal(isTimeInWindow('23:00-01:30', new Date('2026-12-04T00:45:00')), true);
 }
 
 // 4. 扫码登录全生命周期、视频字幕+热评解析、私信白名单与后台增量游标测试
@@ -177,6 +183,7 @@ try {
           bvid: 'BV1GJ411x7h7',
           aid: 170001,
           cid: 270001,
+          pic: 'http://i0.hdslb.com/bfs/archive/mock_cover.jpg',
           title: '测试哈基米音乐视频',
           desc: '这是一段测试简介',
           duration: 125,
@@ -242,6 +249,26 @@ try {
       });
       return jsonResp({ code: 0, data: { msg_key: `receipt_${sentDms.length}` } });
     }
+    if (u.hostname === 'i0.hdslb.com') {
+      const fakeJpg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (k) => (k === 'content-type' ? 'image/jpeg' : null) },
+        arrayBuffer: async () => fakeJpg,
+      };
+    }
+    if (u.pathname === '/x/web-interface/wbi/search/type') {
+      return jsonResp({
+        code: 0,
+        data: {
+          result: [
+            { bvid: 'BV1bad000001', aid: 11, title: '纯搬运带货合集', author: '营销号', mid: 99, play: 100 },
+            { bvid: 'BV1GJ411x7h7', aid: 170001, title: '测试哈基米音乐视频', author: '测试UP主', mid: 654321, play: 12000 },
+          ],
+        },
+      });
+    }
     if (u.pathname === '/x/v2/reply/add') {
       const p = new URLSearchParams(String(init.body || ''));
       sentComments.push({ oid: p.get('oid'), message: p.get('message') });
@@ -283,14 +310,44 @@ try {
   assert.equal(JSON.stringify(st1).includes(TEST_SESS), false, '状态快照严禁包含 SESSDATA 明文');
   assert.equal(JSON.stringify(st1).includes(TEST_JCT), false, '状态快照严禁包含 bili_jct 明文');
 
-  // 视频读取（含字幕与热评）
-  const video = await client.readVideo('https://www.bilibili.com/video/BV1GJ411x7h7');
+  // 视频读取（含字幕、热评与封面视觉回退）
+  const video = await client.readVideo('https://www.bilibili.com/video/BV1GJ411x7h7', { visual: 'cover' });
   assert.equal(video.bvid, 'BV1GJ411x7h7');
   assert.equal(video.title, '测试哈基米音乐视频');
   assert.equal(video.subtitle?.totalLines, 2);
   assert.ok(video.subtitle?.lines[0].includes('哈基米南北绿豆'));
   assert.equal(video.comments.length, 1);
   assert.equal(video.comments[0].uname, '热评网友');
+  assert.equal(video.visual?.mode, 'cover');
+  assert.ok(video.visual?.base64?.length > 0);
+
+  // 0-Token 静默选题护栏：自动屏蔽黑名单词、命中新鲜视频、二次去重及日配额限制
+  const roamSkip = await client.runSilentRoamPick({ roamEnabled: false }, { force: false });
+  assert.equal(roamSkip.triggered, false);
+
+  const roamHit = await client.runSilentRoamPick(
+    {
+      roamEnabled: true,
+      roamDailyMax: 1,
+      roamKeywords: ['哈基米'],
+      roamBlacklist: ['带货', '纯搬运'],
+    },
+    { force: true },
+  );
+  assert.equal(roamHit.triggered, true);
+  assert.equal(roamHit.video?.bvid, 'BV1GJ411x7h7', '黑名单视频 BV1bad000001 应被过滤，命干净候选');
+
+  const roamDedup = await client.runSilentRoamPick(
+    {
+      roamEnabled: true,
+      roamDailyMax: 5,
+      roamKeywords: ['哈基米'],
+      roamBlacklist: ['带货'],
+    },
+    { force: true },
+  );
+  assert.equal(roamDedup.triggered, false, '已看过的 BV 号不应重复触发分享');
+  assert.equal(roamDedup.reason, 'no_fresh_candidates');
 
   // 私信白名单强制拦截
   await assert.rejects(
