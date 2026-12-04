@@ -5,7 +5,7 @@
   "license": "MIT",
   "source": "https://github.com/jiangnanquan/agy-meme",
   "copyright": "Copyright (c) 2026 jiangnanquan",
-  "count": 48,
+  "count": 50,
   "items": {
     "01_测试全绿通过_all-checks-pass.png": {
       "desc": "测试全绿通过",
@@ -1202,6 +1202,48 @@
       ],
       "usage": "戴发光猫耳耳机在星标笔记本前极速敲代码；适用：全力进入编码施工、高效肝活",
       "category": "daily"
+    },
+    "49_稳稳接住AI文学_steady-catch-meme.png": {
+      "desc": "稳稳接住（AI文学玩梗）",
+      "tags": [
+        "gemini-neko",
+        "Gemini猫娘",
+        "猫娘",
+        "稳稳接住",
+        "接住",
+        "AI味",
+        "玩梗",
+        "抽象",
+        "你说得太对了",
+        "极其",
+        "吐槽",
+        "阴阳怪气",
+        "meme",
+        "catch"
+      ],
+      "usage": "星空猫娘长篇大论“用带着薄茧的力量稳稳接住你”AI文学梗图；适用：调侃AI腔、整活接梗、假装深沉接住对方话题",
+      "category": "meme"
+    },
+    "50_放心本喵极其靠谱_super-reliable-neko.png": {
+      "desc": "放心！本喵极其靠谱！",
+      "tags": [
+        "gemini-neko",
+        "Gemini猫娘",
+        "猫娘",
+        "靠谱",
+        "放心",
+        "包在我身上",
+        "自信",
+        "眨眼",
+        "保证",
+        "稳了",
+        "搞定",
+        "没问题",
+        "reliable",
+        "trust"
+      ],
+      "usage": "星空猫娘单眼眨眼拍胸脯大字“放心！本喵极其靠谱！”；适用：自信打包票、接下任务、让群友安心、俏皮炫耀",
+      "category": "happy"
     }
   }
 }

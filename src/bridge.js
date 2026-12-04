@@ -1577,6 +1577,9 @@ async function main() {
       } else if (/^gemini-neko$/i.test(packDir)) {
         tags.add('Gemini猫娘');
         tags.add('猫娘');
+      } else if (/^gemini-flash$/i.test(packDir)) {
+        tags.add('GeminiFlash');
+        tags.add('配字表情');
       }
     }
     for (const t of tokens) {
@@ -7547,7 +7550,7 @@ async function main() {
           const key = String(url.searchParams.get('key') ?? '').trim();
           const query = String(url.searchParams.get('query') ?? '').trim();
           const maxCount = Math.max(1, Number(cfg.socialV2?.sticker?.maxListCount) || 250);
-          const count = Math.min(500, Math.max(1, Math.min(Number(url.searchParams.get('count')) || 48, maxCount)));
+          const count = Math.min(500, Math.max(1, Math.min(Number(url.searchParams.get('count')) || 120, maxCount)));
           // GET 上**不再支持** refresh：强制同步是有副作用的写操作（拉 OneBot 收藏表情并落盘），
           // 挂在 GET 上会绕开「非 GET 必须 application/json + 同源 Origin」的 CSRF 防护。
           // 需要强制同步时请用同一路径的 POST，或控制台的 POST /api/stickers/sync。
@@ -7571,7 +7574,7 @@ async function main() {
           const key = String(body.key ?? '').trim();
           const query = String(body.query ?? '').trim();
           const maxCount = Math.max(1, Number(cfg.socialV2?.sticker?.maxListCount) || 250);
-          const count = Math.min(500, Math.max(1, Math.min(Number(body.count) || 48, maxCount)));
+          const count = Math.min(500, Math.max(1, Math.min(Number(body.count) || 120, maxCount)));
           let force = body.refresh === true;
           if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
           if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
@@ -7596,7 +7599,7 @@ async function main() {
         if (req.method === 'GET' && url.pathname === '/api/stickers') {
           const query = String(url.searchParams.get('query') ?? '').trim();
           const maxCount = Math.max(1, Number(cfg.socialV2?.sticker?.maxListCount) || 250);
-          const count = Math.min(500, Math.max(1, Math.min(Number(url.searchParams.get('count')) || 48, maxCount)));
+          const count = Math.min(500, Math.max(1, Math.min(Number(url.searchParams.get('count')) || 120, maxCount)));
           // GET 不再触发强制同步（写副作用不能挂在读接口上）：请用 POST /api/stickers/sync。
           try {
             const synced = await syncStickerLibrary(false);

@@ -663,6 +663,23 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
     assert.equal(proxyJson.ok, true);
     assert.equal(proxyJson.data.nickname, '测试小猫');
 
+    // Verify fresh user installation immediately exposes all 202 built-in stickers across all 3 packs out-of-the-box!
+    const stickersRes = await fetch(`http://127.0.0.1:${bridgePort}/api/stickers`, {
+      headers: { 'x-console-token': consoleToken },
+    });
+    const stickersJson = await stickersRes.json();
+    assert.equal(stickersJson.ok, true);
+    assert.ok(stickersJson.total >= 202, `Expected >=202 built-in stickers out of the box, got ${stickersJson.total}`);
+    const topIds = stickersJson.stickers.slice(0, 6).map((s) => s.id);
+    assert.ok(topIds.some((id) => id.startsWith('local:gemini-neko/')), 'Top stickers must interleave gemini-neko');
+    assert.ok(topIds.some((id) => id.startsWith('local:hakimi/')), 'Top stickers must interleave hakimi');
+    assert.ok(topIds.some((id) => id.startsWith('local:gemini-flash/')), 'Top stickers must interleave gemini-flash');
+
+    const queryReliable = await (await fetch(`http://127.0.0.1:${bridgePort}/api/stickers?query=${encodeURIComponent('极其靠谱')}`, {
+      headers: { 'x-console-token': consoleToken },
+    })).json();
+    assert.ok(queryReliable.matched >= 1, 'Built-in sticker pack-meta search must match 极其靠谱');
+
     // 5. Verify Sidecar Webview POST (with custom Origin like vscode-webview://) for role switch, role edit & sim-prompt
     const simPromptRes = await fetch(`http://127.0.0.1:${sidecarPort}/api/preset/sim-prompt?preset=qq-chat-v2`, {
       headers: { 'x-console-token': consoleToken },
@@ -708,15 +725,20 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
     assert.equal(waitJson.ok, true);
     assert.equal(typeof waitJson.preSleepWaitMs, 'number');
 
-    // 7. Verify built-in gemini-neko 48 stickers + pack-meta.json load out of the box in fresh QQ_CAT_DATA_DIR
+    // 7. Verify built-in gemini-neko (50) + hakimi (64) + gemini-flash (88) = 202 stickers + pack-meta.json load out of the box in fresh QQ_CAT_DATA_DIR
     const nekoListRes = await fetch(`http://127.0.0.1:${bridgePort}/api/stickers?query=${encodeURIComponent('Gemini猫娘')}&count=100`, {
       headers: { 'x-console-token': consoleToken },
     });
     const nekoListJson = await nekoListRes.json();
     assert.equal(nekoListJson.ok, true);
-    assert.equal(nekoListJson.matched, 48, 'Fresh install must include all 48 built-in gemini-neko stickers');
-    assert.ok(nekoListJson.total >= 200, 'Total built-in stickers (gemini-neko + hakimi + gemini-flash) must be >= 200');
+    assert.equal(nekoListJson.matched, 50, 'Fresh install must include all 50 built-in gemini-neko stickers');
+    assert.equal(nekoListJson.total, 202, 'Total built-in stickers (50 gemini-neko + 64 hakimi + 88 gemini-flash) must equal 202');
     assert.ok(nekoListJson.stickers.some((s) => s.desc.includes('猫娘捧心发射') && s.usage.includes('爱心')));
+
+    const hakimiListJson = await (await fetch(`http://127.0.0.1:${bridgePort}/api/stickers?query=${encodeURIComponent('哈基米')}&count=100`, {
+      headers: { 'x-console-token': consoleToken },
+    })).json();
+    assert.ok(hakimiListJson.matched >= 64, 'Fresh install must index all 64 hakimi stickers via pack-meta.json');
 
     // 8. Verify /api/system/version works for admin console and strictly rejects agent calls (403)
     const sysVerRes = await fetch(`http://127.0.0.1:${bridgePort}/api/system/version`, {

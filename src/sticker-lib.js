@@ -256,9 +256,47 @@ export function stickerForScope(entry, currentKey = '') {
   return { ...sticker, localNote: '', tags: [], usage: '', lastContext: '', noteScope: 'global' };
 }
 
+function interleaveStickerPacks(items) {
+  const used = items
+    .filter((e) => (e.useCount || 0) > 0)
+    .sort((a, b) => (b.useCount || 0) - (a.useCount || 0));
+  const unused = items.filter((e) => !(e.useCount > 0));
+
+  const buckets = new Map();
+  const preferredOrder = ['gemini-neko', 'hakimi', 'gemini-flash', 'qq'];
+  for (const item of unused) {
+    let bucketKey = item.source === 'qq' ? 'qq' : 'other';
+    if (String(item.id || '').startsWith('local:')) {
+      const rel = String(item.id).slice('local:'.length);
+      bucketKey = rel.includes('/') ? rel.split('/')[0] : 'local';
+    }
+    if (!buckets.has(bucketKey)) buckets.set(bucketKey, []);
+    buckets.get(bucketKey).push(item);
+  }
+  const orderedKeys = [
+    ...preferredOrder.filter((k) => buckets.has(k)),
+    ...[...buckets.keys()].filter((k) => !preferredOrder.includes(k)),
+  ];
+  const interleaved = [];
+  let cursor = 0;
+  while (interleaved.length < unused.length) {
+    let progressed = false;
+    for (const k of orderedKeys) {
+      const arr = buckets.get(k);
+      if (cursor < arr.length) {
+        interleaved.push(arr[cursor]);
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+    cursor += 1;
+  }
+  return [...used, ...interleaved];
+}
+
 // 先净化再搜索，防止通过 query 的命中数探测其他会话的私有备注。
 // 不指定 currentKey 的管理端保留查看完整库的能力。
-export function formatStickerList(entries, query = '', limit = 48, currentKey = '') {
+export function formatStickerList(entries, query = '', limit = 120, currentKey = '') {
   const list = (Array.isArray(entries) ? entries : []).map((e) => stickerForScope(e, currentKey)).filter(Boolean);
   const q = String(query ?? '').trim().toLowerCase();
   const filtered = q
@@ -266,8 +304,8 @@ export function formatStickerList(entries, query = '', limit = 48, currentKey = 
         const haystack = [e.desc, e.localNote, e.usage, e.id, e.resId, e.md5, ...(e.tags || [])].join(' ').toLowerCase();
         return haystack.includes(q);
       })
-    : list;
-  const max = Math.max(1, Math.min(500, Number(limit) || 48));
+    : interleaveStickerPacks(list);
+  const max = Math.max(1, Math.min(500, Number(limit) || 120));
   const items = filtered.slice(0, max).map((e) => ({
     id: e.id,
     resId: e.resId,
@@ -304,43 +342,7 @@ export function buildStickerContext(entries, max = 8, currentKey = '') {
 
   // 已使用过的常用表情排最前；尚未使用过的表情按不同包分组（如 gemini-neko / hakimi / gemini-flash / qq）轮流抽样，
   // 确保多套内置表情包都能在摘要里均衡露脸，避免全部挤在第一个文件夹的前几张。
-  const used = visible
-    .filter((e) => (e.useCount || 0) > 0)
-    .sort((a, b) => (b.useCount || 0) - (a.useCount || 0));
-  const unused = visible.filter((e) => !(e.useCount > 0));
-
-  const buckets = new Map();
-  const preferredOrder = ['gemini-neko', 'hakimi', 'gemini-flash', 'qq'];
-  for (const item of unused) {
-    let bucketKey = item.source === 'qq' ? 'qq' : 'other';
-    if (String(item.id || '').startsWith('local:')) {
-      const rel = String(item.id).slice('local:'.length);
-      bucketKey = rel.includes('/') ? rel.split('/')[0] : 'local';
-    }
-    if (!buckets.has(bucketKey)) buckets.set(bucketKey, []);
-    buckets.get(bucketKey).push(item);
-  }
-  const orderedKeys = [
-    ...preferredOrder.filter((k) => buckets.has(k)),
-    ...[...buckets.keys()].filter((k) => !preferredOrder.includes(k)),
-  ];
-  const interleavedUnused = [];
-  let cursor = 0;
-  while (interleavedUnused.length < targetMax) {
-    let progressed = false;
-    for (const k of orderedKeys) {
-      const arr = buckets.get(k);
-      if (cursor < arr.length) {
-        interleavedUnused.push(arr[cursor]);
-        progressed = true;
-        if (interleavedUnused.length >= targetMax) break;
-      }
-    }
-    if (!progressed) break;
-    cursor += 1;
-  }
-
-  const top = [...used, ...interleavedUnused].slice(0, targetMax);
+  const top = interleaveStickerPacks(visible).slice(0, targetMax);
   const lines = top.map((e) => {
     const label = e.desc || e.localNote || '（无备注，可先看图）';
     const extra = e.tags?.length ? ` [${e.tags.slice(0, 6).join('/')}]` : '';
