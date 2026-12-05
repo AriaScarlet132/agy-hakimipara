@@ -4475,51 +4475,56 @@ async function main() {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AGY哈基米控制台 · 访问验证</title>
 <style>
-  :root { color-scheme: light dark; }
+  /* 布偶熊 · 骇影：暗夜数域 / 霓虹粉 / 数据青 / 骇客紫 */
+  :root { color-scheme: dark; }
   body {
-    margin:0; min-height:100vh; display:grid; place-items:center;
-    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang SC","Segoe UI",sans-serif;
+    margin:0; min-height:100vh; display:grid; place-items:center; overflow:hidden;
+    font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
     background:
-      radial-gradient(60vmax 55vmax at 15% 15%, rgba(0,122,255,.28), transparent 68%),
-      radial-gradient(55vmax 50vmax at 85% 20%, rgba(255,55,95,.24), transparent 68%),
-      radial-gradient(58vmax 55vmax at 75% 85%, rgba(90,200,250,.24), transparent 70%),
-      #090d16;
-    color:#f5f5f7;
+      radial-gradient(520px 340px at 28% 30%, rgba(255,79,166,.24), transparent 70%),
+      radial-gradient(560px 380px at 74% 72%, rgba(154,92,255,.24), transparent 70%),
+      radial-gradient(320px 220px at 82% 18%, rgba(62,232,255,.12), transparent 70%),
+      linear-gradient(rgba(155,107,255,.06) 1px, transparent 1px) 0 0/32px 32px,
+      linear-gradient(90deg, rgba(155,107,255,.06) 1px, transparent 1px) 0 0/32px 32px,
+      #07050d;
+    color:#f0ebff;
   }
   .card {
-    width:min(430px,calc(100vw - 32px));
-    background:linear-gradient(160deg,rgba(255,255,255,.14) 0%,rgba(255,255,255,.04) 45%,rgba(255,255,255,.08) 100%),rgba(24,30,48,.52);
-    backdrop-filter:blur(42px) saturate(195%); -webkit-backdrop-filter:blur(42px) saturate(195%);
-    border:1px solid rgba(255,255,255,.18); border-radius:28px; padding:28px;
-    box-shadow:inset 0 1.5px 1px rgba(255,255,255,.32),inset 0 -1px 1px rgba(255,255,255,.08),0 24px 60px rgba(0,0,0,.55);
+    position:relative; width:min(430px,calc(100vw - 32px));
+    background:rgba(16,12,26,.92); backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px);
+    border:1px solid #33294b; border-radius:12px; padding:28px;
+    box-shadow:0 32px 80px -24px #000, 0 0 0 1px rgba(255,79,166,.08);
   }
-  .head { display:flex; align-items:center; gap:12px; margin-bottom:12px; }
-  .head img { width:44px; height:44px; border-radius:14px; object-fit:cover; border:1.5px solid rgba(255,255,255,.5); }
-  h1 { margin:0; font-size:18px; font-weight:700; letter-spacing:-.3px; }
-  .sub { font-size:11.5px; color:#9aa6be; margin-top:2px; }
-  p { margin:0 0 16px; font-size:13px; color:#c6d0e3; line-height:1.6; }
+  .card::before, .card::after { content:""; position:absolute; width:16px; height:16px; pointer-events:none; }
+  .card::before { top:-1px; left:-1px; border-top:2px solid #ff4fa6; border-left:2px solid #ff4fa6; border-top-left-radius:12px; }
+  .card::after { bottom:-1px; right:-1px; border-bottom:2px solid #3ee8ff; border-right:2px solid #3ee8ff; border-bottom-right-radius:12px; opacity:.75; }
+  .head { display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+  .head img { width:44px; height:44px; border-radius:11px; object-fit:cover; border:2px solid transparent; background:linear-gradient(120deg,#ff4fa6,#9a5cff,#3ee8ff) border-box; }
+  h1 { margin:0; font-size:18px; font-weight:720; letter-spacing:.01em; }
+  .sub { font-family:"JetBrains Mono","Cascadia Code",ui-monospace,Consolas,monospace; font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:#3ee8ff; margin-top:3px; }
+  p { margin:0 0 16px; font-size:13px; color:#b8aed2; line-height:1.7; }
   .field { display:flex; gap:8px; margin-bottom:14px; }
   input {
-    flex:1; min-width:0; padding:10px 14px; border-radius:14px;
-    border:1px solid rgba(255,255,255,.16); background:rgba(8,12,22,.52);
-    box-shadow:inset 0 1.5px 4px rgba(0,0,0,.45); color:#fff; font-size:14px; outline:none;
+    flex:1; min-width:0; padding:10px 14px; border-radius:7px;
+    border:1px solid #33294b; background:#0c0915; color:#fff; font-size:14px; outline:none;
+    font-family:"JetBrains Mono","Cascadia Code",ui-monospace,Consolas,monospace; letter-spacing:.04em;
   }
-  input:focus { border-color:#409cff; box-shadow:0 0 0 3px rgba(10,132,255,.28); }
+  input:focus { border-color:#3ee8ff; box-shadow:0 0 0 3px rgba(62,232,255,.14); }
   button {
-    padding:10px 18px; border-radius:999px; border:1px solid rgba(255,255,255,.38);
-    background:linear-gradient(180deg,rgba(64,160,255,.95),rgba(0,113,227,.96));
-    box-shadow:inset 0 1.5px 1px rgba(255,255,255,.68),0 8px 20px -4px rgba(0,122,255,.45);
-    color:#fff; font-size:13.5px; font-weight:600; cursor:pointer;
+    padding:10px 18px; border:0; border-radius:0;
+    background:linear-gradient(120deg,#ff4fa6,#9a5cff); color:#fff; font-size:13.5px; font-weight:640; cursor:pointer;
+    clip-path:polygon(0 0,calc(100% - 9px) 0,100% 9px,100% 100%,9px 100%,0 calc(100% - 9px));
   }
-  button.sec { background:rgba(255,255,255,.10); border-color:rgba(255,255,255,.18); box-shadow:inset 0 1px .5px rgba(255,255,255,.25); color:#e2e8f0; }
+  button:hover { filter:brightness(1.12); }
+  button.sec { background:#151022; border:1px solid #33294b; border-radius:7px; clip-path:none; color:#cbc2e2; }
   .actions { display:flex; gap:8px; align-items:center; justify-content:space-between; }
-  .err { min-height:18px; margin-top:10px; font-size:12px; color:#ff8f84; }
-  code { background:rgba(0,0,0,.35); padding:2px 7px; border-radius:7px; font-size:12px; }
+  .err { min-height:18px; margin-top:10px; font-size:12px; color:#ff5577; }
+  code { background:#151022; border:1px solid #2b2242; padding:1px 6px; border-radius:5px; font-size:12px; color:#7fe9ff; }
 </style>
 </head>
 <body>
 <form class="card" id="loginForm">
-  <div class="head"><img src="/author-avatar.jpg" alt="陆嘉静"><div><h1>AGY哈基米控制台</h1><div class="sub">By Bilibili 陆嘉静 · Liquid Glass</div></div></div>
+  <div class="head"><img src="/author-avatar.jpg" alt="陆嘉静"><div><h1>AGY哈基米控制台</h1><div class="sub">By Bilibili 陆嘉静 · Hack Console</div></div></div>
   <p>请输入访问令牌进入控制台（保存在 <code>state/console-token</code> 或 <code>config.json</code>）。</p>
   <div class="field">
     <input id="tok" type="password" placeholder="粘贴控制台访问令牌…" autocomplete="off" autofocus required>
