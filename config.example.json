@@ -207,6 +207,8 @@
     },
     "sticker": {
       "enabled": true,
+      "searchPreviews": true,
+      "learnOnView": true,
       "syncTtlMs": 60000,
       "maxListCount": 250,
       "includeInPrompt": true,

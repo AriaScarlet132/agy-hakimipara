@@ -24,7 +24,10 @@ import { looksLikeUnfinished, isSendToolName, shouldFallbackPrivateV2Reply } fro
 import { createReplyDecider, eligible, evidence, MODES as REPLY_DECIDER_MODES, OpenAIDecisions, ordinaryMessage } from './reply-decider.js';
 import { compactModelMessage, describeAge, sanitizeUntrustedText } from './qq-model-view.js';
 import { safeFetchBuffer, looksLikeImageBuffer } from './safe-fetch.js';
-import { normalizeImageForModel } from './media-normalize.js';
+import { normalizeImageForModel, sniffImage } from './media-normalize.js';
+import { StickerState, explicitSticker, stickerHash, ownerStickerCommand } from './sticker-state.js';
+import { StickerVectors } from './sticker-vectors.js';
+import { stickerDocument } from './sticker-ranking.js';
 import { AUDIO_EXTS, cleanupTemp, describeAudio, formatBytes, formatDuration, inspectAudio, listAudioFiles, parseTargetKey, processAudioVolume, resolveAudioProcessing, resolveAudioSource, safeJoinLibrary } from './send-voice-lib.js';
 import { hardenDir, manualDirCommand } from './state-acl.mjs';
 import { extractForwardIds, forwardIdFromData, sanitizeForwardId, formatForwardResponse } from './forward.js';
@@ -54,6 +57,7 @@ import {
   findSticker,
   stickerForScope,
   formatStickerList,
+  uniqueStickers,
   buildStickerContext,
   buildStickerStrategyHint,
   applyStickerNote,
@@ -894,6 +898,8 @@ function loadConfig() {
       },
       sticker: {
         enabled: true,             // 表情包体系总开关
+        searchPreviews: true,
+        learnOnView: true,
         syncTtlMs: 60000,          // QQ 收藏表情刷新缓存 TTL（毫秒）
         maxListCount: 100,         // qq_list_stickers 单次最大返回数
         includeInPrompt: true,     // 是否在 qq_get_prompt / 唤醒提示里附带表情摘要与策略
@@ -1004,6 +1010,8 @@ function loadConfig() {
   // socialV2.sticker.collect 也需要深度合并，避免旧配置缺失 collect 子项时丢默认值。
   cfg.socialV2.sticker = {
     enabled: true,
+    searchPreviews: true,
+    learnOnView: true,
     syncTtlMs: 60000,
     maxListCount: 100,
     includeInPrompt: true,
@@ -1439,6 +1447,7 @@ function extractMediaFromSegments(segments) {
     if (seg.type === 'image') {
       media.push({
         kind: 'image',
+        ...(d.is_sticker === true ? { isSticker: true } : {}),
         file: String(d.file ?? ''),
         url: String(d.url ?? ''),
         // 线上段落字段是 snake_case 的 `sub_type`（OneBot 网关 运行时源码里就这么发）；
@@ -1591,6 +1600,26 @@ async function main() {
   const USER_STICKERS_DIR = path.join(ROOT, 'assets', 'stickers');
   const LOCAL_STICKER_EXT_RE = /\.(png|jpe?g|gif|webp)$/i;
   const LOCAL_STICKERS_MAX = 2000;
+  const localStickerHashes = new Map();
+  let stickerState, stickerVectors;
+  try {
+    stickerState = new StickerState(path.join(STATE_DIR, 'sticker-engine.db'));
+    stickerVectors = new StickerVectors(stickerState.db, () => readConfigObject(path.join(ROOT, 'config.json')).bearEmbedding);
+  } catch (error) {
+    stickerState = null;
+    log('表情状态库不可用，已暂停表情功能以保护停用记录:', error?.message);
+  }
+
+  function localStickerHash(full) {
+    const stat = fs.statSync(full);
+    if (stat.size > 20 * 1024 * 1024) return null;
+    const stamp = [stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+    const cached = localStickerHashes.get(full);
+    if (cached?.stamp === stamp) return cached.sha;
+    const sha = stickerHash(fs.readFileSync(full));
+    localStickerHashes.set(full, { stamp, sha });
+    return sha;
+  }
 
   function parseLocalStickerMeta(relPosix, packMeta = null) {
     const parts = relPosix.split('/');
@@ -1678,8 +1707,11 @@ async function main() {
           const packDir = rel.includes('/') ? rel.split('/')[0] : '';
           const meta = parseLocalStickerMeta(rel, getPackMeta(packDir));
           if (packDir === 'bear-emoji' && !/^(group|private):[1-9]\d{4,19}$/.test(meta.assetScope || '')) continue;
+          let sha256;
+          try { sha256 = localStickerHash(full); } catch { continue; }
+          if (!sha256) continue;
           const entry = normalizeStickerEntry({
-            id,
+            id, sha256,
             resId: id,
             url: `local://${rel}`,
             desc: meta.desc,
@@ -1751,7 +1783,8 @@ async function main() {
           throw new Error('拒绝访问本地表情目录之外的路径');
         }
         if (fs.existsSync(cand)) {
-          resolved = cand;
+          resolved = fs.realpathSync(cand);
+          if (!resolved.startsWith(fs.realpathSync(rootDir) + path.sep)) throw new Error('表情路径越界');
           break;
         }
       }
@@ -1775,7 +1808,7 @@ async function main() {
   let lastForcedAgentStickerSync = 0; // AI 强制刷新表情库的最小间隔保护
 
   function stickerEnabled() {
-    return cfg.socialV2?.sticker?.enabled !== false;
+    return !!stickerState && cfg.socialV2?.sticker?.enabled !== false;
   }
 
   function saveStickerStoreSafe() {
@@ -1843,25 +1876,100 @@ async function main() {
     }
   }
 
-  // 返回给 AI 的表情列表（带本地认知）。
-  async function listStickersForV2(query = '', count = 48, force = false) {
-    const synced = await syncStickerLibrary(force);
-    const entries = synced?.entries ?? stickerEntries;
-    return formatStickerList(entries, query, count);
+  function visibleStickers(key) {
+    if (!stickerEnabled() || !canonicalV2Key(key)) return [];
+    return stickerState.visible(stickerEntries, key);
   }
 
-  // 取单个表情的图片字节（多模态用）。
-  async function getStickerImageData(stickerId) {
-    const synced = await syncStickerLibrary(false);
-    const entry = findSticker(synced?.entries ?? stickerEntries, stickerId);
+  function recentStickerIds(key, entries) {
+    if (!stickerEnabled() || !canonicalV2Key(key)) return new Set();
+    const recent = stickerState.recent(key).filter(r => Date.now() - r.created < 30 * 60 * 1000);
+    const hashes = new Set(recent.map(r => r.sha));
+    return new Set([...recent.map(r => r.id), ...entries.filter(e => hashes.has(e.sha256)).map(e => e.id)]);
+  }
+
+  function stickerContext(key) {
+    const entries = uniqueStickers(visibleStickers(key));
+    return buildStickerContext(entries, cfg.socialV2?.sticker?.promptMaxStickers ?? 8, key, recentStickerIds(key, entries));
+  }
+
+  async function getStickerImageData(key, stickerId) {
+    await syncStickerLibrary(false);
+    let entry = findSticker(visibleStickers(key), stickerId);
     if (!entry) {
-      // 本地没有时，尝试强制刷新一次再找（收藏可能在会话过程中新增）
-      const forced = await syncStickerLibrary(true);
-      const entry2 = findSticker(forced?.entries ?? stickerEntries, stickerId);
-      if (!entry2) throw new Error(`找不到表情 ${stickerId}，请先用 qq_list_stickers 获取有效 id`);
-      return entry2;
+      await syncStickerLibrary(true);
+      entry = findSticker(visibleStickers(key), stickerId);
     }
     return entry;
+  }
+
+  async function checkedStickerBytes(key, entry) {
+    const bytes = /^em_[0-9a-f]{64}$/.test(entry.id) && entry.source === 'ai'
+      ? stickerState.readLearned(key, entry.id)
+      : (await readStickerImageBuffer(entry)).buffer;
+    const sha = stickerHash(bytes);
+    if (bytes.length > MAX_MEDIA_BYTES || !acceptImageBuffer(bytes, '表情') || !sniffImage(bytes)) {
+      throw new Error('无效或已停用的表情');
+    }
+    if (entry.sha256 && entry.sha256 !== sha) throw new Error('表情已变化，请重新查看');
+    if (!entry.sha256) {
+      const origin = stickerEntries.find(e => e.id === entry.id && e.url === entry.url);
+      if (origin) {
+        origin.sha256 = sha;
+        saveStickerStoreSafe();
+      }
+    }
+    if (stickerState.isRetired(sha)) throw new Error('表情已停用');
+    return bytes;
+  }
+
+  function assertStickerCurrent(key, entry, sha) {
+    const live = visibleStickers(key).find(e => e.id === entry.id);
+    if (!live || live.url !== entry.url || live.sha256 !== sha) throw new Error('表情已变化或不可见');
+  }
+
+  async function previewSticker(key, entry) {
+    const bytes = await checkedStickerBytes(key, entry);
+    const prep = await toModelMedia(bytes, mimeFromBuffer(bytes), '表情预览', { gifFrames: modelMediaLimits.gifFrames ?? 8 });
+    if (!prep.ok) throw new Error(prep.error);
+    assertStickerCurrent(key, entry, stickerHash(bytes));
+    return { id: entry.id, mimeType: prep.mimeType, data: prep.buffer.toString('base64'), note: prep.note || '' };
+  }
+
+  async function searchStickers(key, query, count, withImages) {
+    const before = visibleStickers(key);
+    if (!query) return formatStickerList(before, '', count, key);
+    const initial = new Map(before.map(e => [e.id, e]));
+    const semantic = await stickerVectors.scores(before, query);
+    const recent = recentStickerIds(key, before);
+    // Recheck provenance, identity and note contents after each external wait.
+    // Results from a previous note must never rerank its replacement.
+    const rankCurrent = () => {
+      const entries = visibleStickers(key).filter(e => {
+        const prev = initial.get(e.id);
+        return prev && e.url === prev.url && (!prev.sha256 || prev.sha256 === e.sha256)
+          && stickerDocument(e) === stickerDocument(prev);
+      });
+      return formatStickerList(entries, query, count, key, { semantic, recent });
+    };
+    const list = rankCurrent();
+    if (!withImages || !list.stickers.length) return list;
+    const images = await Promise.all(list.stickers.slice(0, 3).map(async row => {
+      try { return await previewSticker(key, initial.get(row.id)); }
+      catch { return null; } // One broken CDN asset must not discard the other results.
+    }));
+    const result = rankCurrent();
+    result.previews = [];
+    let budget = Math.min(MAX_MEDIA_BYTES, 4 * 1024 * 1024);
+    for (const row of result.stickers.slice(0, 3)) {
+      const image = images.find(item => item?.id === row.id);
+      row.preview = 'unavailable';
+      if (!image || image.data.length * 0.75 > budget) continue;
+      budget -= image.data.length * 0.75;
+      row.preview = 'available';
+      result.previews.push(image);
+    }
+    return result;
   }
 
   // ── 语音发送（把准备好的音频当 QQ 语音条发出） ──────────────────────────────
@@ -2228,12 +2336,11 @@ async function main() {
   // 发送一个收藏表情（按 emoji_id/url/md5 解析，发图片段）。
   async function sendStickerV2(key, stickerRef, options = {}) {
     const assertSendAllowed = captureSendGuard(key, { ai: true, explicitAllow: true });
-    // 发送前强制同步一次，确保“刚新增的表情能立即用、刚删除的表情不会继续发”。
-    const synced = await syncStickerLibrary(true);
-    const entry = stickerForScope(findSticker(synced?.entries ?? stickerEntries, stickerRef), key);
-    if (!entry) throw new Error(`找不到表情 ${stickerRef}，请先用 qq_list_stickers 获取有效 id`);
-    const url = entry.url;
-    if (!url) throw new Error(`表情 ${entry.id} 没有可发送的图片地址`);
+    const st = getSocialV2State(key);
+    const trigger = [st.lastUnreadSeq || 0, st.lastIncomingAt || 0].join(':');
+    await syncStickerLibrary(true);
+    const entry = findSticker(visibleStickers(key), stickerRef);
+    if (!entry) throw new Error('当前会话没有该表情或已停用');
     const [kind, id] = key.split(':');
     const segments = [];
     const replyToMessageId = options.replyToMessageId;
@@ -2250,39 +2357,27 @@ async function main() {
       if (!/^\d+$/.test(at)) throw new Error('atUserId 必须是正整数 QQ 号，且不能为 all');
       segments.push({ type: 'at', data: { qq: at } });
     }
-    // 本地表情包从受限目录读取并做路径穿越校验；远程 URL 走带 DNS 固定和大小限制的下载。
-    let image;
-    try {
-      image = await readStickerImageBuffer(entry);
-    } catch (error) {
-      throw new Error(`表情 ${entry.id} 的图片读取失败：${error?.message ?? error}`);
-    }
-    segments.push({ type: 'image', data: { file: 'base64://' + image.buffer.toString('base64') } });
+    const bytes = await checkedStickerBytes(key, entry);
+    const sha = stickerHash(bytes);
+    segments.push({ type: 'image', data: { file: 'base64://' + bytes.toString('base64') } });
     const action = kind === 'private' ? 'send_private_msg' : 'send_group_msg';
     const params = kind === 'private' ? { user_id: Number(id), message: segments } : { group_id: Number(id), message: segments };
-    let sendResolve;
-    let sendReject;
-    const sendResult = new Promise((resolve, reject) => {
-      sendResolve = resolve;
-      sendReject = reject;
+    const pending = sendChainFor(key).then(async () => {
+      await sleep(randInt(800, 2000));
+      assertSendAllowed();
+      if (!v2ToolEnabled('sendSticker') || !options.authorized()) throw new Error('表情发送权限已变化');
+      assertStickerCurrent(key, entry, sha);
+      return stickerState.deliver(key, trigger, entry.id, bytes,
+        () => bot.request(action, params, { timeoutMs: 20000, noReplay: true }));
     });
-    let sendChain = sendChainFor(key).then(async () => {
-      try {
-        await sleep(randInt(800, 2000));
-        assertSendAllowed();
-        const data = await bot.call(action, params, { timeoutMs: 20000 });
-        sendResolve(data);
-      } catch (error) {
-        sendReject(error);
-      }
-    });
-    rememberSendChain(key, sendChain);
-    const data = await sendResult;
-    // 更新本地使用统计
-    const updated = markStickerUsed(stickerEntries, entry.id, 'sticker');
-    stickerEntries = updated.entries;
-    saveStickerStoreSafe();
-    return { entry: stickerForScope(updated.entry, key), messageId: data?.message_id ?? null };
+    rememberSendChain(key, pending.catch(() => {}));
+    const data = await pending;
+    if (entry.source !== 'ai' || !entry.id.startsWith('em_')) {
+      stickerEntries = markStickerUsed(stickerEntries, entry.id, 'sticker').entries;
+      saveStickerStoreSafe();
+    }
+    const updated = visibleStickers(key).find(e => e.id === entry.id);
+    return { entry: updated, messageId: data.message_id };
   }
 
   // 发送「她自己」的形象图（被要自拍时用）。走与表情相同的 base64 图片段，
@@ -2458,18 +2553,16 @@ async function main() {
   }
 
   // 更新本地 AI 认知（含义/标签/用法）。
-  function applyStickerNoteV2(stickerId, note, tags, usage, currentKey = '') {
-    if (currentKey && !stickerForScope(findSticker(stickerEntries, stickerId), currentKey)) return null;
+  function applyStickerNoteV2(stickerId, note, tags, usage, currentKey = '', ocr) {
     const patch = {};
     if (note !== undefined && note !== null) patch.note = String(note);
     if (tags !== undefined && tags !== null) patch.tags = Array.isArray(tags) ? tags.map(String) : String(tags).split(/[,，\s]+/);
     if (usage !== undefined && usage !== null) patch.usage = String(usage);
-    // 备注归属到写它的那个会话：备注内容常带群号/人名/话题，不该出现在别的会话的提示词里。
-    // 控制台（无会话上下文）写下的备注保持全局。
     if (currentKey) {
-      const scope = canonicalV2Key(currentKey);
-      // key 不合法时保持原归属；退回 'global' 等于把私有备注广播给所有会话（fail-open）。
-      if (scope) patch.noteScope = scope;
+      const entry = findSticker(visibleStickers(currentKey), stickerId);
+      if (!entry) return null;
+      stickerState.annotate(currentKey, entry, { ...patch, ocr });
+      return visibleStickers(currentKey).find(e => e.id === entry.id);
     }
     const updated = applyStickerNote(stickerEntries, stickerId, patch);
     if (!updated.entry) return null;
@@ -2479,13 +2572,13 @@ async function main() {
   }
 
   // 修改 QQ 账号里的收藏表情备注（modify_custom_face），并同步本地 desc。
-  async function setStickerRemarkV2(stickerId, remark) {
-    const synced = await syncStickerLibrary(false);
-    const entry = findSticker(synced?.entries ?? stickerEntries, stickerId);
+  async function setStickerRemarkV2(stickerId, remark, key = '') {
+    await syncStickerLibrary(false);
+    const entry = findSticker(key ? visibleStickers(key) : stickerEntries, stickerId);
     if (!entry) throw new Error(`找不到表情 ${stickerId}，请先用 qq_list_stickers 获取有效 id`);
-    if (entry.assetScope) throw new Error('归档表情使用本地备注，不能修改网关收藏');
+    if (entry.assetScope || entry.source !== 'qq' || entry.id.startsWith('local:')) throw new Error('本地表情不能修改网关收藏');
     const cleanRemark = String(remark ?? '').trim().slice(0, 50);
-    const response = await bot.request('modify_custom_face', { emoji_id: entry.id, desc: cleanRemark });
+    const response = await bot.request('modify_custom_face', { emoji_id: entry.id, desc: cleanRemark }, { noReplay: true });
     if (!response || response.status !== 'ok' || response.retcode !== 0) {
       throw new Error(`modify_custom_face 失败: ${response?.wording || response?.retcode || 'unknown'}`);
     }
@@ -2511,7 +2604,7 @@ async function main() {
     if (!mediaList.length) throw new Error('这条消息没有可收藏的图片/表情');
     const media = mediaList[0];
     let file = '';
-    if (media?.kind === 'image') {
+    if (media?.kind === 'image' || media?.kind === 'sticker') {
       // 优先取图片字节转 base64，避免 OneBot 网关 直接下载聊天图片 URL 失败（带签名/防盗链）。
       // 严禁把消息里的原始 media.url / media.file 直接交给 OneBot 去下载：那会绕过 SSRF/本地文件防护。
       const img = await fetchOneBotImage(media);
@@ -2525,8 +2618,12 @@ async function main() {
       if (face?.buffer) file = 'base64://' + face.buffer.toString('base64');
     }
     if (!file) throw new Error('无法获取该表情的图片源');
+    if (found.recalled || !st.recentMessages.includes(found) || media.quoted) throw new Error('图片来源已不可用');
     assertSendAllowed();
-    const addRes = await bot.request('add_custom_face', { file });
+    if (stickerState.isRetired(stickerHash(Buffer.from(file.slice('base64://'.length), 'base64')))) {
+      throw new Error('表情已停用，无法重新收藏');
+    }
+    const addRes = await bot.request('add_custom_face', { file }, { noReplay: true });
     if (!addRes || addRes.status !== 'ok' || addRes.retcode !== 0) {
       throw new Error(`add_custom_face 失败: ${addRes?.wording || addRes?.retcode || 'unknown'}`);
     }
@@ -2536,7 +2633,7 @@ async function main() {
     const cleanRemark = String(remark ?? '').trim().slice(0, maxRemarkChars);
     if (cleanRemark) {
       assertSendAllowed();
-      const modRes = await bot.request('modify_custom_face', { emoji_id: emojiId, desc: cleanRemark });
+      const modRes = await bot.request('modify_custom_face', { emoji_id: emojiId, desc: cleanRemark }, { noReplay: true });
       if (!modRes || modRes.status !== 'ok' || modRes.retcode !== 0) {
         log(`[sticker] 收藏成功但备注失败 ${emojiId}: ${modRes?.wording || modRes?.retcode || 'unknown'}`);
       }
@@ -4631,8 +4728,8 @@ async function main() {
       try {
         // 空 agent token 一律拒绝，防止 MCP 传入空字符串时被当作“管理端/无 token”绕过校验
         const closedAgentScopedTool = currentMode === 'closed-agent' && [
-          '/api/socialV2/sticker-list', '/api/socialV2/sticker-image', '/api/socialV2/send-message',
-          '/api/socialV2/send-sticker', '/api/socialV2/self-image',
+          '/api/images/message', '/api/socialV2/sticker-list', '/api/socialV2/sticker-image', '/api/socialV2/send-message',
+          '/api/socialV2/send-sticker', '/api/socialV2/sticker-note', '/api/socialV2/self-image',
           '/api/socialV2/send-self-image',
           '/api/socialV2/shared-memory', '/api/socialV2/shared-memory-add',
         ].includes(url.pathname);
@@ -6647,6 +6744,8 @@ async function main() {
           if (body.sticker && typeof body.sticker === 'object') {
             merged.sticker = { ...(current.sticker ?? {}), ...body.sticker };
             if (merged.sticker.enabled !== undefined) merged.sticker.enabled = merged.sticker.enabled === true;
+            if (merged.sticker.learnOnView !== undefined) merged.sticker.learnOnView = merged.sticker.learnOnView === true;
+            if (merged.sticker.searchPreviews !== undefined) merged.sticker.searchPreviews = merged.sticker.searchPreviews === true;
             for (const k of ['syncTtlMs', 'maxListCount', 'promptMaxStickers']) {
               if (merged.sticker[k] !== undefined) {
                 const n = Number(merged.sticker[k]);
@@ -6902,9 +7001,9 @@ async function main() {
               block: buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8, key)
             },
             stickers: {
-              enabled: cfg.socialV2?.sticker?.enabled !== false,
-              total: stickerEntries.length,
-              context: cfg.socialV2?.sticker?.includeInPrompt !== false ? buildStickerContext(stickerEntries, cfg.socialV2?.sticker?.promptMaxStickers ?? 8, key) : '',
+              enabled: stickerEnabled(),
+              total: uniqueStickers(visibleStickers(key)).length,
+              context: cfg.socialV2?.sticker?.includeInPrompt !== false ? stickerContext(key) : '',
               strategy: cfg.socialV2?.sticker?.includeInPrompt !== false ? buildStickerStrategyHint() : ''
             },
             // 语音库摘要：让 AI 一开始就知道有哪些语音可发（真发之前用 qq_list_voices 看详情）。
@@ -7656,34 +7755,16 @@ async function main() {
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2ToolEnabled('getStickerImage')) { sendJson({ ok: false, error: '工具未启用：qq_get_sticker_image' }, 403); return; }
           try {
-            const entry = stickerForScope(await getStickerImageData(stickerId), key);
+            const entry = await getStickerImageData(key, stickerId);
             if (!entry) { sendJson({ ok: false, error: '该表情不在当前会话范围内' }, 403); return; }
-            const fetched = await readStickerImageBuffer(entry);
-            const dims = getImageDimensions(fetched.buffer);
-            if (dims && dims.width * dims.height > MAX_MEDIA_PIXELS) {
-              sendJson({ ok: false, error: `表情图片像素超限（${dims.width}x${dims.height}），已拒绝` }, 400);
-              return;
+            const { mimeType, data, note } = await previewSticker(key, entry);
+            if (req.headers['x-agent-token'] && (!agentTokenOk(key, req.headers['x-agent-token'])
+                || !v2SessionAllowed(key) || !v2ToolEnabled('getStickerImage'))) {
+              sendJson({ ok: false, error: '表情读取权限已变化' }, 403); return;
             }
-            const mimeType = mimeFromBuffer(fetched.buffer) || mimeFromUrl(entry.url);
-            const prep = await toModelMedia(fetched.buffer, mimeType, `收藏表情 ${entry.id}`);
-            if (!prep.ok) {
-              sendJson({ ok: false, error: `表情图片无法提供给模型：${prep.error}` }, 413);
-              return;
-            }
-            sendJson({
-              ok: true,
-              key,
-              sticker: {
-                id: entry.id,
-                desc: entry.desc || '',
-                localNote: entry.localNote || '',
-                tags: entry.tags || [],
-                url: entry.url,
-                md5: entry.md5
-              },
-              image: { mimeType: prep.mimeType, data: prep.buffer.toString('base64') },
-              ...(prep.note ? { note: prep.note } : {})
-            });
+            const { id, desc, localNote, tags, url: sourceUrl, md5 } = entry;
+            sendJson({ ok: true, key, sticker: { id, desc, localNote, tags, url: sourceUrl, md5 },
+              image: { mimeType, data }, ...(note ? { note } : {}) });
           } catch (error) {
             sendJson({ ok: false, error: `获取表情图片失败：${error?.message ?? error}` }, 500);
           }
@@ -7854,7 +7935,7 @@ async function main() {
           const note = body.note !== undefined && body.note !== null ? String(body.note).trim().slice(0, 200) : undefined;
           const tags = body.tags !== undefined && body.tags !== null ? (Array.isArray(body.tags) ? body.tags.map(String).map((s) => s.trim()).filter(Boolean).slice(0, 20) : []) : undefined;
           const usage = body.usage !== undefined && body.usage !== null ? String(body.usage).trim().slice(0, 200) : undefined;
-          const entry = applyStickerNoteV2(stickerId, note, tags, usage, key);
+          const entry = applyStickerNoteV2(stickerId, note, tags, usage, key, body.ocr);
           if (!entry) { sendJson({ ok: false, error: `找不到表情 ${stickerId}` }, 404); return; }
           log(`[sticker] 更新表情本地认知 ${key}: ${entry.id}`);
           sendJson({ ok: true, key, sticker: stickerForScope(entry, key) });
@@ -7870,7 +7951,7 @@ async function main() {
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2ToolEnabled('setStickerRemark')) { sendJson({ ok: false, error: '工具未启用：qq_set_sticker_remark' }, 403); return; }
           try {
-            const entry = await setStickerRemarkV2(stickerId, String(body.remark ?? ''));
+            const entry = await setStickerRemarkV2(stickerId, String(body.remark ?? ''), key);
             log(`[sticker] 修改 QQ 收藏表情备注 ${key}: ${entry.id} -> ${entry.desc}`);
             sendJson({ ok: true, key, sticker: stickerForScope(entry, key) });
           } catch (error) {
@@ -8118,6 +8199,7 @@ async function main() {
             st.sendTimes.push(now);
             if (st.sendTimes.length > 500) st.sendTimes = st.sendTimes.slice(-500);
             const sent = await sendStickerV2(key, stickerId, {
+              authorized: () => agentTokenOk(key, req.headers['x-agent-token']) && v2SessionAllowed(key),
               replyToMessageId: actualReplyToMessageId,
               atUserId
             });
@@ -8152,7 +8234,7 @@ async function main() {
             scheduleReplyCheckV2(key);
             log(`[sticker] 工具发送表情 ${key}: ${sent.entry?.id || stickerId}`);
             appendActivity(`${key} [sticker] 工具发送表情：${label}`);
-            sendJson({ ok: true, key, sticker: sent.entry, sent: 1, failed: 0, quoted: quotedInfo });
+            sendJson({ ok: true, key, sticker: sent.entry, messageId: sent.messageId, sent: 1, failed: 0, quoted: quotedInfo });
           } catch (error) {
             const st = getSocialV2State(key);
             const idx = st.sendTimes.indexOf(now);
@@ -8257,53 +8339,39 @@ async function main() {
           return;
         }
 
-        if (req.method === 'GET' && url.pathname === '/api/socialV2/sticker-list') {
+        if (['GET', 'POST'].includes(req.method) && url.pathname === '/api/socialV2/sticker-list') {
           if (!stickerEnabled()) { sendJson({ ok: false, error: '表情包体系已关闭' }, 403); return; }
-          const key = String(url.searchParams.get('key') ?? '').trim();
-          const query = String(url.searchParams.get('query') ?? '').trim();
-          const maxCount = Math.max(1, Number(cfg.socialV2?.sticker?.maxListCount) || 250);
-          const count = Math.min(500, Math.max(1, Math.min(Number(url.searchParams.get('count')) || 120, maxCount)));
-          // GET 上**不再支持** refresh：强制同步是有副作用的写操作（拉 OneBot 收藏表情并落盘），
-          // 挂在 GET 上会绕开「非 GET 必须 application/json + 同源 Origin」的 CSRF 防护。
-          // 需要强制同步时请用同一路径的 POST，或控制台的 POST /api/stickers/sync。
-          const force = false;
-          if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
-          if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('listStickers')) { sendJson({ ok: false, error: '工具未启用：qq_list_stickers' }, 403); return; }
-          try {
-            const synced = await syncStickerLibrary(force);
-            const list = formatStickerList(synced?.entries ?? stickerEntries, query, count, key);
-            sendJson({ ok: true, key, ...list, syncedAt: synced?.syncedAt ?? stickerSyncedAt, fromCache: synced?.fromCache ?? false });
-          } catch (error) {
-            sendJson({ ok: false, error: `获取表情列表失败：${error?.message ?? error}` }, 500);
-          }
-          return;
-        }
-        if (req.method === 'POST' && url.pathname === '/api/socialV2/sticker-list') {
-          if (!stickerEnabled()) { sendJson({ ok: false, error: '表情包体系已关闭' }, 403); return; }
-          const body = await readBody();
-          const key = String(body.key ?? '').trim();
-          const query = String(body.query ?? '').trim();
+          const post = req.method === 'POST';
+          const body = post ? await readBody() : Object.fromEntries(url.searchParams);
+          const key = canonicalV2Key(body.key);
+          if (!key) { sendJson({ ok: false, error: '无效的会话 key' }, 400); return; }
+          const query = String(body.query ?? '').trim().slice(0, 512);
           const maxCount = Math.max(1, Number(cfg.socialV2?.sticker?.maxListCount) || 250);
           const count = Math.min(500, Math.max(1, Math.min(Number(body.count) || 120, maxCount)));
-          let force = body.refresh === true;
-          if (!key) { sendJson({ ok: false, error: 'key 不能为空' }, 400); return; }
-          if (req.headers['x-agent-token'] && !agentTokenOk(key, req.headers['x-agent-token'])) { sendJson({ ok: false, error: 'agent token 无效' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
-          if (req.headers['x-agent-token'] && !v2ToolEnabled('listStickers')) { sendJson({ ok: false, error: '工具未启用：qq_list_stickers' }, 403); return; }
-          // AI 强制刷新加最小间隔，避免反复调用 OneBot 表情接口造成限频/负载。
-          if (req.headers['x-agent-token'] && force) {
+          const agent = req.headers['x-agent-token'];
+          const canList = () => stickerEnabled() && (!agent || (agentTokenOk(key, agent)
+            && v2SessionAllowed(key) && v2ToolEnabled('listStickers') && (currentMode === 'closed-agent'
+              || (currentMode === 'reserved2' && !socialV2.paused && cfg.socialV2.enabled !== false))));
+          const canPreview = () => post && !!agent && cfg.socialV2.sticker.searchPreviews !== false && v2ToolEnabled('getStickerImage');
+          if (!canList()) { sendJson({ ok: false, error: '当前会话无权查看表情列表' }, 403); return; }
+          // Keep forced gateway refresh a rate-limited POST-only operation.
+          let force = post && body.refresh === true;
+          if (agent && force) {
             const now = Date.now();
             if (now - lastForcedAgentStickerSync < 10000) force = false;
             else lastForcedAgentStickerSync = now;
           }
           try {
             const synced = await syncStickerLibrary(force);
-            const list = formatStickerList(synced?.entries ?? stickerEntries, query, count, key);
+            if (!canList()) { sendJson({ ok: false, error: '表情访问权限已变化' }, 403); return; }
+            const withImages = canPreview();
+            const list = await searchStickers(key, query, count, withImages);
+            if (!canList() || (withImages && !canPreview())) {
+              sendJson({ ok: false, error: '表情访问权限已变化' }, 403); return;
+            }
             sendJson({ ok: true, key, ...list, syncedAt: synced?.syncedAt ?? stickerSyncedAt, fromCache: synced?.fromCache ?? false });
           } catch (error) {
-            sendJson({ ok: false, error: `获取表情列表失败：${error?.message ?? error}` }, 500);
+            sendJson({ ok: false, error: '获取表情列表失败：' + error.message }, 500);
           }
           return;
         }
@@ -8315,7 +8383,9 @@ async function main() {
           // GET 不再触发强制同步（写副作用不能挂在读接口上）：请用 POST /api/stickers/sync。
           try {
             const synced = await syncStickerLibrary(false);
-            const list = formatStickerList(synced?.entries ?? stickerEntries, query, count);
+            const available = stickerEntries.filter(e => stickerState && !stickerState.isRetired(e.sha256));
+            const exact = formatStickerList(available, query, count, '', { exactOnly: true });
+            const list = exact.matched || !query ? exact : formatStickerList(available, query, count);
             sendJson({ ok: true, ...list, syncedAt: synced?.syncedAt ?? stickerSyncedAt, fromCache: synced?.fromCache ?? false, writable: stickerStoreWritable });
           } catch (error) {
             sendJson({ ok: false, error: `获取表情失败：${error?.message ?? error}` }, 500);
@@ -9255,7 +9325,7 @@ async function main() {
           return;
         }
         // ── 图片/表情查询端点（MCP qq_get_message_images 走这里） ────────────
-        if (req.method === 'GET' && url.pathname === '/api/images/message') {
+        if (['GET', 'POST'].includes(req.method) && url.pathname === '/api/images/message') {
           const key = String(url.searchParams.get('key') ?? '').trim();
           const messageId = String(url.searchParams.get('messageId') ?? '').trim();
           const agentToken = String(req.headers['x-agent-token'] ?? '').trim();
@@ -9280,6 +9350,7 @@ async function main() {
             sendJson({ ok: false, error: '当前模式不允许读取该会话' }, 403);
             return;
           }
+          if (agentToken && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '当前会话不可用' }, 403); return; }
           if (agentToken && !v2ToolEnabled('getImages')) {
             sendJson({ ok: false, error: '工具未启用：qq_get_message_images' }, 403);
             return;
@@ -9294,7 +9365,29 @@ async function main() {
             return;
           }
           try {
-            const images = await fetchMediaData(media);
+            // Only a deliberate model view can teach the local library. GET,
+            // forwarded media, quoted images and normal photos remain read-only.
+            const st = socialV2.conversations.get(canonicalV2Key(key));
+            const source = [...(st?.recentMessages || []), ...(st?.unread || [])].find(m => m.media === media);
+            const canRead = () => v2ToolEnabled('getImages') && modeAllowed(key, kind, id, cfg, currentMode)
+              && (agentToken ? agentTokenOk(key, agentToken) : currentMode === 'closed-agent')
+              && (currentMode === 'closed-agent' || (currentMode === 'reserved2' && !socialV2.paused && cfg.socialV2?.enabled !== false))
+              && findMessageMedia(key, messageId) === media;
+            const viewed = [];
+            const images = await fetchMediaData(media, (item, bytes, output) => {
+              if (item.directSticker) viewed.push({ item, bytes, output });
+            });
+            if (!canRead()) { sendJson({ ok: false, error: '图片来源或会话已变化' }, 403); return; }
+            if (req.method === 'POST' && req.headers['x-agent-call'] && source?.messageId && source.userId
+                && !source.isSelf && !source.recalled && stickerEnabled() && stickerStoreWritable
+                && cfg.socialV2.sticker.learnOnView !== false && v2ToolEnabled('stickerNote')) {
+              for (const { item, bytes, output } of viewed) {
+                try {
+                  const learned = stickerState.learn(key, source.messageId, item, bytes);
+                  if (learned) output.stickerId = learned;
+                } catch (error) { log('本地表情记录失败:', error?.message); }
+              }
+            }
             sendJson({ ok: true, messageId, media, images });
           } catch (error) {
             log(`图片查询失败 ${key} ${messageId}: ${error?.message ?? error}`);
@@ -10672,8 +10765,8 @@ async function main() {
    *          ok=false 表示"压不到可用体积"——调用方必须把它变成一句可读的失败原因，
    *          绝不发注定被 DSH 丢掉的字节（那样模型只会看到看不懂的英文错误）。
    */
-  async function toModelMedia(buffer, mimeType, label = '图片') {
-    const out = await normalizeImageForModel(buffer, mimeType, { ...modelMediaLimits, label });
+  async function toModelMedia(buffer, mimeType, label = '图片', options = {}) {
+    const out = await normalizeImageForModel(buffer, mimeType, { ...modelMediaLimits, ...options, label });
     if (!out.ok) {
       log(`[media] ${label} 不提供：${out.error}`);
       return out;
@@ -10897,7 +10990,7 @@ async function main() {
     return parts;
   }
 
-  async function fetchMediaData(mediaList) {
+  async function fetchMediaData(mediaList, onViewed) {
     const out = [];
     let index = 0;
     let totalBytes = 0;
@@ -10950,12 +11043,14 @@ async function main() {
             continue;
           }
           totalBytes += prep.buffer.length;
-          out.push({
+          const output = {
             ...base,
             mimeType: prep.mimeType,
             data: prep.buffer.toString('base64'),
             text: prep.note ? `（${prep.note}）` : ''
-          });
+          };
+          out.push(output);
+          onViewed?.(media, img.buffer, output);
         } else if (prep && !prep.ok) {
           out.push({ ...base, text: `（${noun}获取失败：${prep.error}）` });
         } else {
@@ -13167,6 +13262,9 @@ async function main() {
       if (m?.emojiId) item.emojiId = String(m.emojiId);
       if (m?.summary) item.summary = sanitizeMediaSummary(m.summary);
       if (m?.subType) item.subType = String(m.subType);
+      if (m?.isSticker) item.isSticker = true;
+      if (m?.directSticker) item.directSticker = true;
+      if (m?.quoted) item.quoted = true;
       return item;
     }).filter((m) => (m.kind === 'face' ? !!m.faceId : !!(m.file || m.url || m.emojiId))) : [];
     const safeForwardIds = rememberSeenForwardIds(key, forwardIds);
@@ -13686,8 +13784,8 @@ async function main() {
     const participationLine = participationText ? `${participationText}\n\n` : '';
     const antiAiLine = '【反AI味】你不是客服：不用有求必应，可以装傻、已读乱回、拒绝推荐；少用“一绝/真管用/保证/绝对”这类词。\n\n';
     const stickerCfg = cfg.socialV2?.sticker ?? {};
-    const stickerLine = stickerCfg.enabled !== false && stickerCfg.includeInPrompt !== false
-      ? `${buildStickerStrategyHint()}\n${buildStickerContext(stickerEntries, stickerCfg.promptMaxStickers ?? 8, key)}\n\n`
+    const stickerLine = stickerEnabled() && stickerCfg.includeInPrompt !== false
+      ? `${buildStickerStrategyHint()}\n${stickerContext(key)}\n\n`
       : '';
     const imageGenLine = (v2ToolEnabled('codexGenerateImage') && resolveCodexBinary())
       ? '【AI 画图与改图】当有人让你用 Codex / GPT 画图、生图，或参考群内某张图改图/二创时，直接调用 qq_codex_generate_image(key, prompt, token, referenceMessageIds?, shape?, replyToMessageId?) 即可一步生成并发出（无需再调 qq_send_generated_image）；普通生图也可用 image-generator 子代理配合 qq_send_generated_image。\n\n'
@@ -14339,7 +14437,9 @@ async function main() {
     // plainContent 只保留当前消息自己的文字，用于命令/指向性判断，避免被引用原文干扰。
     const textContent = await segmentsToText(event.message ?? [], { resolveAtName, resolveReply });
     const plainContent = await segmentsToText(event.message ?? [], { resolveAtName, includeReply: false });
-    const mediaList = [...extractMediaFromSegments(event.message ?? []), ...quotedMediaList].slice(0, MAX_MEDIA_COUNT);
+    const directMedia = extractMediaFromSegments(event.message ?? [])
+      .map(item => explicitSticker(item) ? { ...item, directSticker: true } : item);
+    const mediaList = [...directMedia, ...quotedMediaList.map(item => ({ ...item, quoted: true }))].slice(0, MAX_MEDIA_COUNT);
     const messageRef = String(event.message_id ?? event.msg_id ?? event.message_seq ?? '');
     const seqRef = event.message_seq != null ? String(event.message_seq) : '';
     const refsToStore = [...new Set([messageRef, seqRef].filter(Boolean))];
@@ -14364,6 +14464,20 @@ async function main() {
     if (!plainContent && !quoteTargetIsSelf) return;
     const isOwner = String(event.user_id) === String(cfg.ownerQQ ?? '');
     const roleState = readRoleState();
+    const command = stickerEnabled() && ownerStickerCommand(event, cfg.ownerQQ);
+    if (command) {
+      const target = command.reply;
+      if (command.recent) {
+        const sent = stickerState.recent(key, 5);
+        const labels = sent.map(row => row.message + (stickerState.isRetired(row.sha) ? '（已停用）' : ''));
+        await sendToQQ(key, labels.length ? '最近发送的表情消息 ID：' + labels.join('、') : '本会话暂无已确认的表情记录。');
+      } else {
+        const result = stickerState.retireSent(key, event.user_id, messageRef, target);
+        await sendToQQ(key, result === 'missing' ? '没有找到对应的已发送表情。'
+          : result === 'removed' ? '已在所有会话停用这张表情。' : '这张表情已经停用了。');
+      }
+      return;
+    }
 
     // 若该会话有挂起的提问/审批，先当作回答处理（用当前消息自己的文字，不含引用原文）。
     //
@@ -14758,6 +14872,12 @@ async function main() {
     const canonical = canonicalV2Key(key);
     const messageId = event?.message_id != null ? String(event.message_id) : '';
     if (!canonical || !messageId) return false;
+    // The source may already be outside both in-memory message windows.
+    try { stickerState?.recall(canonical, messageId); }
+    catch (error) {
+      stickerState = null;
+      log('表情撤回清理失败，已暂停表情功能:', error?.message);
+    }
     const st = socialV2.conversations.get(canonical);
     if (!st) return false;
 
@@ -14778,6 +14898,7 @@ async function main() {
       forwardIds: [],
       hasForward: false,
       decisionText: undefined,
+      sticker: undefined,
       recalled: true
     });
     for (const field of ['recentMessages', 'unread']) {

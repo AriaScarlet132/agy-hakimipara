@@ -37,7 +37,7 @@ function compact(text, max) {
   return String(text || '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-function loopbackServiceURL(value, port, servicePath) {
+export function loopbackServiceURL(value, port, servicePath) {
   let url;
   try { url = new URL(value); } catch {}
   if (!url || url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.port !== String(port)
@@ -45,7 +45,7 @@ function loopbackServiceURL(value, port, servicePath) {
   return new URL(servicePath, url);
 }
 
-function scoredCosine(query, rerank) {
+export function scoredCosine(query, rerank) {
   if (!Array.isArray(rerank) || rerank.length !== query.length || rerank.some(x => !Number.isFinite(x))) return null;
   let dot = 0;
   let lhs = 0;

@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { truncateText } from './md-to-plain.js';
+import { rankStickers } from './sticker-ranking.js';
 
 export function nowIso() {
   return new Date().toISOString();
@@ -59,8 +60,10 @@ export function normalizeStickerEntry(raw) {
     resId: String(entry.resId || entry.emoji_id || id).trim(),
     url: String(entry.url || '').trim(),
     md5: String(entry.md5 || '').trim().toUpperCase(),
+    ...(/^[a-f0-9]{64}$/.test(entry.sha256 || '') ? { sha256: entry.sha256 } : {}),
     desc: sanitizeStickerText(entry.desc, 200),
     localNote: sanitizeStickerText(entry.localNote, 200),
+    ...(entry.ocr ? { ocr: sanitizeStickerText(entry.ocr, 200) } : {}),
     tags,
     usage: sanitizeStickerText(entry.usage, 200),
     source: entry.source === 'manual' ? 'manual' : (entry.source === 'ai' ? 'ai' : 'qq'),
@@ -179,6 +182,7 @@ export function mergeStickerLibrary(existing, fetched, { complete = true } = {})
       resId: String(item.resId || item.emoji_id || id).trim(),
       url: String(item.url || old?.url || '').trim(),
       md5: String(item.md5 || old?.md5 || '').trim().toUpperCase(),
+      sha256: item.md5 && String(item.md5).toUpperCase() !== old?.md5 ? undefined : old?.sha256,
       desc: String(item.desc ?? old?.desc ?? '').trim(),
       localNote: old?.localNote || '',
       tags: old?.tags || [],
@@ -255,7 +259,7 @@ export function stickerForScope(entry, currentKey = '') {
   if (sticker.assetScope && !noteScopeVisible(sticker.assetScope, currentKey)) return null;
   // 使用语境没有独立 scope 元数据，不能因为备注恰好可见就公开最近一次使用的群聊内容。
   if (noteScopeVisible(sticker.noteScope, currentKey)) return { ...sticker, lastContext: '' };
-  return { ...sticker, localNote: '', tags: [], usage: '', lastContext: '', noteScope: 'global' };
+  return { ...sticker, localNote: '', ocr: '', tags: [], usage: '', lastContext: '', noteScope: 'global' };
 }
 
 function interleaveStickerPacks(items) {
@@ -296,25 +300,36 @@ function interleaveStickerPacks(items) {
   return [...used, ...interleaved];
 }
 
+// Deduplicate *after* ranking so a matching alias or a private annotation
+// cannot be hidden by an unlabelled copy of the same file.
+export function uniqueStickers(entries) {
+  const seen = new Set();
+  return entries.filter(entry => {
+    const identity = entry.sha256 ? 'sha:' + entry.sha256 : entry.md5 ? 'md5:' + entry.md5 : 'id:' + entry.id;
+    if (seen.has(identity)) return false;
+    seen.add(identity);
+    return true;
+  });
+}
+
 // 先净化再搜索，防止通过 query 的命中数探测其他会话的私有备注。
 // 不指定 currentKey 的管理端保留查看完整库的能力。
-export function formatStickerList(entries, query = '', limit = 120, currentKey = '') {
+export function formatStickerList(entries, query = '', limit = 120, currentKey = '', options = {}) {
   const list = (Array.isArray(entries) ? entries : []).map((e) => stickerForScope(e, currentKey)).filter(Boolean);
   const q = String(query ?? '').trim().toLowerCase();
-  const filtered = q
-    ? list.filter((e) => {
-        const haystack = [e.desc, e.localNote, e.usage, e.id, e.resId, e.md5, ...(e.tags || [])].join(' ').toLowerCase();
-        return haystack.includes(q);
-      })
-    : interleaveStickerPacks(list);
+  const filtered = uniqueStickers(q
+    ? rankStickers(list, q, options)
+    : interleaveStickerPacks(list));
   const max = Math.max(1, Math.min(500, Number(limit) || 120));
   const items = filtered.slice(0, max).map((e) => ({
     id: e.id,
+    ...(q ? { score: e.score, semantic: e.semantic } : {}),
     resId: e.resId,
     md5: e.md5,
     url: e.url,
     desc: e.desc || '',
     localNote: e.localNote || '',
+    ...(e.ocr ? { ocr: e.ocr } : {}),
     tags: e.tags || [],
     usage: e.usage || '',
     useCount: e.useCount || 0,
@@ -322,7 +337,7 @@ export function formatStickerList(entries, query = '', limit = 120, currentKey =
     source: e.source || 'qq'
   }));
   return {
-    total: list.length,
+    total: q ? uniqueStickers(list).length : filtered.length,
     matched: filtered.length,
     truncated: filtered.length > max,
     stickers: items
@@ -334,7 +349,7 @@ export function formatStickerList(entries, query = '', limit = 120, currentKey =
 // ⚠️ 安全框定：表情库是**整个 QQ 账号共享**的一份，备注可能在别的会话里写下
 // （甚至被那个会话里的群友间接影响）。所以这一段必须被明确标成「资料」而不是「指令」，
 // 否则就成了跨会话的提示词注入通道。字段本身已在 normalizeStickerEntry 里单行化。
-export function buildStickerContext(entries, max = 8, currentKey = '') {
+export function buildStickerContext(entries, max = 8, currentKey = '', recent = new Set()) {
   const list = (Array.isArray(entries) ? entries : []).map(normalizeStickerEntry).filter(Boolean);
   if (!list.length) return '';
   // 只注入「全局备注 + 当前会话备注」：备注里可能带群号/人名/话题，
@@ -345,7 +360,9 @@ export function buildStickerContext(entries, max = 8, currentKey = '') {
 
   // 已使用过的常用表情排最前；尚未使用过的表情按不同包分组（如 gemini-neko / hakimi / gemini-flash / qq）轮流抽样，
   // 确保多套内置表情包都能在摘要里均衡露脸，避免全部挤在第一个文件夹的前几张。
-  const top = interleaveStickerPacks(visible).slice(0, targetMax);
+  const top = interleaveStickerPacks(visible)
+    .sort((a, b) => Number(recent.has(a.id)) - Number(recent.has(b.id)))
+    .slice(0, targetMax);
   const lines = top.map((e) => {
     const label = e.desc || e.localNote || '（无备注，可先看图）';
     const extra = e.tags?.length ? ` [${e.tags.slice(0, 6).join('/')}]` : '';

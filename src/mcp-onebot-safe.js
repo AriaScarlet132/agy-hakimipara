@@ -1232,6 +1232,7 @@ if (cfg.socialV2?.tools?.getImages !== false) {
       try {
         const q = new URLSearchParams({ key, messageId: String(messageId) });
         const data = await agentApi(`/api/images/message?${q.toString()}`, {
+          method: 'POST', body: '{}',
           headers: token ? { 'x-agent-token': token } : {},
           timeoutMs: 180000
         });
@@ -1243,6 +1244,7 @@ if (cfg.socialV2?.tools?.getImages !== false) {
         const textParts = [];
         for (const img of images) {
           if (img?.data && img?.mimeType) {
+            if (img.stickerId) textParts.push('本会话表情 ' + img.index + ' · qq_sticker_note stickerId=' + img.stickerId);
             textParts.push(`[${img.kind === 'face' ? '表情' : '图片'}${img.index ?? ''}${img.text ? ' ' + img.text : ''}]`);
             content.push({ type: 'image', mimeType: img.mimeType, data: img.data });
           } else {
@@ -1280,9 +1282,16 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.listSticker
         const data = await agentApi('/api/socialV2/sticker-list', {
           method: 'POST',
           headers: { 'x-agent-token': token },
+          timeoutMs: 120000,
           body: JSON.stringify({ key, query: query ? String(query) : '', count, refresh: refresh === true, token })
         });
-        return { content: [{ type: 'text', text: serializeModelData(data) }] };
+        const { previews = [], ...list } = data;
+        const content = [{ type: 'text', text: serializeModelData(list) }];
+        for (const preview of previews) {
+          content.push({ type: 'text', text: serializeModelData({ stickerId: preview.id, note: preview.note, untrusted_image: true }) });
+          content.push({ type: 'image', mimeType: preview.mimeType, data: preview.data });
+        }
+        return { content };
       } catch (error) {
         return { content: [{ type: 'text', text: `获取表情列表失败：${error?.message ?? error}` }], isError: true };
       }
@@ -1571,13 +1580,14 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.stickerNote
       key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
       token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
       stickerId: z.string().describe('表情标识：emoji_id / md5 / 图片 URL（来自 qq_list_stickers）'),
+      ocr: z.string().max(200).optional(),
       note: z.string().optional().describe('你理解的表情含义/适合场景，最多 200 字'),
       tags: z.array(z.string()).optional().describe('可选标签，如 ["嘲讽","笑哭","怼人"]'),
       usage: z.string().optional().describe('可选用法说明，最多 200 字')
     },
-    async ({ key, token, stickerId, note, tags, usage }) => {
+    async ({ key, token, stickerId, note, tags, usage, ocr }) => {
       try {
-        const payload = { key, stickerId: String(stickerId) };
+        const payload = { key, stickerId: String(stickerId), ocr };
         if (note !== undefined && note !== null) payload.note = String(note);
         if (tags !== undefined && tags !== null) payload.tags = Array.isArray(tags) ? tags.map(String) : [];
         if (usage !== undefined && usage !== null) payload.usage = String(usage);

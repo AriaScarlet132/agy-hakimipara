@@ -19,7 +19,8 @@ import {
   reply,
   image,
 } from '../src/onebot-client.js';
-import { buildMcpConsoleHtml, createConsoleMcpServer, CONSOLE_APP_URI } from '../src/mcp-console-app.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { checkPluginUpdate, getLocalVersionInfo, INSTALL_META_FILE, performOnlineUpdate, resolveRepoSlug } from '../src/self-updater.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -573,7 +574,13 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
   fs.mkdirSync(stateDir, { recursive: true });
   fs.writeFileSync(path.join(stateDir, 'social-v2.json'), JSON.stringify({
     conversations: {
-      [ownerKey]: { agentToken: ownerAgentToken },
+      [ownerKey]: { agentToken: ownerAgentToken, lastUnreadSeq: 1, recentMessages: [
+        { seq: 1, messageId: '3008', userId: '40001', isSelf: false, media: [
+          { kind: 'image', subType: '1', directSticker: true, file: 'sticker.png' },
+          { kind: 'image', file: 'photo.png' },
+          { kind: 'sticker', quoted: true, file: 'quoted.png' },
+        ] },
+      ] },
       [otherKey]: { agentToken: otherAgentToken },
     },
   }));
@@ -645,10 +652,12 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
 
     // 3. Connect mock NapCat reverse WS client into bridgePort
     const avatarDeliveries = [];
+    const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
     peer = await dialReverseMockBot({
       port: bridgePort,
       token: 'e2e-ob-tok',
       onAction(request) {
+        if (request.action === 'get_image') return { status: 'ok', retcode: 0, data: { base64: pixel }, echo: request.echo };
         if (request.action !== 'send_private_msg') return handleMockAction(request);
         avatarDeliveries.push(request.params);
         return { status: 'ok', retcode: 0, data: { message_id: 9001 }, echo: request.echo };
@@ -787,6 +796,81 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
     assert.ok(hakimiListJson.matched >= 64, 'Fresh install must index all 64 hakimi stickers via pack-meta.json');
 
     // 8. Verify /api/system/version works for admin console and strictly rejects agent calls (403)
+    // Follow the real stdio MCP → bridge → reverse OneBot path. Only the
+    // first attachment in the fixture is a directly received custom sticker.
+    const transport = new StdioClientTransport({
+      command: process.execPath, args: [path.join(ROOT, 'src', 'mcp-onebot-safe.js')],
+      env: { QQ_CAT_DATA_DIR: tmpDataDir, QQ_BRIDGE_SELF_KEY: ownerKey }, stderr: 'ignore',
+    });
+    const client = new Client({ name: 'sticker-bridge-test', version: '1.0.0' });
+    try {
+      await client.connect(transport);
+      const invoke = (name, args) => client.callTool({
+        name, arguments: { key: ownerKey, token: ownerAgentToken, ...args },
+      });
+      const search = query => invoke('qq_list_stickers', { query, count: 3 });
+      const match = await search('给你一个抱抱');
+      assert.ok(!match.isError, match.content[0].text);
+      const list = JSON.parse(match.content[0].text);
+      assert.equal(list.stickers.length, 3);
+      assert.equal(match.content.length, 7);
+      assert.doesNotMatch(match.content[0].text, /"data":|"previews":/);
+      for (const [i, entry] of list.stickers.entries()) {
+        assert.equal(entry.preview, 'available');
+        assert.equal(JSON.parse(match.content[i * 2 + 1].text).stickerId, entry.id);
+        const preview = match.content[i * 2 + 2];
+        assert.equal(preview.type, 'image');
+        assert.ok(Buffer.from(preview.data, 'base64').length);
+      }
+      const blocked = await invoke('qq_list_stickers', { key: otherKey, token: otherAgentToken, query: '抱抱' });
+      assert.equal(blocked.isError, true);
+      assert.equal((await invoke('qq_list_stickers', { count: 3 })).content.length, 1);
+      const configure = async body => {
+        const res = await fetch('http://127.0.0.1:' + bridgePort + '/api/socialV2/config', {
+          method: 'POST', headers: { 'x-console-token': consoleToken, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        assert.equal(res.status, 200);
+      };
+      await configure({ sticker: { searchPreviews: false, learnOnView: false } });
+      assert.equal((await search('给你一个抱抱')).content.length, 1);
+      const unlearned = await invoke('qq_get_message_images', { messageId: '3008' });
+      assert.equal(unlearned.content.length, 4);
+      assert.doesNotMatch(unlearned.content[0].text, /em_[a-f0-9]{64}/);
+      await configure({ sticker: { searchPreviews: true, learnOnView: true }, tools: { getStickerImage: false } });
+      assert.equal((await search('给你一个抱抱')).content.length, 1);
+      await configure({ tools: { getStickerImage: true } });
+      const viewed = await invoke('qq_get_message_images', { messageId: '3008' });
+      assert.ok(!viewed.isError, viewed.content[0].text);
+      assert.equal(viewed.content.filter(c => c.type === 'image').length, 3);
+      const ids = viewed.content[0].text.match(/em_[a-f0-9]{64}/g) || [];
+      assert.equal(ids.length, 1, viewed.content[0].text);
+      const stickerId = ids[0];
+      const note = await invoke('qq_sticker_note', { stickerId, note: '紫色月亮', tags: ['稀有月亮'], ocr: '天边有星星' });
+      assert.ok(!note.isError, note.content[0].text);
+      const learned = await search('稀有月亮');
+      assert.equal(JSON.parse(learned.content[0].text).stickers[0].id, stickerId);
+      assert.equal(learned.content[2].data, pixel);
+      assert.equal(JSON.parse((await search('天边有星星')).content[0].text).stickers[0].id, stickerId);
+      assert.doesNotMatch(fs.readFileSync(path.join(stateDir, 'stickers.json'), 'utf8'), /稀有月亮|紫色月亮/);
+      const sent = await invoke('qq_send_sticker', { stickerId });
+      assert.ok(!sent.isError, sent.content[0].text);
+      assert.equal(avatarDeliveries.length, 2);
+      assert.equal(avatarDeliveries[1].message[0].data.file, 'base64://' + pixel);
+      assert.equal((await invoke('qq_send_sticker', { stickerId })).isError, true);
+      assert.equal(avatarDeliveries.length, 2);
+      peer.sendEvent({ post_type: 'message', message_type: 'private', self_id: 20001, user_id: 40001,
+        sender: { user_id: 40001 }, message_id: 4009, message: [{ type: 'text', data: { text: '/停用表情' } }] });
+      for (let i = 0; i < 40 && avatarDeliveries.length < 3; i++) await new Promise(r => setTimeout(r, 50));
+      assert.equal(avatarDeliveries.length, 3);
+      assert.match(avatarDeliveries[2].message[0].data.text, /已在所有会话停用/);
+      assert.equal((await invoke('qq_get_sticker_image', { stickerId })).isError, true);
+      assert.equal((await invoke('qq_send_sticker', { stickerId })).isError, true);
+      const again = await invoke('qq_get_message_images', { messageId: '3008' });
+      assert.doesNotMatch(again.content[0].text, /em_[a-f0-9]{64}/);
+      assert.equal(again.content.filter(c => c.type === 'image').length, 3);
+    } finally { await client.close(); }
+
     const sysVerRes = await fetch(`http://127.0.0.1:${bridgePort}/api/system/version`, {
       headers: { 'x-console-token': consoleToken },
     });
@@ -817,6 +901,22 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
 });
 
 await test('MCP Global/Aux-Pane App single-file HTML bundle & stateless Sidecar proxy shell', async () => {
+  // Importing the console module initializes the data dir. Never use the
+  // developer's own profile just to render a test bundle.
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-console-fixture-'));
+  const previous = process.env.QQ_CAT_DATA_DIR;
+  process.env.QQ_CAT_DATA_DIR = fixture;
+  try {
+    const { buildMcpConsoleHtml, createConsoleMcpServer, CONSOLE_APP_URI } = await import('../src/mcp-console-app.js');
+    testConsoleBundle(buildMcpConsoleHtml, createConsoleMcpServer, CONSOLE_APP_URI);
+  } finally {
+    if (previous === undefined) delete process.env.QQ_CAT_DATA_DIR;
+    else process.env.QQ_CAT_DATA_DIR = previous;
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+function testConsoleBundle(buildMcpConsoleHtml, createConsoleMcpServer, CONSOLE_APP_URI) {
   const mcpHtml = buildMcpConsoleHtml();
   assert.ok(mcpHtml.includes('window.__CAT_MCP_APP__ = true'), 'MCP HTML must enable __CAT_MCP_APP__');
   assert.ok(mcpHtml.includes('globalThis.__MCP_EXT_APPS__='), 'MCP HTML must inline @modelcontextprotocol/ext-apps');
@@ -838,7 +938,7 @@ await test('MCP Global/Aux-Pane App single-file HTML bundle & stateless Sidecar 
   assert.ok(mcpSrv._registeredResources[CONSOLE_APP_URI], 'Must register ui://qq-cat/console.html resource');
   assert.ok(mcpSrv._registeredTools.open_qq_cat_console, 'Must register open_qq_cat_console entrypoint tool');
   assert.ok(mcpSrv._registeredTools.qq_cat_api_proxy, 'Must register app-only qq_cat_api_proxy tool');
-});
+}
 
 await test('Self-updater disabled on CLI-only fork (checkPluginUpdate pinned & performOnlineUpdate blocked)', async () => {
   assert.equal(resolveRepoSlug(ROOT), 'AriaScarlet132/agy-hakimipara');

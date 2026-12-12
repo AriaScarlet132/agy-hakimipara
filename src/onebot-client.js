@@ -1090,6 +1090,7 @@ export class OneBotClient extends EventEmitter {
         ...(token ? { authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify(params ?? {}),
+      ...(options.noReplay ? { redirect: 'error' } : {}),
       signal: AbortSignal.timeout(timeoutMs),
     });
 
@@ -1111,28 +1112,21 @@ export class OneBotClient extends EventEmitter {
    * 发送一个 OneBot v11 动作并返回原始信封 `{ status, retcode, data, wording, echo }`
    */
   async request(action, params = {}, options = {}) {
-    const sock = this._pickActionSocket();
+    let sock = this._pickActionSocket();
+    if (!sock && this.mode !== 'ws-reverse' && !this._closedByUser) {
+      try {
+        await this.connect();
+        sock = this._pickActionSocket();
+      } catch {
+        // No action has been attempted yet. HTTP can be the first transport.
+      }
+    }
     if (sock) {
       try {
         return await this.requestViaWs(sock, action, params, options);
       } catch (wsErr) {
-        if (this.httpUrl) {
-          return await this.requestViaHttp(action, params, options);
-        }
-        throw wsErr;
-      }
-    }
-
-    // 若为正向模式且当前未连接，尝试快速重连一次，失败则走 HTTP 兜底
-    if (this.mode !== 'ws-reverse' && !this._closedByUser) {
-      try {
-        await this.connect();
-        const afterSock = this._pickActionSocket();
-        if (afterSock) {
-          return await this.requestViaWs(afterSock, action, params, options);
-        }
-      } catch {
-        // 若配置了 httpUrl，允许通过 HTTP 兜底执行
+        // A lost acknowledgement is not evidence that the write failed.
+        if (options.noReplay || !this.httpUrl) throw wsErr;
       }
     }
 

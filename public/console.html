@@ -5577,6 +5577,14 @@ button:active:not(:disabled) {
         <span class="meta" style="flex:2">关闭后 AI 仍可主动调用 qq_list_stickers，只是不主动喂到上下文。</span>
       </div>
       <div class="row">
+        <label style="flex:1" for="v2StickerSearchPreviews">搜索时附带候选图</label><input type="checkbox" id="v2StickerSearchPreviews" style="width:auto">
+        <span class="meta" style="flex:2">最多预览 3 张。关闭看图工具也会关闭预览。</span>
+      </div>
+      <div class="row">
+        <label style="flex:1" for="v2StickerLearnOnView">看图时在本会话学习表情</label><input type="checkbox" id="v2StickerLearnOnView" style="width:auto">
+        <span class="meta" style="flex:2">只在本地保留明确标记的表情原图，不同步到 QQ 收藏。关闭后停止收新图。</span>
+      </div>
+      <div class="row">
         <label style="flex:1">AI 收藏表情</label><input type="checkbox" id="v2StickerCollectEnabled" style="width:auto">
         <label style="flex:1">每分钟最多收藏</label><input type="number" id="v2StickerCollectPerMin" min="0" style="width:80px">
         <label style="flex:1">每小时最多收藏</label><input type="number" id="v2StickerCollectPerHour" min="0" style="width:80px">
@@ -7868,6 +7876,8 @@ async function loadV2Config() {
     document.getElementById('v2StickerMaxList').value = stk.maxListCount ?? 100;
     document.getElementById('v2StickerPromptMax').value = stk.promptMaxStickers ?? 8;
     document.getElementById('v2StickerIncludePrompt').checked = stk.includeInPrompt !== false;
+    document.getElementById('v2StickerSearchPreviews').checked = stk.searchPreviews !== false;
+    document.getElementById('v2StickerLearnOnView').checked = stk.learnOnView !== false;
     const stkCollect = stk.collect || {};
     document.getElementById('v2StickerCollectEnabled').checked = stkCollect.enabled !== false;
     document.getElementById('v2StickerCollectPerMin').value = stkCollect.maxPerMinute ?? 2;
@@ -7949,6 +7959,8 @@ async function saveV2Config() {
       syncTtlMs: Math.max(1000, Math.round(Number(document.getElementById('v2StickerSyncTtlSec').value) || 60) * 1000),
       maxListCount: Math.min(500, Math.max(1, Math.round(Number(document.getElementById('v2StickerMaxList').value) || 100))),
       includeInPrompt: document.getElementById('v2StickerIncludePrompt').checked,
+      searchPreviews: document.getElementById('v2StickerSearchPreviews').checked,
+      learnOnView: document.getElementById('v2StickerLearnOnView').checked,
       promptMaxStickers: Math.min(30, Math.max(1, Math.round(Number(document.getElementById('v2StickerPromptMax').value) || 8))),
       collect: {
         enabled: document.getElementById('v2StickerCollectEnabled').checked,
