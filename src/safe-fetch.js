@@ -256,7 +256,7 @@ function validateLimit(value, name) {
  * 返回 `{ok:true,result}` 或 `{ok:false,error,retryable}`；retryable 只标记网络层失败
  * （连接失败/超时/正文中断），大小与图片签名等策略性拒绝不重试。
  */
-function attemptOnce(url, address, limit, binary, budgetMs) {
+function attemptOnce(url, address, limit, binary, budgetMs, signal) {
   return new Promise((resolve) => {
     let settled = false;
     let req;
@@ -265,6 +265,7 @@ function attemptOnce(url, address, limit, binary, budgetMs) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       resolve(outcome);
     };
     const fail = (error, retryable) => settle({ ok: false, error, retryable: retryable === true });
@@ -275,6 +276,13 @@ function attemptOnce(url, address, limit, binary, budgetMs) {
       req?.destroy(error);
       response?.destroy();
     }, budgetMs);
+    const abort = () => {
+      fail(signal.reason, false);
+      req?.destroy();
+      response?.destroy();
+    };
+    if (signal?.aborted) return abort();
+    signal?.addEventListener('abort', abort, { once: true });
     const mod = url.protocol === 'https:' ? https : http;
     const hostname = url.hostname.replace(/^\[|\]$/g, '');
     try {
@@ -363,7 +371,7 @@ function attemptOnce(url, address, limit, binary, budgetMs) {
  * 而「第一个地址是坏的 IPv6」不会再白等 20 秒。
  * 所有地址都失败时抛最后一个错误（保留原始错误文案，便于日志排查）。
  */
-async function requestOnce(url, addresses, limit, binary = false) {
+async function requestOnce(url, addresses, limit, binary = false, signal) {
   const list = (Array.isArray(addresses) ? addresses : [addresses]).filter(Boolean);
   if (!list.length) throw new Error(`没有可用地址：${url.hostname}`);
   const deadline = Date.now() + REQUEST_TIMEOUT_MS;
@@ -375,7 +383,7 @@ async function requestOnce(url, addresses, limit, binary = false) {
     const budget = list.length === 1
       ? REQUEST_TIMEOUT_MS
       : Math.min(ATTEMPT_TIMEOUT_MS, remaining);
-    const outcome = await attemptOnce(url, list[i], limit, binary, budget);
+    const outcome = await attemptOnce(url, list[i], limit, binary, budget, signal);
     if (outcome.ok) return outcome.result;
     lastError = outcome.error;
     if (!outcome.retryable) throw outcome.error;
@@ -445,4 +453,32 @@ export async function safeFetchBuffer(urlString, maxBytes = 8 * 1024 * 1024, opt
     return { url: url.toString(), statusCode: result.statusCode, buffer: result.buffer };
   }
   throw new Error('重定向次数过多，已停止');
+}
+
+// Attachments have a separate binary reader so generic image callers never
+// accept arbitrary files. Verify each redirect and keep DNS pinning per hop.
+export async function safeFetchAttachment(raw, maxBytes, signal) {
+  validateLimit(maxBytes, 'maxBytes');
+  if (maxBytes > 40 * 1024 * 1024) throw new Error('附件超过大小限制');
+  let next = String(raw);
+  for (let hop = 0; hop <= 3; hop++) {
+    signal?.throwIfAborted();
+    const candidate = new URL(next);
+    if (!/^https?:$/.test(candidate.protocol) || candidate.username || candidate.password
+        || !/(^|\.)(qq\.com|qpic\.cn|gtimg\.cn|gtimg\.com|qqmail\.com)$/i.test(candidate.hostname)) {
+      throw new Error('不支持的 QQ 附件地址');
+    }
+    const { url, addresses } = await validateFetchUrl(next, { allowPorts: [80, 443, 8080, 8443] });
+    const result = await requestOnce(url, addresses, maxBytes, true, signal);
+    signal?.throwIfAborted();
+    if (REDIRECT_STATUSES.has(result.statusCode) && result.redirect) {
+      next = new URL(result.redirect, url).href;
+      continue;
+    }
+    if (result.statusCode !== 200) {
+      throw Object.assign(new Error('附件读取失败'), { refreshable: [400, 401, 403, 404, 410].includes(result.statusCode) });
+    }
+    return result.buffer;
+  }
+  throw new Error('附件跳转过多');
 }

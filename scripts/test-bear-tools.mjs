@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { browserFiles, browserCommand, checkBrowser } from '../src/browser-runtime.js';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -98,6 +99,13 @@ test('memory and journals use FTS in scope, even when local embeddings are unava
   assert.deepEqual(memory.entries.map(row => row.id), ['owner-1']);
   assert.deepEqual((await archive.searchMemory(group, { query: '红茶' })).entries.map(row => row.id), ['group-1']);
 
+  attempted = false;
+  const disabled = createBearArchive(root, {
+    getEmbedding: () => ({ enabled: false, url: 'http://127.0.0.1:9881', model: 'local-model' }),
+    fetchImpl: async () => { attempted = true; throw new Error('vector search disabled'); },
+  });
+  assert.equal((await disabled.searchMemory(owner, { query: '红茶' })).entries[0].id, 'owner-1');
+  assert.equal(attempted, false);
   const saved = archive.writeJournal(owner, { kind: 'diary', title: '红茶', content: '今天喝红茶', day: '2026-01-01' });
   assert.equal(archive.searchJournal(owner, { query: '红茶' }).entries[0].id, saved.id);
   assert.equal(archive.readJournal(owner, saved).entry.content, '今天喝红茶');
@@ -155,7 +163,10 @@ test('stdio MCP propagates only the bound QQ key and denies non-visible browser 
   try {
     await client.connect(transport);
     const tools = await client.listTools();
-    assert.equal(tools.tools.length, 12);
+    for (const name of ['bear_memory_note_save', 'bear_memory_note_forget', 'bear_relationship', 'bear_group_profile_save']) {
+      assert.ok(tools.tools.some(tool => tool.name === name), name);
+    }
+    assert.equal(new Set(tools.tools.map(t => t.name)).size, tools.tools.length);
     assert.equal((await client.callTool({ name: 'bear_memory_search', arguments: { query: '红茶' } })).isError, undefined);
     const refused = await client.callTool({ name: 'bear_web_browse', arguments: { action: 'open', url: 'https://example.invalid/' } });
     assert.equal(refused.isError, true);
@@ -171,4 +182,30 @@ test('stdio MCP propagates only the bound QQ key and denies non-visible browser 
     assert.equal(findPublicLinkOnMessage({ plain: '看 https://example.invalid/demo。' }, 'https://example.invalid/demo'), true);
     assert.equal(findPublicLinkOnMessage({ plain: '看 https://example.invalid/demo。' }, 'https://example.invalid'), false);
   } finally { await client.close(); }
+});
+
+test('offline browser preflight checks library files, isolates the worker and returns only safe version fields', async t => {
+  const root = fixture(t);
+  const config = { python: process.execPath, library: root };
+  const failIfCalled = () => assert.fail('absent source must not execute');
+  assert.deepEqual(browserFiles(config).missing, ['web', 'web_browser', 'tools']);
+  assert.equal((await checkBrowser(config, failIfCalled)).reason, 'missing_files');
+  const lib = path.join(root, 'bear_agent');
+  fs.mkdirSync(lib);
+  for (const file of ['web', 'web_browser', 'tools']) fs.writeFileSync(path.join(lib, file + '.py'), '# fixture');
+  const command = browserCommand(config);
+  assert.equal(command.args.includes('--check'), false);
+  assert.ok(command.args.includes('-I') && command.args.includes('-B'));
+  const result = await checkBrowser(config, async (binary, argv, { env }) => {
+    assert.equal(binary, config.python);
+    assert.ok(argv.includes('--check'));
+    assert.equal(env.OPENAI_API_KEY, undefined);
+    const versions = { python: '3.12', bear: '2.0', httpx: '0.28', playwright: '1.60', aiohttp: '3.14', extra: root };
+    return { stdout: JSON.stringify({ ready: true, reason: 'ok', versions, privatePath: root }) };
+  });
+  assert.equal(result.ready, true);
+  assert.equal(result.pinned, false);
+  assert.equal(JSON.stringify(result).includes('privatePath'), false);
+  assert.equal(result.versions.extra, undefined);
+  assert.equal((await checkBrowser(config, async () => { throw new Error(root); })).reason, 'unavailable');
 });

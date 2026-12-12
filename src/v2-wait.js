@@ -28,10 +28,23 @@ export const END_ROUND_WAIT_MAX_MS = 10 * 60 * 1000;
 
 // MCP 发送类工具名匹配：兼容 DSH 双下划线（mcp__onebot__qq_...）与 agy CLI 单下划线/插件前缀
 // （mcp_qq-cat-runtime_onebot_qq_... / mcp_agy-hakimipara_onebot_qq_... / mcp_onebot_qq_... / 裸名）。
-const SEND_TOOL_RE = /^(?:mcp_{1,2}(?:(?:qq-cat-runtime|agy-hakimipara)_)?(?:onebot|onebot-safe)_{1,2})?qq_(?:send_group_message|send_private_message|reply|send_burst|send_message|send_poke|send_sticker|send_voice|send_self_image|send_generated_image|codex_generate_image)$|^(?:mcp_{1,2}(?:(?:qq-cat-runtime|agy-hakimipara)_)?bear-tools_{1,2})?bear_tts_send$/;
+const SEND_TOOL_RE = /^(?:mcp_{1,2}(?:(?:qq-cat-runtime|agy-hakimipara)_)?(?:onebot|onebot-safe)_{1,2})?qq_(?:send_group_message|send_private_message|reply|send_burst|send_message|send_poke|send_sticker|send_voice|send_self_image|send_generated_image|codex_generate_image|media_job)$|^(?:mcp_{1,2}(?:(?:qq-cat-runtime|agy-hakimipara)_)?bear-tools_{1,2})?bear_tts_send$/;
 
 export function isSendToolName(name) {
   return SEND_TOOL_RE.test(String(name ?? '').trim());
+}
+
+// A read, progress poll or cached result can also contain a confirmed receipt
+// from an earlier turn. Only a fresh delivery counts for the current turn.
+export function didSendToolDeliver(name, text) {
+  if (!isSendToolName(name)) return false;
+  if (!/qq_(?:codex_generate_image|media_job)$/.test(String(name).trim())) return true;
+  try {
+    let data = JSON.parse(text);
+    if (data?.isError) return false;
+    if (data?.content?.[0]?.type === 'text') data = JSON.parse(data.content[0].text);
+    return data?.ok !== false && data?.sent === true && data?.delivery === 'confirmed' && !data?.pending;
+  } catch { return false; }
 }
 
 // reserved2 回合结束时模型写给后台看的内部收尾/状态汇报文本，绝不应被私聊兜底转发到 QQ。

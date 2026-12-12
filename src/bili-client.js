@@ -14,6 +14,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { renderQrDataUrl } from './bili-qr.js';
+import { CommentReader } from './bili-comments.js';
+import { sniffImage } from './media-normalize.js';
 import { resolveDataDir } from './runtime-paths.js';
 
 export class BiliAuthError extends Error {
@@ -1006,7 +1008,7 @@ export function createBiliClient({
     if (u.protocol !== 'https:' && u.protocol !== 'http:') {
       throw new Error('不支持的媒体协议');
     }
-    if (!SAFE_BILI_MEDIA_HOST_RE.test(u.hostname)) {
+    if (u.username || u.password || u.port || !SAFE_BILI_MEDIA_HOST_RE.test(u.hostname)) {
       throw new Error(`安全拦截：非 B 站官方媒体域名 (${u.hostname})`);
     }
     u.protocol = 'https:';
@@ -1017,7 +1019,7 @@ export function createBiliClient({
     };
     await throttle();
     const res = await fetchImpl(u.href, {
-      headers,
+      headers, redirect: 'error',
       signal: AbortSignal.timeout(25_000),
     });
     if (!res.ok && res.status !== 206) {
@@ -1356,8 +1358,40 @@ export function createBiliClient({
       summary.visual = null;
     }
 
+    summary.untrusted_external_material = true;
+    summary.coverage = {
+      subtitles: summary.subtitle?.lines?.length || 0, comments: summary.comments.length,
+      frames: summary.visual?.mode === 'grid-3x3', cover: summary.visual?.mode === 'cover',
+    };
     return summary;
   }
+
+  const comments = new CommentReader({
+    now,
+    resolve: target => readVideo(target, { visual: 'none', includeSubtitles: false, includeComments: false }),
+    request: async (bvid, params) => {
+      const cred = loadStoredCred();
+      const referer = 'https://www.bilibili.com/video/' + bvid + '/';
+      let endpoint;
+      if (params.root) {
+        endpoint = '/x/v2/reply/reply?' + new URLSearchParams(params);
+      } else {
+        const wbi = (await getNav({ cred }))?.data?.wbi_img;
+        if (!wbi) throw new Error('评论签名暂不可用');
+        endpoint = '/x/v2/reply/wbi/main?' + signWbi(params, wbi, now());
+      }
+      const response = await apiGetJson(API_ORIGIN + endpoint, { cred, referer });
+      if (response?.code !== 0) throw new Error(response?.code === 12002 ? '评论已关闭' : '评论暂不可用');
+      return response.data;
+    },
+    fetchPicture: async url => {
+      const limit = 5 * 1024 * 1024;
+      const { buffer } = await fetchSafeBiliBytes(url, { maxBytes: limit + 1 });
+      const info = sniffImage(buffer);
+      if (buffer.length > limit || !info || info.width * info.height > 25_000_000) throw new Error('评论图片无效或过大');
+      return { buffer, mimeType: 'image/' + info.format };
+    },
+  });
 
   async function searchVideos(keyword, { page = 1, limit = 10 } = {}) {
     const kw = String(keyword || '').trim();
@@ -1947,6 +1981,8 @@ export function createBiliClient({
     getStatus,
     checkRelation,
     readVideo,
+    readComments: (binding, args) => comments.page(binding, args),
+    readCommentImage: (binding, ref) => comments.image(binding, ref),
     searchVideos,
     getInbox,
     getDmHistory,

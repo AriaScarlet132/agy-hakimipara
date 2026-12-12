@@ -4542,6 +4542,64 @@ button:active:not(:disabled) {
   .select-opt.active { background:var(--accent-soft-bg); color:var(--accent-soft-fg); }
   .select-opt[aria-disabled="true"] { opacity:.45; cursor:default; }
   @media (prefers-reduced-motion:reduce) { .select-menu { animation:none; } }
+/* Companion controls inherit the active console skin and theme. */
+#section-companion { min-width:0; overflow-wrap:anywhere }
+#section-companion :is(h2,h3,p) { margin:0 }
+#section-companion .cp-create { margin:10px 0; padding:9px 0; border-block:1px solid var(--border) }
+#section-companion .cp-create summary { cursor:pointer; font-size:14px; font-weight:600 }
+#section-companion h3 { font-size:15px; line-height:1.6; color:var(--text-strong) }
+#section-companion .meta { margin:6px 0 0; line-height:1.65 }
+#section-companion :is(select,input,button) { min-width:0; max-width:100%; margin:0; font-size:13px }
+#section-companion button { white-space:normal; line-height:1.4; min-height:34px; height:auto; padding:7px 12px; flex:none }
+#section-companion :is(button,select,input):focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+#section-companion .cp-top, .cp-row, .cp-tabs, .cp-actions, .cp-pair { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+#section-companion .cp-top, .cp-row, .cp-pair { justify-content:space-between }
+#section-companion .cp-actions { gap:7px }
+#section-companion .cp-top .cp-actions { flex:0 1 315px; flex-wrap:nowrap; min-width:0 }
+#section-companion .cp-top .select-wrap { flex:1 1 190px; width:auto }
+#section-companion .cp-top .select-btn { flex:1; width:100%; white-space:nowrap }
+#section-companion .cp-actions select { width:auto; min-width:min(155px,100%) }
+#section-companion .cp-actions input { width:auto; flex:1; min-width:min(142px,100%) }
+.cp-metrics, .cp-duo, .cp-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start }
+.cp-metrics { grid-template-columns:repeat(4,minmax(0,1fr)); margin:20px 0; align-items:stretch }
+.cp-metric, .cp-block { border:1px solid var(--border); border-radius:14px; padding:16px; background:var(--surface-open,var(--card)); min-width:0 }
+.cp-metric { display:flex; flex-direction:column; align-items:flex-start; gap:7px; font-size:13px; color:var(--muted) }
+.cp-metric strong { color:var(--accent); font:650 24px/1.3 var(--font,sans-serif); font-variant-numeric:tabular-nums }
+.cp-metric small, .cp-row small, .cp-pair small { font-size:12px; color:var(--muted); line-height:1.6 }
+.cp-metric small { margin-top:auto }
+#section-companion .cp-tabs { margin:12px 0 18px; gap:6px; border-bottom:1px solid var(--border); padding-bottom:10px }
+#section-companion .cp-tabs [aria-pressed=true] { color:var(--accent); border-color:var(--accent-border-soft,var(--accent)); background:var(--accent-soft-bg); box-shadow:none; font-weight:650 }
+.cp-block + .cp-block, .cp-duo + .cp-block, .cp-block + .cp-duo { margin-top:16px }
+.cp-duo > .cp-block + .cp-block { margin-top:0 }
+.cp-row { padding:12px 0; border-bottom:1px solid var(--border); font-size:13px; line-height:1.6 }
+.cp-row:last-child { padding-bottom:0; border:0 }
+.cp-label { flex:1 1 150px; min-width:0 }
+.cp-label strong,.cp-label small { display:block; white-space:pre-wrap }
+.cp-label strong { color:var(--text); font-weight:560 }
+.cp-status { border-radius:8px; padding:4px 8px; background:var(--accent-soft-bg); color:var(--accent); font-size:12px; font-weight:600 }
+.cp-status.cp-warn { color:var(--warn); background:color-mix(in srgb,var(--warn) 11%,transparent) }
+.cp-scroll { max-height:480px; overflow:auto; padding-right:5px; scrollbar-width:thin }
+#section-companion .cp-empty { padding:26px 4px; text-align:center; color:var(--muted); font-size:13px }
+.cp-fields { margin:16px 0; grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr)) }
+#section-companion .cp-fields label { display:flex; gap:7px; flex-direction:column; align-items:stretch; margin:0; white-space:normal; font-size:13px }
+#section-companion .cp-fields label.cp-check { align-items:center; flex-direction:row; justify-content:space-between; border:1px solid var(--border); border-radius:10px; padding:10px }
+#section-companion .cp-fields input[type=number] { width:100% }
+#section-companion .cp-block > .cp-actions, #cpEval { margin-top:14px }
+.cp-pair { line-height:1.6; padding:7px 0; font-size:13px }
+.cp-pair span { font-variant-numeric:tabular-nums }
+@media(max-width:920px) {
+ .cp-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px }
+ .cp-duo { grid-template-columns:minmax(0,1fr) }
+ .cp-metric,.cp-block { padding:13px }
+ .cp-metric strong { font-size:20px }
+}
+@media(max-width:540px) {
+ #section-companion .cp-top .cp-actions { width:100% }
+ #cpScope { flex:1 }
+ #section-companion .cp-tabs button { padding:6px 8px; font-size:12px }
+ .cp-scroll { max-height:375px }
+ .cp-metric { padding:10px }
+}
 </style>
 </head>
 <body>
@@ -4563,6 +4621,7 @@ button:active:not(:disabled) {
       <div class="nav-label">猫猫行为</div>
       <button data-view="persona" class="nav-item"><span class="nav-icon" aria-hidden="true">◉</span>人格与角色</button>
       <button data-view="social-v2" class="nav-item"><span class="nav-icon" aria-hidden="true">◈</span>二代仿真<span class="nav-note">V2</span></button>
+      <button data-view="companion" class="nav-item"><span class="nav-icon" aria-hidden="true">◍</span>陪伴管理</button>
       <button data-view="social-v1" class="nav-item"><span class="nav-icon" aria-hidden="true">◇</span>一代仿真<span class="nav-note">V1</span></button>
       <button data-view="slang" class="nav-item"><span class="nav-icon" aria-hidden="true">▤</span>黑话词库</button>
       <div class="nav-label">管理</div>
@@ -5429,6 +5488,9 @@ button:active:not(:disabled) {
         <label class="v2-tool-item"><input type="checkbox" data-v2-tool="getSelfImage"> <span><b>qq_get_self_image</b><span class="meta">查看自己的默认 Q 版形象图片</span></span></label>
         <label class="v2-tool-item"><input type="checkbox" data-v2-tool="stickerNote"> <span><b>qq_sticker_note</b><span class="meta">给表情记录本地含义/标签/用法</span></span></label>
         <label class="v2-tool-item"><input type="checkbox" data-v2-tool="setStickerRemark"> <span><b>qq_set_sticker_remark</b><span class="meta">修改 QQ 官方表情备注（默认禁用，慎用）</span></span></label>
+        <label class="v2-tool-item"><input type="checkbox" data-v2-tool="mediaJob"> <span><b>qq_media_job</b><span class="meta">读取会话附件，查询、取消和投递媒体任务。仍受看图、语音和生图权限限制。</span></span></label>
+        <label class="v2-tool-item"><input type="checkbox" data-v2-tool="sendGeneratedImage"> <span><b>qq_send_generated_image</b><span class="meta">允许发送生成图。关闭时一并停用 Codex 生图。</span></span></label>
+        <label class="v2-tool-item"><input type="checkbox" data-v2-tool="codexGenerateImage"> <span><b>qq_codex_generate_image</b><span class="meta">通过本机 Codex 生成或修改图片，需要允许发送生成图。</span></span></label>
         <label class="v2-tool-item"><input type="checkbox" data-v2-tool="sendVoice"> <span><b>qq_send_voice / qq_list_voices</b><span class="meta">发送语音条（只能发语音库里的音频；偶然而为的强表达）</span></span></label>
       </div>
       <div class="meta" style="margin-top:6px">二代黑话学习：AI 可用 <code>qq_slang_submit</code> 提交陌生词，也可由桥接自动提取；管理员在「黑话词库」页面筛选确认后，词条会自动写入黑话提示词并注入 <code>qq_get_prompt</code> 与后续唤醒。</div>
@@ -5690,6 +5752,25 @@ button:active:not(:disabled) {
       <div class="meta" style="margin-top:4px">修改上面任意推荐/默认参数后，必须点这个按钮才会持久化；保存后会自动应用到仍使用默认唤醒配置的会话，重启后仍然保留。</div>
 
       </div></section>
+<section id="section-companion" data-page="companion" class="card span-all">
+  <div class="cp-top">
+    <h2>陪伴管理</h2>
+    <div class="cp-actions">
+      <select id="cpScope" aria-label="选择 QQ 会话"></select>
+      <button type="button" id="cpReload">刷新</button>
+    </div>
+  </div>
+  <div id="cpInfo" class="meta" role="status" aria-live="polite">正在读取会话状态…</div>
+  <div id="cpMetrics" class="cp-metrics"></div>
+  <div class="cp-tabs" role="group" aria-label="管理项目">
+    <button type="button" data-cp-tab="state">状态与投递</button>
+    <button type="button" data-cp-tab="notes">记忆与外号</button>
+    <button type="button" data-cp-tab="agenda">提醒与日记</button>
+    <button type="button" data-cp-tab="media">媒体任务</button>
+    <button type="button" data-cp-tab="settings">策略与反馈</button>
+  </div>
+  <div id="cpBody"></div>
+</section>
 <section id="section-slang" data-page="slang" class="card span-all">
       <h2>群聊黑话 / 网络用语库</h2>
       <div class="meta">AGY 会从群聊中自动提取疑似黑话候选；二代仿真模式下 AI 也可用 <code>qq_slang_submit</code> 主动提交陌生词。候选可批量送 AGY 深度联网研究，研究结果回到控制台由你删改修正后转正；确认后的词条会写入“黑话提示词”，注入一代/二代 AI 的聊天上下文，成为 AI 可查询和使用的记忆。</div>
@@ -8576,6 +8657,7 @@ let slangEntriesCache = [];
 let slangSelected = new Set();
 let slangActiveTab = 'candidate';
 let slangModalId = null;
+let slangReviewVersion = '';
 let slangModalMode = 'confirm'; // confirm | edit
 
 function slangStatusLabel(status) {
@@ -8740,10 +8822,11 @@ function openSlangModal(id, mode) {
   if (!e) return;
   slangModalId = id;
   slangModalMode = mode;
+  slangReviewVersion = e.updatedAt;
   document.getElementById('slangModalTitle').textContent = mode === 'confirm' ? `确认黑话：${e.content}` : `编辑黑话：${e.content}`;
   document.getElementById('slangModalContent').textContent = mode === 'confirm'
     ? '你可以直接填写含义/用法并转正，也可以先交由 AI 深度联网考证，考证结果返回后在此处删改再确认。'
-    : '修改后保存；候选不会转正，已确认仍保持已确认。';
+    : '修改解释、用法或依据后会回到候选，需要重新确认后才会使用。';
   document.getElementById('slangModalMeaning').value = e.meaning || '';
   document.getElementById('slangModalUsage').value = e.usage || '';
   document.getElementById('slangModalExample').value = e.example || '';
@@ -8759,6 +8842,7 @@ function closeSlangModal() {
 }
 function readSlangModalPayload() {
   return {
+    expectedUpdatedAt: slangReviewVersion,
     meaning: document.getElementById('slangModalMeaning').value.trim(),
     usage: document.getElementById('slangModalUsage').value.trim(),
     example: document.getElementById('slangModalExample').value.trim(),
@@ -8806,7 +8890,8 @@ document.getElementById('slangBatchConfirm').addEventListener('click', async () 
   const ids = selectedIdsForStatus('candidate');
   if (!ids.length) { uiAlert('请先勾选要确认的候选词'); return; }
   if (!(await uiConfirm(`确定批量确认 ${ids.length} 条候选？缺少含义的会被跳过。`))) return;
-  const r = await api('/api/slang/batch-confirm', 'POST', { ids });
+  const versions = Object.fromEntries(slangEntriesCache.filter(e => ids.includes(e.id)).map(e => [e.id, e.updatedAt]));
+  const r = await api('/api/slang/batch-confirm', 'POST', { ids, versions });
   setSlangMsg(r.ok ? `✅ 已确认 ${r.confirmedCount} 条，跳过 ${r.skippedCount} 条` : ('❌ ' + (r.error || '失败')), r.ok);
   if (r.ok) { slangSelected.clear(); refreshSlang(); }
 });
@@ -8989,7 +9074,360 @@ document.getElementById('consoleTokenSave').addEventListener('click', () => chan
 document.getElementById('consoleTokenRandom').addEventListener('click', () => changeConsoleToken(true));
 
 // Presentation layer: keep every existing control mounted so drafts and API contracts survive navigation.
+// Only opened on demand. Ignore late responses after switching scopes.
+const companionView = (() => {
+  const root = document.getElementById('section-companion');
+  const el = id => document.getElementById('cp' + id);
+  let tab = 'state', data, generation = 0, changing = false;
+  let pendingPolicy = null;
+  const labels = {
+    chat:'聊天', record:'语音', text:'文字', image:'图片', picture:'图片文件', file:'文件', video:'视频', song:'音频', poke:'拍一拍',
+    confirmed:'网关已确认', rejected:'明确拒绝', sending:'发送中', unknown:'结果未知', not_sent:'尚未投递',
+    reminder:'提醒', anniversary:'纪念日', concern:'关心', cancelled:'已取消', interrupted:'已中断', done:'已完成', open:'待办',
+    queued:'排队中', running:'处理中', ready:'成品可用', failed:'处理失败', pending:'待发送', sent:'已发送', deferred:'延后',
+    imported:'仅供查看', gateway_offline:'网关离线', paused:'已暂停', mode_blocked:'当前模式或会话未开放', busy:'会话正在回复',
+    recent_chat:'刚聊过，稍后再看', expired_concern:'已超过一天，需改期', yearly:'每年', hourly:'每小时', weekly:'每周', daily:'每天', preference:'偏好', fact:'事实', proactive:'主动聊天', continuation:'补话',
+    allow:'允许', cooldown:'冷却中', unanswered:'无人回应', quiet:'勿扰中', daily_limit:'已到每日上限', no_contact:'暂无近期对话',
+    outside_hours:'时段外', short_limit:'补话未开启或已达上限', concerns_disabled:'已关闭关心', already_checked:'本轮已回看',
+    owner_only:'仅主人私聊', pending_review:'待审核', budget_exhausted:'后台额度已用完', unavailable:'不可用', partial:'可能有缺口',
+    boundary:'已接上历史记录', online:'在线', unprobed:'尚未探测', off:'未启用', hybrid:'语义与文字', lexical:'文字匹配',
+    unqueried:'暂无查询', local:'本地记录', fts5:'全文检索', degraded:'降级为本地检索', saved:'已记录', corrected:'已纠正',
+    silent:'保持沉默', stale:'已有新消息', unavailable_skipped:'服务不可用，已跳过', wake_limit:'唤醒限频', indexed:'已索引',
+    bili_roam:'B 站自主分享', reply_decider:'群聊判断', recovery:'历史回补', sticker_search:'表情搜索', sticker_index:'表情索引', memory:'记忆', memory_context:'对话选用的记忆', declaration_skipped:'已忽略无效声明', tool:'工具',
+    media:'媒体任务', media_delivery:'媒体投递', slang_extract:'提取群梗', slang_research:'研究群梗', planned:'已计划',
+    demote:'降低优先级', review:'待确认', save:'直接保存', skipped:'未发出', set:'已开启', cleared:'已恢复', revoked:'资料已撤回',
+    personal_notes:'迁移原话', memories:'迁移记忆', relationship_views:'迁移关系', daily_notes:'活动日记', reserved2:'二代仿真',
+    'closed-agent':'封闭模式', reserved:'一代仿真', processing_failed:'处理失败', timeout:'超时', link_unavailable:'链接失效',
+    not_requested:'未请求转写', not_configured:'未配置转写', transcribed:'已转写', no_speech:'未识别到对白',
+    source_mismatch:'原消息不匹配', song_worker_disabled:'未启用翻唱', empty_audio:'截取范围没有声音', invalid_audio:'无效音频',
+    invalid_picture:'图片无效或尺寸过大', image_unavailable:'无法生成预览', invalid_stream:'无法识别媒体格式', no_video_frames:'没有可用画面', file_too_large:'附件过大', missing_reference:'参考图已失效',
+  };
+  const title = v => Object.hasOwn(labels, v) ? labels[v] : v || '—';
+  const scopeName = key => key ? key.replace('group:', '群聊 ').replace('private:', '私聊 ') : '暂无会话';
+  const when = v => v ? new Date(v).toLocaleString('zh-CN', { timeZone:'Asia/Shanghai', hour12:false, month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' }) : '—';
+  const badge = (s,warn = false) => '<span class="cp-status' + (warn ? ' cp-warn' : '') + '">' + esc(title(s)) + '</span>';
+  const button = (action, label, id = '', primary = false) => '<button type="button" data-cp="' + action + '" data-id="' + esc(id)
+    + '"' + (primary ? ' class="primary"' : '') + '>' + esc(label) + '</button>';
+  const row = (label, sub = '', right = '') => '<div class="cp-row"><div class="cp-label"><strong>' + esc(label)
+    + '</strong>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</div><div class="cp-actions">' + right + '</div></div>';
+  const pair = (k,v) => '<div class="cp-pair"><small>' + esc(k) + '</small><span>' + esc(v) + '</span></div>';
+  const block = (h, body, hint = '') => '<div class="cp-block"><h3>' + esc(h) + '</h3>' + (hint ? '<p class="meta">' + esc(hint) + '</p>' : '') + body + '</div>';
+  const duo = (a,b) => '<div class="cp-duo">' + a + b + '</div>';
+  const empty = msg => '<div class="cp-empty">' + esc(msg) + '</div>';
+  const rows = (list, fn, none) => '<div class="cp-scroll">' + (list?.length ? list.map(fn).join('') : empty(none)) + '</div>';
+  const metric = (label,v,help) => '<div class="cp-metric"><span>' + esc(label) + '</span><strong>' + esc(v) + '</strong><small>' + esc(help) + '</small></div>';
+  const money = v => (data.services.symbol || '') + Number(v || 0).toFixed(3);
+  function state(d) {
+    const s = d.stats;
+    const quiet = s.muted ? '到 ' + when(s.until) : '未开启';
+    const rhythm = block('聊天节奏',
+      row('勿扰', quiet, button('quiet','勿扰 1 小时') + (s.muted ? button('resume','恢复') : ''))
+      + pair('主动聊天条件',title(d.proactive)) + pair('短时补话',title(d.continuation))
+      + pair('今日主动 / 补话',s.long + ' / ' + s.short) + pair('连续无人回应',s.unanswered)
+      + pair('最近群消息边界',when(d.checkpoints?.at)) + pair('群历史回补',d.recovery ? title(d.recovery.outcome) + ' · ' + d.recovery.amount + ' 条' : '暂无记录')
+      + (d.recovery?.gaps ? row('可能不连续的序号 · ' + d.recovery.gaps + ' 处',
+        d.recovery.ranges.map(([a,b]) => a === b ? a : a + '–' + b).join('、') + '。消息撤回也可能产生缺口。') : ''),
+      '按北京时间计算。勿扰期间，明确提醒仍会按时处理。');
+    const calls = Object.entries(d.budget.byKind).map(([k,v]) => pair(title(k),v + ' 次')).join('');
+    const budget = block('全局后台用量', pair('计费样本估算',money(d.budget.cost)) + pair('尚未结算的预留',money(d.budget.reserved))
+      + pair('已记录令牌',d.budget.tokens.toLocaleString()) + pair('无完整用量的调用',d.budget.estimated) + calls,
+      '仅统计可选后台调用，正常对话独立计费。缺少用量或价格时保留预估金额。');
+    const receipt = block('投递记录', rows(d.receipts,r => row(title(r.type) + ' · ' + when(r.created),
+      '记录 #' + r.n + (r.message ? ' · 消息 ' + r.message : ''), badge(r.status,r.status === 'unknown')
+        + (r.status === 'unknown' && r.message ? button('recheck','核对',r.n) : '')), '暂无投递记录'),
+      '显示最近 60 项，未知结果排在前面。核对只查询网关，不重发消息。网关确认不代表对方已读。');
+    const log = block('最近决策', rows(d.historyLog,r => row(title(r.feature),when(r.at) + (r.amount ? ' · ' + r.amount : ''),badge(r.outcome)),
+      '暂无决策记录'), '记录触发或跳过的原因，以及实际带进对话的记忆类型和条数。诊断记录不含聊天正文。');
+    return duo(rhythm,budget) + '<div style="height:14px"></div>' + duo(receipt,log);
+  }
+
+  function notes(d) {
+    const reviews = block('待确认外号',rows(d.reviews,r =>
+      row(scopeName(r.scope) + ' · ' + r.person + ' · ' + r.request.aliases.join('、'),
+        '原话「' + r.request.source_quote + '」 · 消息 ' + r.source
+        + (r.request.bio ? '\n简介 ' + r.request.bio : '') + (r.request.lore ? '\n典故 ' + r.request.lore : ''),
+        button('deny','拒绝',r.id) + button('approve','确认',r.id,true)), '没有待审核的外号'),
+      '列出所有授权群的申请，七天后过期。');
+    const facts = block('本人原话', rows(d.memory,m => row(m.slot + ' · ' + m.author + ' · ' + title(m.kind),
+      m.quote + '\n消息 ' + m.source + ' · 第 ' + m.revision + ' 版',button('correct','更正',m.id) + button('forget','忘记',m.id)), '本会话暂无原话记录'),
+      '更正需提供同一人更新的消息 ID 和原话。忘记会清理该来源关联的记录。');
+    const people = block('互动记录', rows(d.relationships,r => row(r.person_id, '最近互动 ' + when(r.lastSeen),badge(r.interactions + ' 次')),
+      '记录本人偏好后可查看相关互动次数'));
+    const archive = block('检索历史资料','<form id="cpSearch" class="cp-actions"><input required aria-label="检索历史记忆" maxlength="200" placeholder="输入关键词"><button type="submit">搜索</button></form><div id="cpMatches"></div>',
+      '可隐藏迁移档案和对应的共享记忆副本。原始迁移文件保持不变。');
+    return reviews + duo(facts,people) + archive;
+  }
+
+  function newReminder() {
+    return '<details class="cp-create"><summary>新建提醒或关心</summary>'
+      + '<form id="cpReminder"><div class="cp-fields">'
+      + '<label>内容<input type="text" name="title" maxlength="120" required></label>'
+      + '<label>北京时间<input type="datetime-local" name="due_at" required></label>'
+      + '<label>安排<select name="schedule"><option value="once">一次提醒</option><option value="daily">每天</option>'
+      + '<option value="weekly">每周</option><option value="hourly">每小时</option>'
+      + '<option value="anniversary">纪念日（每年）</option><option value="concern">关心（一次）</option></select></label>'
+      + '<label>备注（可选）<input name="note" maxlength="300"></label></div>'
+      + '<div class="cp-actions"><button type="submit" class="primary">创建事项</button></div></form></details>';
+  }
+
+  function agenda(d) {
+    const todo = block('提醒与关心',d.owner ? (d.services.canCreateReminder ? newReminder() : '') + rows(d.reminders,r => {
+      const active = r.status === 'open' && !r.migrationOnly && r.deferredReason !== 'imported' && r.delivery !== 'sending';
+      const controls = active ? (r.delivery === 'pending' ? button('move','改期',r.id) : '') + button('done','完成',r.id) + button('cancel','取消',r.id) : '';
+      return row(r.title, [title(r.kind),when(r.due_at),r.recurrence ? title(r.recurrence) : '一次',r.migrationOnly ? '迁移只读' : title(r.delivery)].join(' · ')
+        + (r.note ? '\n' + r.note : ''),badge(r.status) + (r.deferredReason && !r.migrationOnly ? badge(r.deferredReason,true) : '') + controls);
+    }, '暂无提醒') : empty('提醒只在主人私聊内管理'), '改期按北京时间填写。关心会遵守时段、冷却和勿扰设置。');
+    const diary = block('按需查看日记',rows(d.articles,r => row(r.day + ' · ' + r.title,r.summary,
+      button('readDiary','展开',r.id) + button('hideDiary','隐藏',r.id)), d.diaryUnavailable ? '档案暂不可用' : '本会话暂无日记')
+      + '<div id="cpArticle"></div>','活动日记每日整理投递和操作统计，独立于用户事实。');
+    return duo(todo,diary);
+  }
+
+  function media(d) {
+    const svc = d.services, v = svc.stickers;
+    const support = block('本机能力',pair('表情向量服务',v ? title(v.health) : '未启用') + pair('已索引文档', v ? v.indexed + ' / ' + v.total : '—')
+      + pair('本会话最近检索',title(v?.mode)) + pair('FFmpeg', svc.ffmpeg === 'configured' ? '已指定文件' : '跟随系统路径')
+      + [['Codex 生图',svc.codex],['本地克隆语音',svc.tts],['本地转写',svc.asr],['翻唱渲染器',svc.cover],['整曲渲染',svc.fullSong],
+        ['旧记忆档案',svc.archive]].map(([k,ok]) => pair(k,ok ? '已配置' : '未配置')).join('')
+      + row('交互浏览', svc.browser ? '运行文件已配置' : '待配置 ' + (svc.browserMissing || ['Python','布偶熊库']).join('、'),
+        button('checkBrowser', '离线自检')) + '<div class="meta" id="cpBrowserReport" role="status"></div>',
+      '列出本机配置和最近的检索状态，不会主动联网探测。');
+    const tasks = block('会话任务', rows(d.tasks,r => row(title(r.kind) + ' · ' + when(r.created),
+      [r.id,title(r.delivery),r.bytes ? Math.ceil(r.bytes / 1024) + ' KB' : '',r.reason ? title(r.reason) : '',
+        r.coverage?.frames ? '已抽 ' + r.coverage.frames.length + ' 帧' : '',r.speech ? title(r.speech) : ''].filter(Boolean).join(' · '),
+      badge(r.status) + (['queued','running'].includes(r.status) ? button('cancelTask','取消',r.id) : '')), '暂无媒体任务'),
+      '成品暂存 24 小时。结果只能回到原会话，未知回执不会重发。');
+    return duo(tasks,support);
+  }
+  const fields = {
+    dayStart:'主动开始时刻（整点）',dayEnd:'主动结束时刻（整点）',cooldownMinutes:'冷却时间（分钟）',maxUnanswered:'连续无人回应上限',
+    proactivePerDay:'每日主动上限',continuationsPerDay:'主人私聊每日补话上限',continuationSeconds:'补话等待（秒）',repeatDays:'表情降权天数',
+    dailyCalls:'后台每日调用上限',dailyCost:'每日估算金额上限',reserveCost:'每次预留金额',dailyDiary:'自动整理活动日记',
+    concerns:'允许定时关心',recall:'自动回忆',stickerWarmup:'空闲时补表情索引',reviewAllAliases:'所有外号先审核',
+  };
+  function comparisons(cases) {
+    return rows(cases, c => row(c.name, '样例期望 ' + title(c.target),
+      badge(c.before) + ' → ' + badge(c.after, c.after !== c.target)), '没有可比较的样例');
+  }
+  function settings(d) {
+    const config = pendingPolicy || d.policy.settings;
+    const form = Object.entries(fields).map(([k,label]) => {
+      const toggle = typeof config[k] === 'boolean';
+      const attrs = toggle ? 'type="checkbox"' + (config[k] ? ' checked' : '')
+        : 'type="number" min="0" step="' + (['dailyCost','reserveCost'].includes(k) ? '0.001' : '1') + '" required value="' + esc(config[k]) + '"';
+      return '<label class="' + (toggle ? 'cp-check' : '') + '">' + esc(label) + '<input name="' + k + '" ' + attrs + '></label>';
+    }).join('');
+    const actions = '<div class="cp-actions">' + button('evaluate','对比样例') + button('save','保存全局设置','',true) + '</div>';
+    const policy = block('全局策略 · 第 ' + d.policy.revision + ' 版', '<form id="cpPolicy"><div class="cp-fields">' + form + '</div>' + actions + '</form>',
+      '开始时刻包含在时段内，结束时刻不包含。补话上限为 0 时关闭。表情降权为 0 天时沿用半小时。金额上限为 0 时只限制次数。');
+    const { counts, patch } = d.suggestions;
+    const rec = Object.entries(patch).map(([k,v]) => fields[k] + ' → ' + (v === true ? '开启' : v)).join('，');
+    const feedback = block('本会话反馈',pair('打扰 / 表情重复 / 外号误认',[counts.interrupt, counts.sticker, counts.alias].join(' / '))
+      + (rec ? row('建议调整全局策略',rec,button('accept','填入草稿')) : empty('暂时没有匹配的调整建议'))
+      + rows(d.feedback, r => row(r.message, when(r.time)), '暂无反馈'), '按关键词汇总最近 80 条反馈。填入草稿后需要手动保存。');
+    const history = block('全局设置版本',rows([...d.history, {revision:0}],v => row(v.revision ? '第 ' + v.revision + ' 版' : '默认设置',
+      v.changed ? when(v.changed) : '',v.revision === d.policy.revision ? badge('当前') : button('rollback','恢复此版',v.revision)), '尚无版本'));
+    const bench = block('固定样例对比','<div id="cpEval">' + comparisons(d.suggestions.cases) + '</div>',
+      '初始显示当前策略与反馈建议。修改草稿后点“对比样例”查看变化。测试使用虚构情境，比较决策规则，不调用模型。');
+    return policy + duo(feedback,history) + bench;
+  }
+  function draw() {
+    const d = data;
+    if (!d) return;
+    const unknown = (d.receipts || []).filter(r => r.status === 'unknown').length;
+    const vec = d.services.stickers;
+    el('Scope').innerHTML = d.scopes.length ? d.scopes.map(k => '<option value="' + esc(k) + '"' + (k === d.scope ? ' selected' : '') + '>' + esc(scopeName(k)) + '</option>').join('') : '<option value="">暂无会话</option>';
+    el('Info').textContent = [title(d.services.mode), d.services.online ? '网关在线' : '网关离线',
+      d.services.paused ? '已暂停' : '', d.scope && !d.services.scopeAllowed ? '当前模式不允许该会话发送' : '',
+      d.budget.day + ' · 北京时间'].filter(Boolean).join('  ·  ');
+    el('Metrics').innerHTML = metric('待核对投递',unknown,'当前列表 · 未知结果不会重发')
+      + metric('待确认外号',d.reviews.length,'所有已授权群')
+      + metric('后台调用',d.budget.calls + ' / ' + d.policy.settings.dailyCalls,'今日全局 · 已计 ' + money(d.budget.cost))
+      + metric('表情检索',title(vec?.mode),vec?.enabled ? '当前会话已索引 ' + vec.indexed + ' / ' + vec.total : '向量服务未配置');
+    root.querySelectorAll('[data-cp-tab]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cpTab === tab)));
+    el('Body').innerHTML = !d.scope && tab !== 'settings' ? empty('请先接入一个已授权的会话。全局策略可在“策略与反馈”中设置。')
+      : ({ state,notes,agenda,media,settings })[tab](d);
+  }
+  async function request(action, payload = {}) {
+    const r = await api('/api/companion', 'POST', { scope:data.scope, action, ...payload });
+    if (!r?.ok) throw new Error(r?.error || '操作失败');
+    return r.value;
+  }
+  async function load(scope = el('Scope').value || '') {
+    const n = ++generation;
+    if (window.__CAT_SIDECAR__ || window.__CAT_MCP_APP__) {
+      el('Info').textContent = '请在本机管理员控制台打开陪伴管理。';
+      return;
+    }
+    el('Info').textContent = '正在加载…';
+    el('Reload').disabled = true;
+    const previousRevision = data?.policy?.revision;
+    if (scope !== data?.scope) {
+      data = null;
+      results = [];
+      el('Body').replaceChildren();
+      el('Metrics').replaceChildren();
+    }
+    try {
+      const r = await api('/api/companion' + (scope ? '?scope=' + encodeURIComponent(scope) : ''));
+      if (n !== generation) return;
+      if (!r?.ok) throw new Error(r?.error || '无法加载');
+      if (pendingPolicy && previousRevision !== r.value.policy.revision) {
+        pendingPolicy = null;
+        showConsoleToast('全局策略已更新，已重新加载');
+      }
+      data = r.value;
+      draw();
+    } catch (e) {
+      if (n !== generation) return;
+      el('Body').replaceChildren();
+      el('Metrics').replaceChildren();
+      el('Info').textContent = String(e.message || '无法加载');
+      data = null;
+    } finally { if (n === generation) el('Reload').disabled = false; }
+  }
+  function policyDraft() {
+    const form = el('Policy');
+    return Object.fromEntries(Object.keys(fields).map(k => {
+      const input = form.elements.namedItem(k);
+      return [k,input.type === 'checkbox' ? input.checked : input.valueAsNumber];
+    }));
+  }
+  let results = [];
+  async function act(action, id) {
+    const rev = data.policy.revision;
+    if (action === 'checkBrowser') {
+      const dest = el('BrowserReport');
+      dest.textContent = '正在检查本地依赖…';
+      const r = await request(action);
+      if (!dest.isConnected) return;
+      const reason = { missing_files:'缺少运行文件', imports:'无法加载依赖', proxy:'代理地址无效', busy:'已有检查在进行',
+        contract:'布偶熊接口不兼容', dependencies:'缺少 Python 依赖' };
+      const detail = Object.entries(r.versions || {}).map(([k, v]) => k + ' ' + (v === 'missing' ? '缺失' : v));
+      dest.textContent = [r.ready ? '本地接口通过' : reason[r.reason] || '自检失败',
+        r.ready && !r.pinned ? '依赖版本与参考版本不同' : '', ...detail, '未启动浏览器'].filter(Boolean).join(' · ');
+      return;
+    }
+    if (action === 'quiet' || action === 'resume') await request('quiet',{ minutes:action === 'quiet' ? 60 : 0 });
+    else if (action === 'approve' || action === 'deny') {
+      const r = data.reviews.find(r => r.id === id);
+      if (!r || !await uiConfirm((action === 'approve' ? '确认' : '拒绝') + '将“' + r.request.aliases.join('、') + '”关联到 ' + r.scope + ' 的 ' + r.person + '？')) return;
+      await request('review',{ id,scope:r.scope,approved:action === 'approve' });
+    } else if (action === 'forget' || action === 'correct') {
+      const m = data.memory.find(r => r.id === id);
+      if (action === 'forget') {
+        if (!await uiConfirm('忘记“' + m.slot + '”并清理同一来源关联的记忆和待办？该会话会重新建立上下文。')) return;
+        await request('forget',{ id,revision:m.revision });
+      } else {
+        const source = await uiPrompt('请输入该成员更新的 QQ 消息 ID');
+        if (!source) return;
+        const quote = await uiPrompt('请输入这条消息中的逐字原话');
+        if (!quote) return;
+        await request('correct',{ id,revision:m.revision,source_id:source.trim(),quote:quote.trim() });
+      }
+    } else if (action === 'hide' || action === 'hideDiary') {
+      const item = action === 'hideDiary' ? { id,kind:'journal_entries' } : results[Number(id)];
+      if (!item || !await uiConfirm('从当前会话隐藏该条内容和关联共享副本？本地活动日记正文会清除，迁移库原数据保留。')) return;
+      await request('hide',{ id:item.id,kind:item.kind });
+    } else if (action === 'readDiary') {
+      const { entry } = await request('diary',{ id });
+      el('Article').innerHTML = row(entry.title,entry.content);
+      return;
+    } else if (action === 'recheck') {
+      const result = await request('recheck',{ n:Number(id) });
+      showConsoleToast(result.confirmed ? '网关已确认' : '仍然无法确认，未重发');
+      return load(data.scope);
+    } else if (action === 'cancelTask') {
+      if (!await uiConfirm('取消这个媒体任务？')) return;
+      await request('cancelTask',{ id });
+    } else if (['move','done','cancel'].includes(action)) {
+      const item = data.reminders.find(r => r.id === id);
+      const status = ({ move:'open', done:'done', cancel:'cancelled' })[action];
+      const args = { id,revision:item.revision,status };
+      if (action === 'move') {
+        args.due_at = await uiPrompt('新的北京时间，请填写 YYYY-MM-DD HH:mm:ss',
+          new Date(Date.parse(item.due_at) + 28800000).toISOString().slice(0,19).replace('T',' '));
+        if (!args.due_at) return;
+      } else if (!await uiConfirm('将“' + item.title + '”标记为' + title(status) + '？')) return;
+      await request('reminder',args);
+    } else if (action === 'accept') {
+      pendingPolicy = { ...policyDraft(), ...data.suggestions.patch };
+      draw();
+      showConsoleToast('建议已填入草稿，尚未保存');
+      return act('evaluate','');
+    } else if (action === 'evaluate' || action === 'save') {
+      if (!el('Policy').reportValidity()) return;
+      const patch = policyDraft();
+      const result = await request('evaluate',{ patch });
+      el('Eval').innerHTML = comparisons(result.cases);
+      if (action === 'evaluate') { el('Eval').scrollIntoView({ block:'nearest' }); return; }
+      if (!await uiConfirm('保存为新的全局版本？这些设置会影响所有会话。')) return;
+      await request('save',{ revision:rev,patch });
+      pendingPolicy = null;
+    } else if (action === 'rollback') {
+      if (!await uiConfirm('将所选版本恢复为新的全局设置？')) return;
+      await request('rollback',{ target:Number(id),revision:rev });
+      pendingPolicy = null;
+    } else return;
+    showConsoleToast('已更新');
+    await load(data.scope);
+  }
+  root.addEventListener('input', e => {
+    if (e.target.closest('#cpPolicy')) {
+      pendingPolicy = policyDraft();
+      el('Eval').innerHTML = empty('草稿已改动，点“对比样例”重新计算。');
+    }
+  });
+  root.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (e.target.id === 'cpReminder' && !changing && data) {
+      const form = new FormData(e.target);
+      const schedule = String(form.get('schedule'));
+      const kind = ['anniversary','concern'].includes(schedule) ? schedule : 'reminder';
+      const payload = { title:form.get('title').trim(),note:form.get('note').trim(),due_at:form.get('due_at'),kind };
+      if (['hourly','daily','weekly'].includes(schedule)) payload.recurrence = schedule;
+      const n = generation;
+      changing = true;
+      try {
+        const label = e.target.querySelector('select').selectedOptions[0].textContent;
+        if (!await uiConfirm('确定在主人私聊创建“' + payload.title + '”？北京时间 ' + payload.due_at.replace('T',' ') + ' · ' + label)
+          || n !== generation) return;
+        const r = await request('createReminder', payload);
+        showConsoleToast(r.alreadyCreated ? '相同事项已存在' : '已创建');
+        if (n === generation) await load(data.scope);
+      } catch (error) { showConsoleToast(error.message); }
+      finally { changing = false; }
+      return;
+    }
+    if (e.target.id !== 'cpSearch' || changing) return;
+    const n = generation;
+    const dest = el('Matches');
+    try {
+      const value = await request('archive',{ query:e.target.querySelector('input').value });
+      if (n !== generation || !dest.isConnected) return;
+      results = value.entries;
+      dest.innerHTML = rows(results,(r,i) => row(title(r.kind) + ' · ' + r.title,r.content,
+        ['memories','personal_notes','relationship_views'].includes(r.kind) ? button('hide','隐藏',i) : ''),'没有找到匹配资料');
+    } catch (error) { showConsoleToast(error.message); }
+  });
+  root.addEventListener('click',async e => {
+    const b = e.target.closest('button');
+    if (!b || changing || !data) return;
+    if (b.dataset.cpTab) { tab = b.dataset.cpTab; draw(); return; }
+    if (!b.dataset.cp) return;
+    changing = true;
+    b.disabled = el('Scope').disabled = el('Reload').disabled = true;
+    try { await act(b.dataset.cp,b.dataset.id); }
+    catch (error) { showConsoleToast(error.message || '操作失败'); }
+    finally { b.disabled = el('Scope').disabled = el('Reload').disabled = changing = false; }
+  });
+  el('Scope').addEventListener('change',() => load());
+  el('Reload').addEventListener('click',() => load(data?.scope || ''));
+  return { load };
+})();
+
 const consolePages = {
+  companion: ['陪伴管理', '会话记录与陪伴设置', '查看发送回执、记忆来源和待办，核对聊天节奏与后台用量。'],
   onboarding: ['机器人接入', '三步接入 OneBot，在反重力里开始养猫。', '支持 NapCatQQ、LLOneBot、Lagrange 等任意标准 OneBot v11 协议端，可视化测试并勾选群聊白名单。'],
   bilibili: ['B站接入', '扫码连上哔哩哔哩，陪你一起看片聊天。', '零依赖扫码接入 B 站账号，支持群聊直接读懂 BV 视频字幕与热评，以及私信与评论安全互动。'],
   overview: ['运行总览', '让每一次连接，都自然发生。', '掌握 OneBot 机器人与 Antigravity 猫猫的实时状态。'],
@@ -9223,7 +9661,9 @@ window.setConsolePage = setConsolePage;
 function setConsolePage(page, { updateHash = true, focus = false, target = '' } = {}) {
   page = normalizeConsolePage(page);
   currentConsolePage = page;
-  document.querySelectorAll('[data-page]').forEach(el => { el.hidden = el.dataset.page !== page; });
+  document.querySelectorAll('[data-page]').forEach(el => {
+    el.hidden = el.dataset.page !== page || (el.id === 'onboardingQuickBanner' && el.dataset.connected === 'true');
+  });
   document.querySelectorAll('#mainNav [data-view]').forEach(button => {
     const selected = button.dataset.view === page;
     button.classList.toggle('active', selected);
@@ -9239,6 +9679,7 @@ function setConsolePage(page, { updateHash = true, focus = false, target = '' } 
   // 触发当前页面所有顶层卡片与二级子卡片波浪式交错缓出弹出
   triggerPageCardCascade(page);
   if (page === 'overview') requestAnimationFrame(() => syncLiquidEffortThumb({ immediate: true }));
+  if (page === 'companion') void companionView.load();
   if (page === 'slang') requestAnimationFrame(syncSlangTabIndicator);
   if (page === 'persona' && typeof refreshRoles === 'function') {
     void refreshRoles({ force: true });
@@ -9342,7 +9783,8 @@ function updateOverview(status, modeLabel) {
   if (banner) {
     const hasAllow = ((status.allowGroups || []).length > 0) || ((status.allowPrivate || []).length > 0) || Boolean(status.ownerQQ);
     const obConn = Boolean(obStatus && obStatus.connected);
-    banner.hidden = obConn && hasAllow;
+    banner.dataset.connected = obConn && hasAllow ? 'true' : 'false';
+    banner.hidden = currentConsolePage !== 'overview' || banner.dataset.connected === 'true';
     if (!obConn) {
       document.getElementById('onboardingBannerTitle').textContent = '🔌 第一步：接入你的 OneBot v11 机器人（NapCat / LLOneBot / Lagrange）';
       document.getElementById('onboardingBannerDesc').textContent = status.reverseWsUrl

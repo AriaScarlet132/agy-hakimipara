@@ -190,7 +190,7 @@ export class StickerState {
     if (!claim.changes) throw new Error('本轮该图已发送或结果未知，请勿重发');
     let status = 'unknown', message = null;
     try {
-      const result = await dispatch();
+      const result = await dispatch(claim.lastInsertRowid);
       if (result?.status === 'failed' && Number.isInteger(result.retcode) && result.retcode !== 0) {
         status = 'rejected';
         throw new Error('QQ 拒绝发送表情');
@@ -207,6 +207,11 @@ export class StickerState {
     } finally {
       this.db.prepare('UPDATE deliveries SET status=?,message=? WHERE seq=?').run(status, message, claim.lastInsertRowid);
     }
+  }
+
+  confirmReceipt(scope, seq, message) {
+    this.db.prepare("UPDATE deliveries SET status='confirmed',message=? WHERE scope=? AND seq=? AND status='unknown'")
+      .run(message, scopeOf(scope), Number(seq));
   }
 
   retireSent(key, actor, request, reply = '') {

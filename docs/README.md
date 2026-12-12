@@ -10,6 +10,7 @@
 | [权限与安全规则](../RULES.md) | 四种运行模式、权限分层、九条安全沙箱铁律、双层提示词与管理命令 |
 | [安全基线与威胁模型](guides/SECURITY_BASELINE.md) | 准入控制、工具沙箱、出站审计、控制台鉴权、Windows ACL 收紧与发布回归清单 |
 | [发布前隐私扫描](guides/PRIVACY.md) | `npm run privacy-scan` 工作树与 Git 历史敏感信息检查规范 |
+| [陪伴管理](companion.md) | QQ 投递核对、记忆和外号、提醒与勿扰、媒体任务、反馈样例、后台预算及备份 |
 | [控制台「令牌与花费」看板](guides/TOKEN_USAGE_CONSOLE.md) | Token 用量账本、峰谷计价折算、API 接口与存储压缩机制 |
 | [人格卡写作规范](../roles/README.md) | `roles/*.md` 角色设定编写指南与模式标记语法 |
 | [仓库目录地图](FOLDER_MAP.md) | 顶层目录职责、代码与用户数据隔离结构及脚本说明 |

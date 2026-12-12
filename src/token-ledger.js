@@ -104,6 +104,7 @@ export function createTokenLedger({
   log = () => {},
   priceTable = DEFAULT_PRICE_TABLE,
   resolveKey,
+  onUsage,
   maxLines = 20000,
   now = () => Date.now()
 } = {}) {
@@ -434,6 +435,11 @@ export function createTokenLedger({
       provider: eventProvider ?? prev?.provider,
       b: buckets
     };
+    if (origin === 'live' && onUsage) {
+      const price = priceUsage(buckets, { model: record.model, at: t, table: priceTable });
+      try { onUsage(sessionId, sk, totalTokensOf(buckets), price.cost.total); }
+      catch (error) { log('更新后台用量失败', error.code || error.name); }
+    }
     samples.set(sk, {
       sessionId, key, seq, t, turn, step, retry,
       model: record.model, provider: record.provider, buckets

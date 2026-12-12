@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pixelPng } from './fixture-pixel.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -35,11 +36,16 @@ function encodeFrame(payloadStr, masked = false) {
   let header;
   if (len < 126) {
     header = Buffer.from([0x81, maskBit | len]);
-  } else {
+  } else if (len <= 0xffff) {
     header = Buffer.alloc(4);
     header[0] = 0x81;
     header[1] = maskBit | 126;
     header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x81;
+    header[1] = maskBit | 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
   }
   if (!masked) return Buffer.concat([header, payload]);
   const maskKey = crypto.randomBytes(4);
@@ -652,18 +658,59 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
 
     // 3. Connect mock NapCat reverse WS client into bridgePort
     const avatarDeliveries = [];
-    const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const pixel = pixelPng.toString('base64');
     peer = await dialReverseMockBot({
       port: bridgePort,
       token: 'e2e-ob-tok',
       onAction(request) {
         if (request.action === 'get_image') return { status: 'ok', retcode: 0, data: { base64: pixel }, echo: request.echo };
+        if (request.action === 'get_msg') {
+          const index = Number(request.params.message_id) - 9001;
+          if (!avatarDeliveries[index]) return { status: 'failed', retcode: 100, echo: request.echo };
+          return { status: 'ok', retcode: 0, data: {
+            message_id: index + 9001, user_id: 20001, target_id: avatarDeliveries[index].user_id,
+            message_type: 'private', message: avatarDeliveries[index].message,
+          }, echo: request.echo };
+        }
         if (request.action !== 'send_private_msg') return handleMockAction(request);
         avatarDeliveries.push(request.params);
-        return { status: 'ok', retcode: 0, data: { message_id: 9001 }, echo: request.echo };
+        return { status: 'ok', retcode: 0, data: { message_id: 9000 + avatarDeliveries.length }, echo: request.echo };
       },
     });
     await new Promise((r) => setTimeout(r, 150));
+
+    // Companion administration is explicitly separate from sidecar and model access.
+    const adminPath = 'http://127.0.0.1:' + bridgePort + '/api/companion';
+    const adminHeaders = { 'x-console-token': consoleToken, 'content-type': 'application/json' };
+    const adminPost = data => fetch(adminPath, { method: 'POST', headers: adminHeaders, body: JSON.stringify(data) });
+    assert.equal((await fetch(adminPath)).status, 401);
+    assert.equal((await fetch(adminPath, { headers: { ...adminHeaders, 'x-agent-call': '1' } })).status, 403);
+    assert.equal((await fetch(adminPath, { headers: { ...adminHeaders, 'x-agent-token': ownerAgentToken } })).status, 403);
+    assert.equal((await fetch('http://127.0.0.1:' + sidecarPort + '/api/companion')).status, 403);
+    const dashboard = await (await fetch(adminPath, { headers: adminHeaders })).json();
+    assert.equal(dashboard.ok, true, dashboard.error);
+    assert.equal(dashboard.value.scope, ownerKey);
+    assert.ok(!dashboard.value.scopes.includes(otherKey));
+    for (const token of [consoleToken, ownerAgentToken, otherAgentToken, 'e2e-ob-tok']) assert.ok(!JSON.stringify(dashboard).includes(token));
+    assert.equal((await fetch(adminPath + '?scope=' + otherKey, { headers: adminHeaders })).status, 403);
+    const patch = { dailyCalls: 5, cooldownMinutes: 120, repeatDays: 1 };
+    const sample = await (await adminPost({ action: 'evaluate', patch })).json();
+    assert.ok(sample.value.cases.some(c => c.before !== c.after));
+    const applied = await (await adminPost({ action: 'save', patch, revision: 0 })).json();
+    assert.equal(applied.value.revision, 1);
+    assert.equal((await adminPost({ action: 'save', patch, revision: 0 })).status, 409);
+    assert.equal((await adminPost({ action: 'save', patch: { arbitrary: true }, revision: 1 })).status, 400);
+    const rollback = await (await adminPost({ action: 'rollback', target: 0, revision: 1 })).json();
+    assert.equal(rollback.value.settings.cooldownMinutes, dashboard.value.policy.settings.cooldownMinutes);
+    assert.equal(rollback.value.revision, 2);
+    assert.equal((await adminPost({ action: 'quiet', scope: otherKey, minutes: 15 })).status, 403);
+    assert.equal((await adminPost({ action: 'quiet', scope: ownerKey, minutes: 15 })).status, 200);
+    assert.equal((await (await fetch(adminPath, { headers: adminHeaders })).json()).value.stats.muted, true);
+    assert.equal((await adminPost({ action: 'quiet', scope: ownerKey, minutes: 0 })).status, 200);
+    assert.equal((await adminPost({ action: 'recheck', scope: ownerKey, n: 999 })).status, 409);
+    assert.equal((await adminPost({ action: 'resend', scope: ownerKey, n: 1 })).status, 403);
+    assert.equal((await (await adminPost({ action: 'checkBrowser' })).json()).value.reason, 'missing_files');
+    assert.equal(avatarDeliveries.length, 0);
 
     // 4. Verify /api/onebot/config, /api/onebot/test, /api/onebot/contacts, /api/onebot/proxy
     const obCfgRes = await fetch(`http://127.0.0.1:${bridgePort}/api/onebot/config`, {
@@ -832,6 +879,21 @@ await test('Bridge E2E boot: isolated QQ_CAT_DATA_DIR + Reverse WS + Console Onb
         });
         assert.equal(res.status, 200);
       };
+      await configure({ tools: { mediaJob: false, sendGeneratedImage: false } });
+      assert.equal((await invoke('qq_media_job', { action: 'list' })).isError, true);
+      const locked = new Client({ name: 'disabled-media-test', version: '1.0.0' });
+      try {
+        await locked.connect(new StdioClientTransport({
+          command: process.execPath, args: [path.join(ROOT, 'src', 'mcp-onebot-safe.js')],
+          env: { QQ_CAT_DATA_DIR: tmpDataDir, QQ_BRIDGE_SELF_KEY: ownerKey }, stderr: 'ignore',
+        }));
+        const tools = new Set((await locked.listTools()).tools.map(t => t.name));
+        for (const name of ['qq_media_job', 'qq_send_generated_image', 'qq_codex_generate_image']) assert.ok(!tools.has(name));
+      } finally { await locked.close(); }
+      await configure({ tools: { mediaJob: true, sendGeneratedImage: true } });
+      const jobs = await invoke('qq_media_job', { action: 'list' });
+      assert.equal(jobs.isError, true);
+      assert.match(jobs.content[0].text, /二代模式已关闭/);
       await configure({ sticker: { searchPreviews: false, learnOnView: false } });
       assert.equal((await search('给你一个抱抱')).content.length, 1);
       const unlearned = await invoke('qq_get_message_images', { messageId: '3008' });

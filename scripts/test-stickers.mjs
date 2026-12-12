@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pixelPng } from './fixture-pixel.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import { StickerVectors } from '../src/sticker-vectors.js';
 
 const group = 'group:12345', other = 'private:20002';
 const media = { kind: 'image', subType: '1', summary: '猫咪挥手' };
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+const png = Buffer.from(pixelPng);
 const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
 const sent = message_id => ({ status: 'ok', retcode: 0, data: { message_id } });
 const entries = [

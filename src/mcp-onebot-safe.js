@@ -434,6 +434,8 @@ const TOOL_CONFIG_FLAGS = {
   qq_get_self_image: 'getSelfImage',
   qq_send_self_image: 'sendSelfImage',
   qq_send_generated_image: 'sendGeneratedImage',
+  qq_codex_generate_image: 'codexGenerateImage',
+  qq_media_job: 'mediaJob',
   qq_sticker_note: 'stickerNote',
   qq_set_sticker_remark: 'setStickerRemark',
 };
@@ -1487,6 +1489,27 @@ if (cfg.socialV2?.tools?.sendSelfImage !== false) {
   );
 }
 
+server.tool(
+  'qq_media_job',
+  '在当前会话列出任务和可见附件。read 根据原始 messageId 和附件 index 读取视频、图片文件或主人提供的音频。可查进度、取消、取结果，或发送尚未投递的成品。视频可选本地转写。',
+  {
+    key: z.string(), token: z.string(), action: z.enum(['list', 'read', 'status', 'result', 'cancel', 'send']),
+    id: z.string().uuid().optional(), messageId: z.union([z.string(), z.number()]).optional(),
+    index: z.number().int().min(0).max(99).optional(), background: z.boolean().optional(), speech: z.boolean().optional(),
+    songMode: z.enum(['clip', 'cover', 'full']).optional(), start: z.number().int().min(0).max(3600).optional(),
+  },
+  async ({ token, ...args }) => {
+    try {
+      const { image, ...data } = await agentApiLongPoll('/api/socialV2/media-job', {
+        method: 'POST', headers: { 'x-agent-token': token }, body: JSON.stringify(args), timeoutMs: 250000,
+      });
+      const content = [{ type: 'text', text: serializeModelData(data) }];
+      if (image?.data) content.push({ type: 'image', data: image.data, mimeType: image.mimeType });
+      return { content };
+    } catch (error) { return { isError: true, content: [{ type: 'text', text: String(error.message || '媒体读取失败') }] }; }
+  },
+);
+
 if (cfg.socialV2?.tools?.sendGeneratedImage !== false) {
   server.tool(
     'qq_send_generated_image',
@@ -1538,18 +1561,19 @@ if (cfg.socialV2?.tools?.sendGeneratedImage !== false) {
     {
       key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
       token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
+      background: z.boolean().optional(), send: z.boolean().optional(),
       prompt: z.string().min(2).max(3000).describe('详细的画面视觉描述（推荐用清晰的英文或中文描述构图、画风、人物特征与光影；若带了 referenceMessageIds，可用 image 1 / image 2 指代参考图）'),
       shape: z.string().optional().describe('画幅比例，支持 "1:1 square"（默认）、"16:9 landscape"（横屏）、"9:16 vertical"（竖屏/portrait）'),
       referenceMessageIds: z.array(z.union([z.string(), z.number()])).max(3).optional().describe('可选，参考图所在的群消息 messageId 列表（最多 3 条），用于按群友发的设计图/原图进行二创改图'),
       replyToMessageId: z.union([z.string(), z.number()]).optional().describe('可选，发图时引用/回复某条消息的 messageId'),
       atUserId: z.union([z.string(), z.number()]).optional().describe('可选，发图时顺便 @ 某位群友的 QQ 号'),
     },
-    async ({ key, token, prompt, shape, referenceMessageIds, replyToMessageId, atUserId }) => {
+    async ({ key, token, prompt, shape, referenceMessageIds, replyToMessageId, atUserId, background, send }) => {
       try {
         const body = {
           key,
           prompt,
-          shape: normalizeCodexShape(shape),
+          shape: normalizeCodexShape(shape), background, send,
           referenceMessageIds: Array.isArray(referenceMessageIds) ? referenceMessageIds.map(String) : [],
         };
         if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '') {
@@ -1762,6 +1786,29 @@ server.tool(
       return { content };
     } catch (error) {
       return { content: [{ type: 'text', text: `读取 B 站视频失败：${error?.message ?? error}` }], isError: true };
+    }
+  },
+);
+
+server.tool(
+  'bili_read_comments',
+  '只读视频评论。target 选视频，cursor 续页，thread 查楼中楼，image 看评论配图。每次使用一项，本会话引用五分钟有效。',
+  {
+    target: z.string().min(1).max(1500).optional(), sort: z.enum(['hot', 'newest']).optional(),
+    limit: z.number().int().min(1).max(20).optional(), cursor: z.string().uuid().optional(),
+    thread: z.string().uuid().optional(), image: z.string().uuid().optional(),
+  },
+  async args => {
+    try {
+      if (!RAW_SELF_KEY_ENV) throw new Error('请在已绑定的聊天会话中读取');
+      const { image, ...data } = await agentApi('/api/bili/agent/comments', {
+        method: 'POST', timeoutMs: 55000, body: JSON.stringify({ ...args, key: RAW_SELF_KEY_ENV }),
+      });
+      const content = [{ type: 'text', text: serializeModelData(data) }];
+      if (image?.data) content.push({ type: 'image', ...image });
+      return { content };
+    } catch (error) {
+      return { content: [{ type: 'text', text: String(error.message || '评论读取失败') }], isError: true };
     }
   },
 );

@@ -711,6 +711,7 @@ process.stdin.on('end', () => {
   fs.writeFileSync(${JSON.stringify(codexCapture)}, JSON.stringify({ args, stdinBuf, refExists }), 'utf8');
   const outDir = path.join(process.env.CODEX_HOME, 'generated_images', sid);
   fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, 'test-marker.txt'), 'other file');
   // Valid PNG header + 20KB payload (> 16KB threshold)
   const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const body = Buffer.alloc(20480, 0x42);
@@ -751,6 +752,8 @@ process.stdin.on('end', () => {
       assert.equal(res.ok, true);
       assert.ok(fs.existsSync(res.outputPath));
       assert.ok(res.bytes > 20_000);
+      const sessionDir = path.join(fakeCodexHome, 'generated_images', '019d3d00-0000-7000-8000-000000000001');
+      assert.deepEqual(fs.readdirSync(sessionDir), ['test-marker.txt']);
 
       const cap = JSON.parse(fs.readFileSync(codexCapture, 'utf8'));
       assert.ok(cap.args.includes('exec'));
@@ -759,6 +762,9 @@ process.stdin.on('end', () => {
       assert.equal(cap.refExists, true);
       assert.ok(cap.stdinBuf.includes('16:9 landscape'));
       assert.ok(cap.stdinBuf.includes('赛博朋克霓虹风格'));
+      await assert.rejects(generateImageWithCodex({ prompt: '同一会话的过期结果', outputDir: outDir,
+        codexBin: fakeCodexLauncher, timeoutMs: 5_000 }), /未能在时限内/);
+      assert.ok(fs.existsSync(path.join(sessionDir, 'test-marker.txt')));
     } finally {
       if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
       else process.env.CODEX_HOME = prevCodexHome;

@@ -205,7 +205,7 @@ test('MCP validates/forwards read watermarks and wait purposes against an isolat
       command: process.execPath,
       args: [path.join(fixture, 'src', 'mcp-onebot-safe.js')],
       cwd: fixture,
-      env: { ...process.env, QQ_CAT_DATA_DIR: fixture },
+      env: { ...process.env, QQ_CAT_DATA_DIR: fixture, QQ_BRIDGE_SELF_KEY: 'group:123' },
       stderr: 'pipe'
     });
     client = new Client({ name: 'qq-model-view-test', version: '1.0.0' });
@@ -292,6 +292,22 @@ test('MCP validates/forwards read watermarks and wait purposes against an isolat
       replyToMessageId: '-1423670169',
     });
 
+    const queued = { ...common, prompt: 'test scene', background: true, send: false };
+    await client.callTool({ name:'qq_codex_generate_image', arguments:queued });
+    assert.equal(requests.at(-1).body.background, true);
+    assert.equal(requests.at(-1).body.send, false);
+    const ref = 'f2177bea-ade7-44ec-a2db-61b4a314068f';
+    await client.callTool({ name:'qq_media_job', arguments:{ ...common, action:'result', id:ref } });
+    assert.equal(requests.at(-1).url, '/api/socialV2/media-job');
+    assert.equal(requests.at(-1).token, common.token);
+    assert.deepEqual(requests.at(-1).body, { key:common.key, action:'result', id:ref });
+    await client.callTool({ name:'bili_read_comments', arguments:{ thread:ref, limit:4 } });
+    assert.equal(requests.at(-1).url, '/api/bili/agent/comments');
+    assert.deepEqual(requests.at(-1).body, { key:common.key, thread:ref, limit:4 });
+    const count = requests.length;
+    const denied = await client.callTool({ name:'qq_media_job', arguments:{ ...common, action:'list', key:'group:456' } });
+    assert.equal(denied.isError, true);
+    assert.equal(requests.length, count);
     for (const value of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, '21']) {
       const before = requests.length;
       for (const name of ['qq_mark_read', 'qq_set_wake_config']) {

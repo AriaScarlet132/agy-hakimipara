@@ -1112,6 +1112,10 @@ export class OneBotClient extends EventEmitter {
    * 发送一个 OneBot v11 动作并返回原始信封 `{ status, retcode, data, wording, echo }`
    */
   async request(action, params = {}, options = {}) {
+    // Never replay writes across transports after a lost acknowledgement.
+    if (!/^(?:get_|fetch_|can_send_|_get_|check_url_safely$)/.test(action)) {
+      options = { ...options, noReplay: true };
+    }
     let sock = this._pickActionSocket();
     if (!sock && this.mode !== 'ws-reverse' && !this._closedByUser) {
       try {

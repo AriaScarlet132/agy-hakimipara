@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pixelPng } from './fixture-pixel.mjs';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
@@ -193,7 +194,7 @@ async function freePort() {
   return port;
 }
 
-test('bridge loopback: console authentication, hot modes, preflight veto and stale cursor safety', { timeout: 45000 }, async (t) => {
+test('bridge loopback: console authentication, media delivery, hot modes, preflight veto and stale cursor safety', { timeout: 60000 }, async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hakimi-bridge-decision-'));
   const stateDir = path.join(dir, 'state');
   const socialFile = path.join(stateDir, 'social-v2.json');
@@ -234,16 +235,18 @@ test('bridge loopback: console authentication, hot modes, preflight veto and sta
   const sidecarPort = await freePort();
   const ids = {
     off: '30001', shadow: '30002', active: '30003', stale: '30004', switch: '30005',
-    shadowUnavailable: '30006', directed: '30007'
+    shadowUnavailable: '30006', directed: '30007', budget: '30008', budgetAt: '30009'
   };
   const noTriggers = { atMention: true, nameMention: false, poke: false, question: false, keywords: [], probability: 0 };
   const conversations = Object.fromEntries(Object.entries(ids).map(([kind, id]) => ['group:' + id, {
     bootstrapSent: true, wakeConfig: {
       mode: 'diving', infinite: true, batchWindowMs: 1000, confirmedBy: 'agent', confirmedAt: Date.now(),
-      triggers: { ...noTriggers, anyMessage: ['off', 'shadow', 'shadowUnavailable'].includes(kind) }
+      triggers: { ...noTriggers, anyMessage: ['off', 'shadow', 'shadowUnavailable', 'budget'].includes(kind) }
     }
   }]));
   await fs.mkdir(stateDir);
+  const ownerKey = 'private:40001';
+  conversations[ownerKey] = { agentToken: '0123456789abcdef'.repeat(2), bootstrapSent: true };
   await fs.writeFile(socialFile, JSON.stringify({ conversations }));
   await fs.writeFile(path.join(stateDir, 'mode.json'), JSON.stringify({ mode: 'reserved2' }));
   await fs.writeFile(path.join(dir, 'fixture-key.txt'), 'offline-fixture-key');
@@ -252,9 +255,10 @@ test('bridge loopback: console authentication, hot modes, preflight veto and sta
     allow: { groups: Object.values(ids), private: ['40001'] },
     ownerQQ: '40001',
     replyDecider: { apiKeyFile: 'fixture-key.txt' },
+    bearTts: { url: 'http://127.0.0.1:9880', token: 'test-tts' },
     onebot: { preset: 'napcat-reverse', mode: 'ws-reverse' },
     agy: { binaryPath: process.execPath, workspaceDir: dir },
-    socialV2: { enabled: true, autoReplyCheckMs: 300000, proactive: { enabled: false }, wake: { maxWakePerMinute: 30, maxWakePerHour: 30 } }
+    socialV2: { enabled: true, send: { burstIntervalMinMs: 200, burstIntervalMaxMs: 200, longGapProbability: 0 }, autoReplyCheckMs: 300000, proactive: { enabled: false }, wake: { maxWakePerMinute: 30, maxWakePerHour: 30 } }
   }));
 
   const fakeAgy = path.join(dir, 'fake-agy.mjs');
@@ -264,13 +268,65 @@ test('bridge loopback: console authentication, hot modes, preflight veto and sta
     "  console.log(JSON.stringify({event:'result', result:{status:'SUCCESS', conversation_id:'test-conversation', response:''}}));",
     "}"
   ].join('\n'));
+  const wav = Buffer.alloc(44 + 32000);
+  wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write('data', 36); wav.writeUInt32LE(32000, 40);
+  // An entirely local QQ file fixture. No DNS resolution, socket or CDN.
+  const pixel = pixelPng.toString('base64');
+  const fileMessage = {
+    message_type: 'private', user_id: 40001, sender: { user_id: 40001 }, message_id: 994,
+    message: [{ type: 'file', data: { file_id: 'fixture-file', name: '示例.png', url: 'https://fixture.qpic.cn/pixel' } }],
+  };
+  // Stub the installed binary, keeping the real bridge, queue and CLI adapter.
+  const fakeCodex = path.join(dir, 'mock-render.mjs');
+  const renders = path.join(dir, 'renders');
+  await fs.writeFile(fakeCodex, [
+    'import fs from "node:fs";',
+    'import path from "node:path";',
+    'import { randomUUID } from "node:crypto";',
+    'if (!process.argv.includes("read-only")) process.exit(1);',
+    'let prompt = "";',
+    'for await (const chunk of process.stdin) prompt += chunk.toString();',
+    'const id = randomUUID();',
+    'const root = path.join(process.env.CODEX_HOME, "generated_images", id);',
+    'console.error("session id: " + id);',
+    'fs.appendFileSync(' + JSON.stringify(renders) + ', "x");',
+    'if (prompt.includes("cancel-this-render")) await new Promise(resolve => setTimeout(resolve, 10000));',
+    'fs.mkdirSync(root, {recursive:true});',
+    'const bytes = Buffer.concat([Buffer.from(' + JSON.stringify(pixel) + ', "base64"), Buffer.alloc(20000)]);',
+    'fs.writeFileSync(path.join(root, "result.png"), bytes);',
+  ].join('\n'));
   const preload = path.join(dir, 'offline-preload.mjs');
   await fs.writeFile(preload, [
+    'import dns from "node:dns";',
+    'import https from "node:https";',
+    'import { EventEmitter } from "node:events";',
+    'import { Readable } from "node:stream";',
+    'dns.promises.lookup = async h => {',
+    '  if (h !== "fixture.qpic.cn") throw new Error("Offline DNS only");',
+    '  return [{ address: "93.184.216.34", family: 4 }];',
+    '};',
+    'https.request = (opts, callback) => {',
+    '  if (opts.headers?.host !== "fixture.qpic.cn" || opts.path !== "/pixel") throw new Error("Offline HTTPS only");',
+    '  const req = new EventEmitter();',
+    '  req.end = () => queueMicrotask(() => callback(Object.assign(Readable.from([Buffer.from(' + JSON.stringify(pixel) + ',"base64")]),',
+    '    {statusCode: 200, complete: true, headers: {"content-type":"image/png"}})));',
+    '  req.destroy = () => {};',
+    '  return req;',
+    '};',
     'import { AgyApiClient } from ' + JSON.stringify(new URL('../src/agy-client.js', import.meta.url).href) + ';',
     'AgyApiClient.prototype._resolveCommand = (args) => ({cmd: process.execPath, args: [' + JSON.stringify(fakeAgy) + ', ...args]});',
     'AgyApiClient.prototype._binaryExists = () => true;',
+    // Exercise the actual reminder tick without waiting for the production 30-second interval.
+    'const originalInterval = globalThis.setInterval;',
+    'globalThis.setInterval = (fn, ms, ...args) => originalInterval(fn, ms === 30000 && String(fn).includes("tickBearFollowups") ? 100 : ms, ...args);',
     'const localFetch = globalThis.fetch;',
     'globalThis.fetch = (url, options) => {',
+    '  if (String(url) === "http://127.0.0.1:9880/v1/audio/speech") {',
+    '    return Promise.resolve(new Response(Buffer.from(' + JSON.stringify(wav.toString('base64')) + ', "base64"), {headers: {"content-type": "audio/wav"}}));',
+    '  }',
     '  if (String(url) === ' + JSON.stringify(DECISIONS_URL) + ') {',
     '    return localFetch(' + JSON.stringify('http://127.0.0.1:' + mockPort) + ', {...options, headers: {"content-type": "application/json"}});',
     '  }',
@@ -281,6 +337,8 @@ test('bridge loopback: console authentication, hot modes, preflight veto and sta
   const envKey = 'offline-fallback-fixture';
   const env = { ...process.env, QQ_CAT_DATA_DIR: dir, QQ_CAT_SIDECAR_PORT: String(sidecarPort),
     QQ_CAT_SIDECAR_TOKEN: '', OPENAI_API_KEY: envKey, NODE_OPTIONS: '', NODE_USE_ENV_PROXY: '0' };
+  env.CODEX_BIN = fakeCodex;
+  env.CODEX_HOME = path.join(dir, 'mock-render-home');
   delete env.QQ_CAT_SIDECAR_MODE;
   child = spawn(process.execPath, ['--import', pathToFileURL(preload).href, path.join(root, 'src', 'bridge.js')], {
     cwd: root, env, stdio: ['ignore', 'pipe', 'pipe']
@@ -324,15 +382,254 @@ test('bridge loopback: console authentication, hot modes, preflight veto and sta
   assert.equal((await post('invalid')).status, 400);
   assert.equal(await readJson(modeFile), null);
 
+  const voiceDeliveries = [];
+  const voiceReadbacks = [];
+  const textWrites = [], imageWrites = [];
+  let allowReadback = false;
+  const sendOwner = (message_id, text, replyId) => peer.send(JSON.stringify({
+    post_type: 'message', message_type: 'private', sub_type: 'friend', user_id: 40001, self_id: Number(botId),
+    message_id, sender: { user_id: 40001 }, message: [
+      ...(replyId ? [{ type: 'reply', data: { id: String(replyId) } }] : []), { type: 'text', data: { text } }]
+  }));
   peer = new WebSocket('ws://127.0.0.1:' + consolePort + '/onebot/v11/ws');
   peer.addEventListener('message', ({ data }) => {
     const req = JSON.parse(data);
+    if (req.action === 'send_private_msg' && req.params.message[0].type === 'text') {
+      const message_id = 600 + textWrites.push(req.params.message);
+      peer.send(JSON.stringify({ status: 'ok', retcode: 0, data: { message_id }, echo: req.echo }));
+      return;
+    }
+    if (req.action === 'send_private_msg' && req.params.message.some(m => m.type === 'image')) {
+      const number = imageWrites.push(req.params.message);
+      peer.send(JSON.stringify(number === 1 ? { status: 'failed', retcode: 5, echo: req.echo }
+        : { status: 'ok', retcode: 0, echo: req.echo, data: { message_id: 700 + number } }));
+      return;
+    }
+    if (req.action === 'get_msg' && [702, 703].includes(Number(req.params.message_id))) {
+      const message_id = Number(req.params.message_id);
+      peer.send(JSON.stringify({ status: 'ok', retcode: 0, echo: req.echo, data: {
+        message_type: 'private', message_id, target_id: (message_id === 702 || allowReadback) ? 40001 : 40002,
+        sender: { user_id: Number(botId) }, message: [{ type: 'image', data: { file: 'mock.png' } }],
+      } }));
+      return;
+    }
+    if (req.action === 'get_msg' && String(req.params.message_id) === '994') {
+      peer.send(JSON.stringify({ status: 'ok', retcode: 0, data: fileMessage, echo: req.echo }));
+      return;
+    }
+    if (req.action === 'get_msg' && String(req.params.message_id) === '991') {
+      peer.send(JSON.stringify({ status: 'ok', retcode: 0, echo: req.echo, data: {
+        message_id: 991, user_id: 40001, sender: { user_id: 40001 }, message_type: 'private',
+        message: [{ type: 'text', data: { text: '以后叫我小满' } }],
+      } }));
+      return;
+    }
+    if (req.action === 'get_msg' && textWrites[Number(req.params.message_id) - 601]) {
+      const message_id = Number(req.params.message_id);
+      if (message_id === 601) sendOwner(990, '/勿扰 60');
+      peer.send(JSON.stringify({ status: 'ok', retcode: 0, echo: req.echo, data: {
+        message_id, message_type: 'private', target_id: 40001, sender: { user_id: Number(botId) },
+        message: textWrites[message_id - 601],
+      } }));
+      return;
+    }
+    if (req.action === 'send_private_msg' || req.action === 'send_group_msg') {
+      voiceDeliveries.push(req);
+      peer.send(JSON.stringify({ status: 'ok', retcode: 0, data: { message_id: 501 }, echo: req.echo }));
+      return;
+    }
+    if (req.action === 'get_msg' && String(req.params.message_id) === '501') {
+      voiceReadbacks.push(req);
+      peer.send(JSON.stringify({ status: 'ok', retcode: 0, echo: req.echo, data: {
+        message_id: 501, message_type: 'private', target_id: 40001,
+        sender: { user_id: Number(botId) }, message: [{ type: 'record', data: { file: 'mock.amr' } }],
+      } }));
+      return;
+    }
     const dataForAction = req.action === 'get_login_info'
       ? { user_id: Number(botId), nickname: '机器人真名' }
       : req.action === 'get_group_info' ? { group_name: '群名' } : [];
     peer.send(JSON.stringify({ status: 'ok', retcode: 0, data: dataForAction, echo: req.echo }));
   });
   await once(peer, 'open');
+  const ownerTts = (key) => request('/api/bear/tools', {
+    method: 'POST', headers: { ...consoleHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({ key, tool: 'tts_send', args: { text: '二代私聊语音测试' } }),
+    signal: AbortSignal.timeout(5000)
+  });
+  assert.equal((await ownerTts('group:' + ids.off)).status, 403);
+  assert.equal((await ownerTts('private:40002')).status, 403);
+  const voice = await (await ownerTts('private:40001')).json();
+  assert.equal(voice.ok, true);
+  assert.equal(voice.value.messageId, 501);
+  assert.equal(voiceDeliveries.length, 1);
+  assert.equal(voiceReadbacks.length, 1);
+  assert.equal(voiceDeliveries[0].action, 'send_private_msg');
+  assert.equal(voiceDeliveries[0].params.user_id, 40001);
+  assert.match(voiceDeliveries[0].params.message[0].data.file, /^base64:\/\//);
+
+  // Simulate a real owner input between bubbles, through the WS and bridge API.
+  const agentHeaders = { ...consoleHeaders, 'x-agent-token': conversations[ownerKey].agentToken };
+  const sendBurst = messages => request('/api/socialV2/send-burst', {
+    method: 'POST', headers: { ...agentHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({ key: ownerKey, messages }), signal: AbortSignal.timeout(6000)
+  });
+  const ownerStatus = async () => (await (await request('/api/companion?scope=' + ownerKey, { headers: consoleHeaders })).json()).value;
+  const bearCall = async (tool, args, observedSeq) => {
+    const res = await request('/api/bear/tools', { method: 'POST',
+      headers: { ...consoleHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ key: ownerKey, tool, args, observedSeq }) });
+    return res.json();
+  };
+  const burst = await (await sendBurst(['第一条', '过时的第二条'])).json();
+  assert.equal(burst.ok, false, JSON.stringify(burst));
+  assert.match(burst.error, /新输入/);
+  assert.equal(burst.sent, 1);
+  await until(async () => (await ownerStatus())?.stats.muted && textWrites.length >= 2, 'DND control and response');
+  assert.equal(textWrites.length, 2);
+  assert.match(textWrites[1][0].data.text, /已开启勿扰/);
+  assert.equal((await (await sendBurst(['新一轮'])).json()).sent, 1);
+  assert.equal(textWrites.length, 3);
+  assert.equal(textWrites[2][0].data.text, '新一轮');
+
+  sendOwner(991, '以后叫我小满');
+  await until(async () => (await ownerStatus())?.memory.some(r => r.source === '991'), 'owner preference');
+  sendOwner(992, '明天提醒我买花', 991);
+  const recent = await until(async () => {
+    const res = await request('/api/socialV2/recent?key=' + ownerKey, { headers: agentHeaders });
+    return (await res.json()).messages?.find(m => String(m.messageId) === '992');
+  }, 'read the reminder request');
+  assert.match(recent.text, /小满/);
+  const due_at = new Date(Date.now() + 3600_000).toISOString();
+  const args = { source_id: '992', title: '买花', due_at };
+  assert.equal((await bearCall('followup_save', args, recent.seq - 1)).ok, false);
+  const reminder = await bearCall('followup_save', args, recent.seq);
+  assert.equal(reminder.ok, true, JSON.stringify(reminder));
+  const moved = await bearCall('followup_update', { id: reminder.value.item.id, revision: 1, source_id: '992',
+    due_at: new Date(Date.now() + 7200_000).toISOString(), status: 'open' }, recent.seq);
+  assert.equal(moved.value.item.revision, 2);
+  const recall = message_id => peer.send(JSON.stringify({ post_type: 'notice', notice_type: 'friend_recall',
+    self_id: Number(botId), user_id: 40001, message_id }));
+  recall(991);
+  await until(async () => (await ownerStatus()).memory.length === 0, 'recalled name removed');
+  assert.equal((await ownerStatus()).reminders[0].status, 'open');
+  const recentText = async () => (await (await request('/api/socialV2/recent?key=' + ownerKey, { headers: consoleHeaders })).json()).messages;
+  assert.equal((await recentText()).find(m => String(m.messageId) === '992').text, '明天提醒我买花');
+  sendOwner(993, '还记得吗', 991);
+  const later = await until(async () => (await recentText()).find(m => String(m.messageId) === '993'), 'quote after recall');
+  assert.doesNotMatch(later.text, /小满/);
+  recall(992);
+  await until(async () => (await ownerStatus()).reminders[0].status === 'cancelled', 'linked reminder cancelled');
+  assert.equal((await ownerStatus()).reminders[0].title, '[已遗忘]');
+  assert.ok((await ownerStatus()).stats.muted);
+  const manage = async body => (await (await request('/api/companion', { method: 'POST',
+    headers: { ...consoleHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ scope: ownerKey, ...body }) })).json());
+  assert.equal((await manage({ action:'createReminder', scope: 'group:' + ids.off, title: '无权创建', due_at })).ok, false);
+  const time = new Date(Date.now() + 1200).toISOString();
+  const concern = await manage({ action: 'createReminder', kind: 'concern', title: '稍后关心', due_at: time });
+  assert.equal(concern.ok, true, JSON.stringify(concern));
+  const spec = { action: 'createReminder', kind: 'reminder', title: '明确提醒', due_at: time };
+  const created = await manage(spec);
+  assert.equal(created.ok, true, JSON.stringify(created));
+  assert.equal((await manage(spec)).value.alreadyCreated, true);
+  await until(async () => (await ownerStatus()).reminders.find(r => r.id === created.value.item.id && r.status === 'done'),
+    'an explicit reminder is sent during DND');
+  assert.equal(textWrites.filter(s => s[0].data.text.includes('明确提醒')).length, 1);
+  assert.equal(textWrites.filter(s => s[0].data.text.includes('稍后关心')).length, 0);
+  const postponed = (await ownerStatus()).reminders.find(r => r.id === concern.value.item.id);
+  assert.equal(postponed.delivery, 'pending');
+  assert.equal(postponed.deferredReason, 'quiet');
+  assert.equal((await manage({ action: 'reminder', id: postponed.id, revision: 1, status: 'cancelled' })).ok, true);
+  recall(990);
+  await until(async () => !(await ownerStatus()).stats.muted, 'DND removed on recall');
+
+  const job = async (data, headers = agentHeaders) => (await (await request('/api/socialV2/media-job', {
+    method: 'POST', headers: { ...headers, 'content-type':'application/json', 'x-agent-call':'1' },
+    body: JSON.stringify({ key: ownerKey, ...data }), signal: AbortSignal.timeout(5000)
+  })).json());
+  peer.send(JSON.stringify({ ...fileMessage, post_type: 'message', self_id: Number(botId), sub_type: 'friend' }));
+  await until(async () => {
+    const data = await (await request('/api/socialV2/recent?key=' + ownerKey, { headers: agentHeaders })).json();
+    return data.messages.some(m => String(m.messageId) === '994');
+  }, 'a QQ file attachment');
+  const setMedia = async enabled => {
+    const saved = await request('/api/socialV2/config', {
+      method: 'POST', headers: { ...consoleHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ tools: { mediaJob: enabled } }),
+    });
+    assert.equal(saved.status, 200);
+    const { config } = await (await request('/api/socialV2/config', { headers: consoleHeaders })).json();
+    assert.equal(config.tools.mediaJob, enabled);
+    assert.equal(config.tools.sendVoice, false);
+    assert.equal(config.tools.setStickerRemark, false);
+  };
+  await setMedia(false);
+  assert.equal((await job({ action: 'list' })).ok, false);
+  await setMedia(true);
+  const media = await job({ action: 'list' });
+  assert.equal(media.ok, true, JSON.stringify(media));
+  assert.equal(media.attachments[0].kind, 'picture');
+  assert.doesNotMatch(JSON.stringify(media), /qpic|fixture-file/);
+  assert.equal((await job({ action: 'list' }, consoleHeaders)).ok, false);
+  const read = { action: 'read', messageId: '994', index: 0 };
+  assert.equal((await job({ ...read, index: 1 })).ok, false);
+  const first = await job(read);
+  assert.equal(first.status, 'ready', JSON.stringify(first).slice(0, 400));
+  assert.equal(first.image.data, pixel);
+  assert.equal(first.image.mimeType, 'image/png');
+  assert.equal((await job({ ...read, background: true })).id, first.id);
+  assert.equal((await job({ action: 'send', id: first.id })).ok, false);
+  assert.equal((await job({ action: 'result', id: first.id, key: 'group:' + ids.off })).ok, false);
+  assert.equal((await ownerStatus()).tasks.length, 1);
+  const render = async (prompt, options = {}) => (await (await request('/api/socialV2/codex-generate-image', {
+    method: 'POST', headers: { ...agentHeaders, 'content-type':'application/json', 'x-agent-call':'1' },
+    body: JSON.stringify({ key: ownerKey, prompt, ...options }), signal: AbortSignal.timeout(10000),
+  })).json());
+  const illustration = await render('offline-illustration', { background: true, send: false });
+  assert.equal(illustration.ok, true, JSON.stringify(illustration));
+  assert.equal(illustration.sent, false);
+  assert.equal(illustration.pending, true);
+  const ready = await render('offline-illustration', { send: false });
+  assert.equal(ready.reused, true);
+  assert.equal(ready.id, illustration.id);
+  assert.equal(ready.status, 'ready', JSON.stringify(ready));
+  assert.equal(imageWrites.length, 0);
+  const sendResult = id => job({ action: 'send', id });
+  assert.equal((await sendResult(ready.id)).ok, false);
+  assert.equal((await job({ action: 'status', id: ready.id })).delivery, 'rejected');
+  const confirmed = await sendResult(ready.id);
+  assert.equal(confirmed.sent, true, JSON.stringify(confirmed));
+  assert.equal(confirmed.messageId, '702');
+  assert.deepEqual(imageWrites[0], imageWrites[1]);
+  assert.equal((await sendResult(ready.id)).ok, false);
+  const cached = await render('offline-illustration');
+  assert.equal(cached.reused, true);
+  assert.equal(cached.sent, false);
+  assert.equal(await fs.readFile(renders, 'utf8'), 'x');
+
+  // A valid message ID with a mismatching peer remains uncertain. An operator
+  // recheck can settle this only when the gateway returns the correct peer.
+  const unknown = await render('separate-illustration');
+  assert.equal(unknown.ok, false, JSON.stringify(unknown));
+  assert.equal(unknown.delivery, 'unknown');
+  assert.equal((await sendResult(unknown.id)).ok, false);
+  assert.equal((await render('separate-illustration')).ok, false);
+  assert.equal(imageWrites.length, 3);
+  const row = (await ownerStatus()).receipts.find(r => r.message === '703');
+  assert.equal(row.status, 'unknown');
+  allowReadback = true;
+  assert.equal((await manage({ action: 'recheck', n: row.n })).value.confirmed, true);
+  assert.equal((await job({ action: 'status', id: unknown.id })).delivery, 'confirmed');
+  assert.equal((await sendResult(unknown.id)).ok, false);
+  assert.equal(imageWrites.length, 3);
+  const stalled = await render('cancel-this-render', { background: true });
+  await until(async () => (await fs.readFile(renders, 'utf8')) === 'xxx', 'mock render started');
+  assert.equal((await job({ action: 'cancel', id: stalled.id })).status, 'cancelled');
+  assert.equal((await job({ action: 'result', id: stalled.id })).ok, false);
+  assert.equal(imageWrites.length, 3);
+  recall(994);
+  await until(async () => (await ownerStatus()).tasks.length === 0, 'file result purged on recall');
+  assert.equal((await job({ action: 'result', id: first.id })).ok, false);
+
   let messageId = 0;
   const send = (id, text, segments = []) => peer.send(JSON.stringify({
     post_type: 'message', message_type: 'group', sub_type: 'normal',
@@ -364,7 +661,7 @@ test('bridge loopback: console authentication, hot modes, preflight veto and sta
   send(ids.active, '主动模式正文 真实昵称 群名片 40001');
   const active = await nextRequest();
   assert.deepEqual(active.body.input[0].content[0].data.latest, [{ speaker: '成员1', text: '主动模式正文 … … …' }]);
-  active.respond(verdict(0.849));
+  active.respond(verdict(0.849, { usage: { total_tokens: 120 } }));
   const discarded = await expectAudit(ids.active, 'silent');
   assert.deepEqual(Object.keys(discarded).sort(), [
     'elapsedMs', 'error', 'mode', 'model', 'observedSeq', 'probability', 'scope', 'status', 'usage'
@@ -404,6 +701,18 @@ test('bridge loopback: console authentication, hot modes, preflight veto and sta
   switching.respond(verdict(0));
   await expectAudit(ids.switch, 'stale');
   assert.equal((await gatewayState(ids.switch)).lastReadThroughSeq, 0);
+  const summary = (await ownerStatus()).budget;
+  assert.equal(summary.tokens, 120);
+  assert.ok(summary.reserved > 0);
+  const changed = await manage({ action: 'save', revision: 0, patch: { dailyCalls: 0 } });
+  assert.equal(changed.ok, true);
+  send(ids.budget, '普通群聊');
+  await until(async () => (await gatewayState(ids.budget))?.lastReadThroughSeq === 1, 'budget stops ordinary active gate');
+  assert.equal((await gatewayState(ids.budget)).wakeConfig.wakeCount, 0);
+  send(ids.budgetAt, '明确点名', [{ type: 'at', data: { qq: botId } }]);
+  await until(async () => (await gatewayState(ids.budgetAt))?.lastWakeReason === 'atMention', 'directed input bypasses optional limit');
+  assert.equal(requests.length, 0);
+  assert.equal((await ownerStatus()).budget.calls, summary.calls);
   await switchTo('off');
   assert.deepEqual(await status(), expectedStatus('off'));
   assert.deepEqual(await readJson(modeFile), { mode: 'off' });

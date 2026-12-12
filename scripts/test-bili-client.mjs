@@ -218,6 +218,14 @@ try {
         ],
       });
     }
+    if (u.pathname === '/x/v2/reply/wbi/main') {
+      assert.equal(u.searchParams.get('oid'), '170001');
+      assert.equal(u.searchParams.get('mode'), '2');
+      assert.ok(u.searchParams.get('w_rid'));
+      return jsonResp({ code: 0, data: { cursor: { mode: 2, is_end: true }, replies: [
+        { oid: 170001, rpid_str: '990000000000000001', content: { message: '测试评价' } },
+      ] } });
+    }
     if (u.pathname === '/x/v2/reply') {
       return jsonResp({
         code: 0,
@@ -319,6 +327,10 @@ try {
   assert.equal(video.comments.length, 1);
   assert.equal(video.comments[0].uname, '热评网友');
   assert.equal(video.visual?.mode, 'cover');
+  assert.deepEqual(video.coverage, { comments: 1, subtitles: 2, frames: false, cover: true });
+  const deep = await client.readComments('group:12345', { target: video.bvid, sort: 'newest' });
+  assert.equal(deep.comments[0].rpid, '990000000000000001');
+  assert.equal(deep.actual_sort, 'newest');
   assert.ok(video.visual?.base64?.length > 0);
 
   // 0-Token 静默选题护栏：自动屏蔽黑名单词、命中新鲜视频、二次去重及日配额限制

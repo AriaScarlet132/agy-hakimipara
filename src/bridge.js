@@ -7,6 +7,18 @@ import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { CompanionStore } from './companion-store.js';
+import { CompanionPolicy } from './companion-policy.js';
+import { CompanionRhythm, quietRequest } from './companion-rhythm.js';
+import { DailyDiary } from './daily-diary.js';
+import { MediaQueue } from './media-queue.js';
+import { CompanionAdmin } from './companion-admin.js';
+import { repeatWindow } from './companion-evaluation.js';
+import { attachmentsOf, readAttachment, processAttachment, mediaCapabilities } from './qq-attachments.js';
+import { browserFiles, checkBrowser } from './browser-runtime.js';
+import { CompanionMemory, profileAction, revokeLightMemory, scrubRecalledMessage } from './companion-memory.js';
+import { QQDelivery } from './qq-delivery.js';
+import { GroupRecovery } from './group-recovery.js';
 import { execFileSync, spawn as spawnDetached } from 'node:child_process';
 import { GEN1_ROLE_LINE_RE, parseRoleSections, roleCharStats, roleSectionReport, selectRoleText } from './role-card.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -20,7 +32,7 @@ import { createSharedMemoryStore, normalizeSharedMemoryConfig } from './shared-m
 import { checkPluginUpdate, getInstalledPluginDir, getLocalVersionInfo } from './self-updater.js';
 import { mdToPlain, splitForQQ, truncateText, truncateTextTail } from './md-to-plain.js';
 import { SENSITIVE_RE } from './sensitive.js';
-import { looksLikeUnfinished, isSendToolName, shouldFallbackPrivateV2Reply } from './v2-wait.js';
+import { looksLikeUnfinished, isSendToolName, didSendToolDeliver, shouldFallbackPrivateV2Reply } from './v2-wait.js';
 import { createReplyDecider, eligible, evidence, MODES as REPLY_DECIDER_MODES, OpenAIDecisions, ordinaryMessage } from './reply-decider.js';
 import { compactModelMessage, describeAge, sanitizeUntrustedText } from './qq-model-view.js';
 import { safeFetchBuffer, looksLikeImageBuffer } from './safe-fetch.js';
@@ -46,7 +58,7 @@ import {
   mergeEvidence,
   normalizeSlangScope,
   slangScopeVisible,
-  SLANG_STATUS,
+  SLANG_STATUS, reviewSlang, removeSlangSource,
   SLANG_MAX_ENTRIES
 } from './slang-learner.js';
 import {
@@ -65,7 +77,7 @@ import {
 } from './sticker-lib.js';
 
 import { createBearState, ensureGroupScope, fail, findPublicLinkOnMessage } from './bear-tools-state.js';
-import { cleanSpeech, createBearArchive, synthesizeBearSpeech } from './bear-memory.js';
+import { cleanSpeech, createBearArchive, loopbackServiceURL, synthesizeBearSpeech } from './bear-memory.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME_PATHS = ensureRuntimeInitialized();
@@ -849,7 +861,9 @@ function loadConfig() {
         collectSticker: true,
         getSelfImage: true,
         sendSelfImage: true,
-        sendGeneratedImage: true
+        sendGeneratedImage: true,
+        codexGenerateImage: true,
+        mediaJob: true
       },
       wake: {
         defaultMode: 'diving',
@@ -980,6 +994,8 @@ function loadConfig() {
     sendVoice: false,
     sendSelfImage: true,
     sendGeneratedImage: true,
+    codexGenerateImage: true,
+    mediaJob: true,
     ...(cfg.socialV2.tools ?? {})
   };
 
@@ -1881,9 +1897,24 @@ async function main() {
     return stickerState.visible(stickerEntries, key);
   }
 
+  let warmCursor = 0;
+  async function warmStickerIndex() {
+    if (!controls.config.stickerWarmup || !stickerEnabled() || !stickerVectors || socialV2.paused
+        || currentMode !== 'reserved2' || cfg.socialV2?.enabled === false || !stickerVectors.status().enabled) return;
+    const scopes = [...socialV2.conversations.keys()].filter(k => isSessionAllowedInCurrentMode(k)
+      && !socialV2.conversations.get(k)?.notInGroup);
+    if (!scopes.length || pendingWakeKeys.size || v2TurnStartAt.size) return;
+    const scope = scopes[warmCursor++ % scopes.length];
+    const epoch = companion.epoch(scope);
+    const count = await stickerVectors.warm(visibleStickers(scope), () => epoch === companion.epoch(scope)
+      && controls.config.stickerWarmup && stickerEnabled() && isSessionAllowedInCurrentMode(scope) && !socialV2.paused);
+    if (count) companion.trace(scope, 'sticker_index', 'indexed', count);
+  }
+
   function recentStickerIds(key, entries) {
     if (!stickerEnabled() || !canonicalV2Key(key)) return new Set();
-    const recent = stickerState.recent(key).filter(r => Date.now() - r.created < 30 * 60 * 1000);
+    const days = controls.config.repeatDays;
+    const recent = stickerState.recent(key, days ? 100 : 3).filter(r => Date.now() - r.created < (repeatWindow(controls.config)));
     const hashes = new Set(recent.map(r => r.sha));
     return new Set([...recent.map(r => r.id), ...entries.filter(e => hashes.has(e.sha256)).map(e => e.id)]);
   }
@@ -1941,6 +1972,7 @@ async function main() {
     if (!query) return formatStickerList(before, '', count, key);
     const initial = new Map(before.map(e => [e.id, e]));
     const semantic = await stickerVectors.scores(before, query);
+    companion.trace(key, 'sticker_search', semantic?.size ? 'hybrid' : 'lexical', semantic?.size || 0);
     const recent = recentStickerIds(key, before);
     // Recheck provenance, identity and note contents after each external wait.
     // Results from a previous note must never rerank its replacement.
@@ -2137,13 +2169,13 @@ async function main() {
   /**
    * 语音发送限流：与文本发送分开计数，避免语音吃掉聊天额度（也避免聊天把语音额度耗光）。
    *
-   * 只**检查**不占额度：额度在真正发出去之后才由 voiceBudgetCommit 记账 ——
-   * 这样参数错、被审计拦截、网关失败都不会白白吃掉配额（否则连失败几次就被假 429 卡住）。
+   * 预检只读。排到队首后由统一发送器复核并占位，网关明确拒绝时释放，结果不明时保留。
    */
   class VoiceRateLimitError extends Error {
     constructor(message) {
       super(message);
       this.statusCode = 429;
+      this.deliveryStatus = 'not_sent';
     }
   }
 
@@ -2160,13 +2192,6 @@ async function main() {
     }
   }
 
-  /** 语音真正发出后记账（顺带裁掉超过 1 小时的旧时间戳，避免数组无界增长）。 */
-  function voiceBudgetCommit(scopeKey, at = Date.now()) {
-    const bucket = (voiceSendTimes.get(scopeKey) ?? []).filter((t) => at - t < 3600000);
-    bucket.push(at);
-    voiceSendTimes.set(scopeKey, bucket);
-  }
-
   /**
    * 底层发送：把音频作为 record 段交给 OneBot 网关。
    * guard=true（agent 通道）时，发送前必须通过 captureSendGuard —— 会话/模式/白名单任一变
@@ -2175,8 +2200,8 @@ async function main() {
    * audio 可传音量设置 { volume, normalize, loudness }：OneBot 网关 的 record 段没有增益字段，
    * 所以音量必须在本地用 ffmpeg 调好再发（临时文件发完即删）。
    */
-  async function sendVoiceV2(key, filePath, { guard = false, audit = true, audio = null, inline = false, replyToMessageId = '' } = {}) {
-    const assertSendAllowed = guard ? captureSendGuard(key, { ai: true }) : null;
+  async function sendVoiceV2(key, filePath, { guard = false, audit = true, audio = null, inline = false, budgetKey = key, trigger, link } = {}) {
+    const assertSendAllowed = typeof guard === 'function' ? guard : guard ? captureSendGuard(key, { ai: true }) : null;
     const vc = voiceCfg();
     // 注意：这里**不检查** vc.enabled —— 那是「AI 能不能发语音」的开关，判定放在
     // AI 路由（/api/socialV2/send-voice）与 sendVoiceForV2 里。底层只管发，
@@ -2217,10 +2242,13 @@ async function main() {
         // 发送链，所以这条语音发完之前，本会话后面的文本会自然排队，不会插队到语音前面）。
         const voiceFile = inline ? 'base64://' + fs.readFileSync(sendPath).toString('base64') : sendPath;
         const message = [{ type: 'record', data: { file: voiceFile } }];
-        if (replyToMessageId) message.unshift({ type: 'reply', data: { id: replyToMessageId } });
-        const action = kind === 'private' ? 'send_private_msg' : 'send_group_msg';
-        const params = kind === 'private' ? { user_id: Number(id), message } : { group_id: Number(id), message };
-        const data = await bot.call(action, params, { timeoutMs: 60000 });
+        // QQ clients can show a quote and silently drop the audio in a mixed packet.
+        const data = await delivery.dispatch(key, message, {
+          quota: { times: voiceSendTimes, key: budgetKey, check: () => voiceBudgetCheck(budgetKey, voiceCfg()) },
+          timeoutMs: 60000, trigger: trigger || (guard ? dispatchTrigger(key) : undefined),
+          link, ...(trigger ? { identity: trigger } : {}),
+          source: guard ? 'chat' : 'operator', guard: assertSendAllowed,
+        });
         resolveSend(data);
       } catch (error) {
         rejectSend(error);
@@ -2232,7 +2260,7 @@ async function main() {
     try {
       const data = await sendPromise;
       return {
-        messageId: data?.message_id ?? null,
+        messageId: data.message_id, verified: data.verified,
         bytes: info.size,
         duration: info.duration ?? null,
         codec: info.codec ?? '',
@@ -2273,32 +2301,9 @@ async function main() {
     saveSocialV2State();
   }
 
-  /**
-   * 发完语音后的**落地验证**：把这条消息从网关读回来，确认它真的带着 record 段。
-   *
-   * 为什么不用 fetch_ptt_text 做这件事：那个动作依赖 QQ 侧的语音转写结果，
-   * 而**自己发出去的**语音根本不会产生转写（实测 retcode=100「消息中不包含语音」）。
-   * 想让 AI 确认「语音真的发出去了」，唯一可靠的证据是 get_msg 回读到的 record 段。
-   * 返回 { confirmed, file, duration } 或 null（读不回来不影响"已发送"这个事实）。
-   */
-  async function verifyVoiceMessageSent(messageId) {
-    if (!messageId) return null;
-    try {
-      const msgData = await bot.call('get_msg', { message_id: Number(messageId) }, { timeoutMs: 30000 });
-      const segments = Array.isArray(msgData?.message) ? msgData.message : [];
-      const record = segments.find((s) => s?.type === 'record');
-      if (!record) return null;
-      // 注意：只回报「确认成功 + 时长」，**不回传 file/url**。
-      // 私聊消息里 get_msg 会把源文件路径塞进 url（如 D:\...\audio\xxx.mp3），
-      // 回给 AI 就等于把本机路径写进模型上下文（也会被敏感信息审计拦）。
-      return {
-        confirmed: true,
-        duration: record.data?.duration != null ? Number(record.data.duration) : null
-      };
-    } catch (error) {
-      log(`[voice] 发送后回读校验失败（不影响已发送）：${error?.message ?? error}`);
-      return null;
-    }
+  // QQDelivery already verified both the recipient and record segment.
+  function voiceVerification(sent) {
+    return sent.verified ? { confirmed: true, duration: sent.duration ?? null } : null;
   }
 
   /**
@@ -2313,7 +2318,6 @@ async function main() {
     if (audio) resolveAudioProcessing({ volume: audio.volume ?? vc.defaultVolume, normalize: audio.normalize === true, loudness: audio.loudness ?? vc.loudness });
     voiceBudgetCheck(key, vc);
     const sent = await sendVoiceV2(key, resolved.path, { guard: true, audit: true, audio });
-    voiceBudgetCommit(key);
     recordVoiceSentV2(key, sent, label);
     log(`[voice] ${key} 已发送语音 ${path.basename(resolved.path)} (${sent.detail}, messageId=${sent.messageId ?? '?'})`);
     appendActivity(`${key} [voice] 发送语音 ${path.basename(resolved.path)} (${sent.detail})`);
@@ -2329,7 +2333,7 @@ async function main() {
     }
     // 默认做「回读到 record 段」的落地校验；转写按需（自己发的语音通常没有转写）。
     const wantVerify = verify === true || (verify !== false && vc.autoReadback);
-    const verification = wantVerify ? await verifyVoiceMessageSent(sent.messageId) : null;
+    const verification = wantVerify ? voiceVerification(sent) : null;
     return { ...sent, key, file: resolved.path, via: resolved.via, verification, readback: readbackText };
   }
 
@@ -2360,15 +2364,22 @@ async function main() {
     const bytes = await checkedStickerBytes(key, entry);
     const sha = stickerHash(bytes);
     segments.push({ type: 'image', data: { file: 'base64://' + bytes.toString('base64') } });
-    const action = kind === 'private' ? 'send_private_msg' : 'send_group_msg';
-    const params = kind === 'private' ? { user_id: Number(id), message: segments } : { group_id: Number(id), message: segments };
+
     const pending = sendChainFor(key).then(async () => {
       await sleep(randInt(800, 2000));
       assertSendAllowed();
       if (!v2ToolEnabled('sendSticker') || !options.authorized()) throw new Error('表情发送权限已变化');
       assertStickerCurrent(key, entry, sha);
       return stickerState.deliver(key, trigger, entry.id, bytes,
-        () => bot.request(action, params, { timeoutMs: 20000, noReplay: true }));
+        async seq => {
+          try {
+            const data = await delivery.dispatch(key, segments, { trigger: 'sticker-' + trigger, identity: sha, guard: assertSendAllowed, link: { kind: 'sticker', ref: seq } });
+            return { status: 'ok', retcode: 0, data };
+          } catch (error) {
+            if (error.deliveryStatus === 'rejected') return { status: 'failed', retcode: 1 };
+            throw error;
+          }
+        });
     });
     rememberSendChain(key, pending.catch(() => {}));
     const data = await pending;
@@ -2400,8 +2411,7 @@ async function main() {
     const buf = fs.readFileSync(selfPath);
     const [kind, id] = key.split(':');
     const segments = [{ type: 'image', data: { file: 'base64://' + buf.toString('base64') } }];
-    const action = kind === 'private' ? 'send_private_msg' : 'send_group_msg';
-    const params = kind === 'private' ? { user_id: Number(id), message: segments } : { group_id: Number(id), message: segments };
+
     let sendResolve;
     let sendReject;
     const sendResult = new Promise((resolve, reject) => { sendResolve = resolve; sendReject = reject; });
@@ -2409,7 +2419,7 @@ async function main() {
       try {
         await sleep(randInt(1200, 2600));
         assertSendAllowed();
-        const data = await bot.call(action, params, { timeoutMs: 20000 });
+        const data = await delivery.dispatch(key, segments, { guard: assertSendAllowed, trigger: dispatchTrigger(key) });
         sendResolve(data);
       } catch (error) {
         sendReject(error);
@@ -2432,8 +2442,7 @@ async function main() {
 
   // 发送谷歌内置生图生成的本地图片：仅放行 ~/.gemini/antigravity-cli/brain 或 cat-workspace 内的真实图片文件，
   // 严格校验路径边界、扩展名、文件魔数与发送频率，彻底防止任意本地文件外发。
-  async function sendGeneratedImageV2(key, imagePath, options = {}) {
-    const assertSendAllowed = captureSendGuard(key, { ai: true, explicitAllow: true });
+  function readGeneratedImage(key, imagePath) {
     let rawPath = String(imagePath ?? '').trim();
     if (!rawPath || rawPath.includes('\0')) throw new Error('imagePath 不能为空');
     if (/^file:\/\//i.test(rawPath)) {
@@ -2501,13 +2510,12 @@ async function main() {
       throw new Error('文件内容不是受支持的图片格式');
     }
 
-    const now = Date.now();
-    const recent = (genImageSendTimes.get(key) ?? []).filter((t) => now - t < 3600_000);
-    const recentMin = recent.filter((t) => now - t < 60_000);
-    if (recentMin.length >= 2) throw new Error('生图发送过于频繁（每分钟最多 2 张）');
-    if (recent.length >= 10) throw new Error('生图发送已达每小时上限（最多 10 张）');
+    return buf;
+  }
 
-    const [kind, id] = key.split(':');
+  async function sendGeneratedImageV2(key, imagePath, options = {}) {
+    const assertSendAllowed = options.guard || captureSendGuard(key, { ai: true, explicitAllow: true });
+    const buf = options.fromQueue || readGeneratedImage(key, imagePath);
     const segments = [];
     const replyToMessageId = options.replyToMessageId;
     const atUserId = options.atUserId;
@@ -2523,8 +2531,7 @@ async function main() {
     }
     segments.push({ type: 'image', data: { file: 'base64://' + buf.toString('base64') } });
 
-    const action = kind === 'private' ? 'send_private_msg' : 'send_group_msg';
-    const params = kind === 'private' ? { user_id: Number(id), message: segments } : { group_id: Number(id), message: segments };
+
     let sendResolve;
     let sendReject;
     const sendResult = new Promise((resolve, reject) => { sendResolve = resolve; sendReject = reject; });
@@ -2532,7 +2539,12 @@ async function main() {
       try {
         await sleep(randInt(800, 1800));
         assertSendAllowed();
-        const data = await bot.call(action, params, { timeoutMs: 45000 });
+        const data = await delivery.dispatch(key, segments, { timeoutMs: 45000, guard: assertSendAllowed,
+          quota: { times: genImageSendTimes, key, check(recent, now) {
+            if (recent.filter(t => now - t < 60_000).length >= 2) fail('生图发送过于频繁（每分钟最多 2 张）', 429);
+            if (recent.length >= 10) fail('生图发送已达每小时上限（最多 10 张）', 429);
+          } },
+          link: options.link, trigger: options.trigger || dispatchTrigger(key), ...(options.trigger ? { identity: options.trigger } : {}) });
         sendResolve(data);
       } catch (error) {
         sendReject(error);
@@ -2541,7 +2553,6 @@ async function main() {
     rememberSendChain(key, sendChain);
     const data = await sendResult;
     const sentAt = Date.now();
-    genImageSendTimes.set(key, [...recent, sentAt]);
     if (currentMode === 'reserved2') {
       const st = getSocialV2State(key);
       st.lastAiReplyAt = sentAt;
@@ -2741,9 +2752,10 @@ async function main() {
   async function runSlangExtraction(key) {
     if (cfg.slang?.enabled === false) return;
     if (!dshReady) return;
-    const messages = slangWindows.get(key) ?? [];
+    const messages = [...(slangWindows.get(key) || [])];
     const min = Math.max(1, Number(cfg.slang?.extractMinMessages ?? 10));
     if (messages.length < min) return;
+    const current = () => !messages.some(m => m.messageId && companion.input(key, m.messageId)?.suppressed);
 
     let sessionId;
     try {
@@ -2753,6 +2765,9 @@ async function main() {
       return;
     }
 
+    if (!current()) return;
+    const call = controls.reserve(key, 'slang_extract', sessionId);
+    if (!call) return;
     const promptText = buildExtractionPrompt(messages);
     try {
       const accepted = await api.sessions.prompt({ sessionId, mode: 'queue', content: [{ type: 'text', text: promptText }] });
@@ -2761,11 +2776,12 @@ async function main() {
         return;
       }
       const output = await waitLearnerTurn(sessionId);
+      if (!current()) return;
       const items = parseExtractionJson(output);
       if (!items.length) {
         log(`黑话提取：${key} 未发现候选`);
         const win = slangWindows.get(key) ?? [];
-        slangWindows.set(key, win.slice(messages.length));
+        slangWindows.set(key, win.filter(m => !messages.includes(m)));
         return;
       }
       let added = 0;
@@ -2778,7 +2794,8 @@ async function main() {
         seenContents.add(item.content);
         const idx = Number(item.source_id) - 1;
         const src = Number.isInteger(idx) && idx >= 0 && idx < messages.length ? messages[idx] : null;
-        const evidence = src ? [{ key, sender: src.sender, text: src.text, time: src.time }] : [];
+        if (!src || !src.text.includes(item.content)) continue;
+        const evidence = [{ key, sender: src.sender, text: src.text, time: src.time, messageId: src.messageId }];
         const result = upsertSlangEntry(slangEntries, item.content, { evidence, countIncrement: 1, scope: canonicalV2Key(key) || 'global' });
         if (result.created) added += 1; else updated += 1;
         if (result.entry && result.entry.status === SLANG_STATUS.CANDIDATE && thresholds.includes(result.entry.count) && result.entry.count > result.entry.lastInferenceCount) {
@@ -2786,7 +2803,7 @@ async function main() {
         }
       }
       const win = slangWindows.get(key) ?? [];
-      slangWindows.set(key, win.slice(messages.length));
+      slangWindows.set(key, win.filter(m => !messages.includes(m)));
       saveSlangStore();
       log(`黑话提取：${key} 新增 ${added} 条，更新 ${updated} 条`);
       if (researchCandidates.length && cfg.slang?.autoResearch !== false) {
@@ -2800,7 +2817,7 @@ async function main() {
         invalidateSlangLearnerSession();
       }
       log(`黑话提取失败 (${key}):`, errMsg);
-    }
+    } finally { controls.finish(call); }
   }
 
   async function runSlangResearch(candidates) {
@@ -2821,7 +2838,7 @@ async function main() {
       return;
     }
     // 过滤掉已经在研究队列里的候选，避免同一批被重复排队研究。
-    const targets = candidates.filter((e) => e && !slangResearchingIds.has(e.id));
+    const targets = candidates.filter((e) => e && !slangResearchingIds.has(e.id)).map(e => ({ ...e }));
     if (!targets.length) return;
     for (const e of targets) slangResearchingIds.add(e.id);
     let sessionId;
@@ -2830,6 +2847,12 @@ async function main() {
     } catch (error) {
       for (const e of targets) slangResearchingIds.delete(e.id);
       log('黑话研究会话创建失败:', error?.message ?? error);
+      return;
+    }
+    const valid = targets.every(target => slangEntries.some(e => e.id === target.id && e.updatedAt === target.updatedAt));
+    const call = valid && controls.reserve(targets[0].scope || 'global', 'slang_research', sessionId);
+    if (!call) {
+      for (const e of targets) slangResearchingIds.delete(e.id);
       return;
     }
     const promptText = buildResearchPrompt(targets);
@@ -2845,7 +2868,7 @@ async function main() {
         const target = targets.find((e) => e.content === r.content);
         const entry = target && slangEntries.find((e) => e.id === target.id
           && normalizeSlangScope(e.scope) === normalizeSlangScope(target.scope));
-        if (!entry) continue;
+        if (!entry || entry.status !== SLANG_STATUS.CANDIDATE || entry.updatedAt !== target.updatedAt) continue;
         // 只有明确确认（confirmed: true）的结果才写入解释字段；
         // 不确定/未确认的结果保留原状，允许后续再次研究。
         if (r.confirmed !== true) {
@@ -2868,6 +2891,7 @@ async function main() {
       }
       log('黑话研究失败:', error?.message ?? error);
     } finally {
+      controls.finish(call);
       for (const e of targets) slangResearchingIds.delete(e.id);
     }
   }
@@ -2887,7 +2911,7 @@ async function main() {
 
   // 黑话学习素材入口：群聊普通消息进入滚动窗口（命令/角色控制语不学；
   // 只学当前消息自己的文字，不学引用原文）。一代/二代共用。
-  function feedSlangWindow(key, sender, plainContent) {
+  function feedSlangWindow(key, sender, plainContent, messageId) {
     if (cfg.slang?.enabled === false) return;
     if (!key || !plainContent || typeof plainContent !== 'string') return;
     const text = plainContent.trim();
@@ -2895,7 +2919,7 @@ async function main() {
     if (/进入角色扮演|退出角色扮演|切换角色|设置角色|改角色|换角色|关闭角色扮演|开启角色扮演/.test(text)) return;
     if (!slangWindows.has(key)) slangWindows.set(key, []);
     const win = slangWindows.get(key);
-    win.push({ sender: String(sender || '未知'), text: truncateText(text, 200), time: Date.now() });
+    win.push({ sender: String(sender || '未知'), text: truncateText(text, 200), time: Date.now(), messageId });
     if (win.length > 80) win.splice(0, win.length - 80);
     maybeQueueSlangExtraction(key);
   }
@@ -2987,11 +3011,97 @@ async function main() {
   }
   cfg.agy.contextGuard = normalizeContextGuardConfig(cfg.agy?.contextGuard);
   const pendingCarryoverReasons = new Map();
-  const bearState = createBearState(ROOT);
+  const companion = new CompanionStore(path.join(STATE_DIR, 'companion.db'));
+  companion.prune();
+  const controls = new CompanionPolicy(companion);
+  const mediaQueue = new MediaQueue(companion);
+  const rhythm = new CompanionRhythm(companion, controls);
+  const continuationTimers = new Map();
+  const backgroundTurns = new Map();
+  const inputVersions = new Map();
+  const delivery = new QQDelivery(companion, {
+    gateway: () => bot,
+    account: () => selfUserId,
+    onSending: (ticket, n) => rhythm.sending(ticket, n),
+    onReceipt: (ticket, status, n) => rhythm.settle(ticket, status, n),
+    onReconciled(row) {
+      if (row.kind === 'sticker') stickerState?.confirmReceipt(row.scope, row.ref, row.message);
+      if (row.kind === 'media') mediaQueue.confirmReceipt(row.scope, row.ref, row.message);
+      companion.db.prepare("UPDATE opportunities SET status='confirmed' WHERE scope=? AND receipt=? AND status='unknown'").run(row.scope, row.n);
+      bearState.reconcileReceipt(row);
+    },
+    onConfirmed({ key, type, source, ticket, n, version }) {
+      if (source === 'chat' && type === 'text' && !ticket && version === inputVersions.get(key)) {
+        scheduleContinuation(key, n);
+      }
+    },
+    onLeftGroup(key) {
+      const st = socialV2.conversations.get(key);
+      if (st) { st.notInGroup = true; cancelProactiveCheckV2(key); }
+    },
+  });
+  function dispatchTrigger(key) {
+    const last = companion.last(key);
+    const st = socialV2.conversations.get(key);
+    return last ? 'input-' + last.n + '-' + (st?.lastUnreadSeq ?? 0) : 'session-' + (st?.lastUnreadSeq ?? 0) + '-' + (st?.lastIncomingAt ?? 0);
+  }
+  const recovery = new GroupRecovery(companion, {
+    allowed: (key, account) => bot.isConnected && String(account) === selfUserId
+      && currentMode === 'reserved2' && cfg.socialV2?.enabled !== false
+      && socialV2.conversations.has(key) && isSessionAllowedInCurrentMode(key)
+      && !socialV2.conversations.get(key)?.notInGroup,
+    ignore: author => ignoredSender(Number(author), cfg),
+    redact: text => redactSensitiveText(redactKnownTokensOnly(text)),
+    read: params => bot.call('get_group_msg_history', params, { timeoutMs: 6000 }),
+    append: (key, rows) => {
+      const st = socialV2.conversations.get(key);
+      const known = new Set(st.recentMessages.map(m => String(m.messageId)));
+      const history = rows.filter(e => !known.has(e.id)).map(e => ({
+        messageId: e.id, userId: e.author, sender: e.author, time: e.at, isSelf: false, recovered: true,
+        text: sanitizeUntrustedText(e.content), plain: sanitizeUntrustedText(e.content), media: [], forwardIds: [],
+      }));
+      const limit = Math.max(1, Number(cfg.socialV2?.context?.recentLimit) || 100);
+      st.recentMessages = [...st.recentMessages, ...history].sort((a,b) => a.time - b.time).slice(-limit);
+      saveSocialV2State();
+    },
+  });
+  const bearState = createBearState(ROOT, { blockedReason: reminderBlock });
   const bearWebGrants = new Map();
   const bearArchive = createBearArchive(ROOT, {
     getEmbedding: () => readConfigObject(path.join(ROOT, 'config.json')).bearEmbedding,
   });
+  const memory = new CompanionMemory(companion, {
+    archive: bearArchive,
+    isSensitive: s => hasKnownTokenFragment(s) || SENSITIVE_RE.test(s),
+    onForget(scope, id) {
+      const [kind, peer] = scope.split(':');
+      handleRecallNotice({ notice_type: kind === 'group' ? 'group_recall' : 'friend_recall',
+        ...(kind === 'group' ? { group_id: peer } : { user_id: peer }), message_id: id });
+      // Do not let the next turn revive a deleted fact through CLI session history.
+      retireSession(scope);
+    },
+  });
+  const diary = new DailyDiary(companion, bearArchive, memory);
+  function maintainCompanion() {
+    try {
+      mediaQueue.prune();
+      memory.prune();
+      if (controls.config.dailyDiary) diary.run();
+      companion.prune();
+    } catch (error) { log('本地日记整理失败', error.code || error.name); }
+  }
+  maintainCompanion();
+  setInterval(maintainCompanion, 3600_000).unref();
+  setInterval(() => {
+    warmStickerIndex().catch(() => log('表情索引暂不可用，保留文字检索。'));
+  }, 60_000).unref();
+
+  function reviewProfile(id, approved) {
+    return memory.review(id, approved, (args, source) => {
+      if (!allowed('group', Number(args.scope.slice(6)), cfg)) fail('该群已不在授权范围', 403);
+      bearState.groupProfile('save', args.scope, '', args, source);
+    });
+  }
   const api = new AgyApiClient({
     backendMode: 'agy-cli',
     binaryPath: cfg.agy.binaryPath,
@@ -3209,7 +3319,7 @@ async function main() {
         const toolName = callId != null ? callNames.get(String(callId)) ?? '' : '';
         const resultBlock = event.data?.message?.content?.[0];
         const isError = event.data?.message?.isError === true || resultBlock?.isError === true;
-        if (!isError && isSendToolName(toolName)) current.sendToolSucceeded = true;
+        if (!isError && didSendToolDeliver(toolName, resultBlock?.text)) current.sendToolSucceeded = true;
         if (callId != null) callNames.delete(String(callId));
       } else if (event.type === 'turn/end') {
         if (String(event.data?.turn ?? '') !== current.turn) continue;
@@ -3340,6 +3450,7 @@ async function main() {
   cfg.sharedMemory = normalizeSharedMemoryConfig(cfg.sharedMemory);
   const sharedMemory = createSharedMemoryStore({
     filePath: SHARED_MEMORY_FILE,
+    isHidden: id => memory.hiddenMirror('private:' + cfg.ownerQQ, id),
     getConfig: () => cfg.sharedMemory,
   });
 
@@ -3377,6 +3488,38 @@ async function main() {
       biliRuntime.sessionTokens.set(key, tok);
     }
     return tok;
+  }
+
+  async function deliverRoamPick(key, prompt, force) {
+    const v2 = currentMode === 'reserved2';
+    if (force) return deliverPrompt(key, prompt, { silent: v2 });
+    const st = socialV2.conversations.get(key);
+    if (socialV2.paused || !dshReady || !bot.isConnected || isConversationBusyV2(key, st)
+        || (v2 && (cfg.socialV2?.enabled === false || !st || st.notInGroup || hasFreshHumanInput(st)))
+        || rhythm.stats(key).muted) return { skipped: true };
+    const ticket = v2 ? startBackgroundTurn(key, 'proactive', 'bili_roam') : null;
+    const backgroundCall = v2 ? ticket?.call : controls.reserve(key, 'bili_roam');
+    if (!backgroundCall) return { skipped: true };
+    if (ticket) {
+      cancelContinuation(key);
+      pendingWakeKeys.add(key);
+      armPendingWakeLease(key);
+    }
+    let submitted = false;
+    try {
+      const result = await deliverPrompt(key, prompt, { silent: v2, backgroundCall, ticket });
+      submitted = !!result.ok && !result.skipped;
+      return result;
+    } finally {
+      if (!submitted) {
+        controls.finish(backgroundCall);
+        if (ticket) {
+          endBackgroundTurn(key, ticket);
+          pendingWakeKeys.delete(key);
+          disarmPendingWakeLease(key);
+        }
+      }
+    }
   }
 
   async function triggerBiliRoamShare(bCfg, { force = false } = {}) {
@@ -3418,7 +3561,8 @@ async function main() {
           cmPreview,
           `说明：你刚刚自己闲逛 B 站刷到了上面这条视频。如果觉得确实有趣、有槽点值得分享，请用你自己的角色语气自然地发到当前会话（带上视频标题或链接 ${v.url}，严禁做客服式摘要，严禁尝试自动点赞）；如果觉得平平无奇不值得水群，${isV2 ? '直接结束回合保持潜水即可' : '直接输出 [SILENT]'}。`,
         ].filter(Boolean).join('\n\n');
-        await deliverPrompt(rawTarget, promptText, { silent: isV2 });
+        const result = await deliverRoamPick(rawTarget, promptText, force);
+        if (!result?.ok || result.skipped) return { ok: true, triggered: false, reason: 'share_skipped' };
         log(`[bili-roam] 已刷到视频 ${v.bvid} (${v.title.slice(0, 30)}) 并投递至 QQ 会话 ${rawTarget}`);
         appendActivity(`B站逛片 刷到 ${v.bvid} → 投递 ${rawTarget}`);
         return { ok: true, triggered: true, bvid: v.bvid, title: v.title, deliveredTo: rawTarget };
@@ -3436,7 +3580,8 @@ async function main() {
           cmPreview,
           `说明：你刚刚闲逛 B 站刷到了上面这条视频。如果觉得有意思，请调用 \`bili_send_dm(toMid="${bCfg.ownerMid}")\` 自然地分享给${bCfg.ownerName || '主人'}（带上 ${v.bvid} 或链接，也可配一张表情包）；如果觉得没意思就不发。`,
         ].filter(Boolean).join('\n\n');
-        await dispatchBiliWakePrompt(dmKey, promptText, { fromAdmin: force });
+        const delivered = await dispatchBiliWakePrompt(dmKey, promptText, { fromAdmin: force, roam: true });
+        if (!delivered) return { ok: true, triggered: false, reason: 'share_skipped' };
         log(`[bili-roam] 已刷到视频 ${v.bvid} (${v.title.slice(0, 30)}) 并投递至主人 B 站私信 UID:${bCfg.ownerMid}`);
         appendActivity(`B站逛片 刷到 ${v.bvid} → 私信主人 UID:${bCfg.ownerMid}`);
         return { ok: true, triggered: true, bvid: v.bvid, title: v.title, deliveredTo: dmKey };
@@ -3474,7 +3619,7 @@ async function main() {
     return '';
   }
 
-  async function dispatchBiliWakePrompt(sessionKey, promptBody, { fromAdmin = false } = {}) {
+  async function dispatchBiliWakePrompt(sessionKey, promptBody, { fromAdmin = false, roam = false } = {}) {
     if (!dshReady) return;
     if (!fromAdmin && socialV2.paused) {
       log(`[bili] 当前全局 AI 已处于暂停状态，跳过自动唤醒 ${sessionKey}`);
@@ -3516,16 +3661,27 @@ async function main() {
       promptBody,
     ].filter(Boolean).join('\n\n');
 
+    let call, accepted;
     try {
       api.events.follow?.(sessionId);
       await ensureChatModel(sessionId);
-      await api.sessions.prompt({
+      if (!fromAdmin && roam) {
+        if (socialV2.paused || controls.sessions.has(sessionId)) return false;
+        call = controls.reserve(sessionKey, 'bili_roam', sessionId);
+        if (!call) return false;
+      }
+      const response = await api.sessions.prompt({
         sessionId,
         mode: 'queue',
         content: [{ type: 'text', text: fullPrompt }],
       });
+      accepted = response.result.ok;
+      return accepted;
     } catch (err) {
       log(`[bili] 唤醒会话 ${sessionId} 失败:`, err?.message ?? err);
+      return false;
+    } finally {
+      if (call && !accepted) controls.finish(call);
     }
   }
 
@@ -3632,6 +3788,7 @@ async function main() {
   // 逐轮明细由 assistant/message 的 usage 折叠而来；花费在读取时按价目表折算。
   const priceTable = resolvePriceTable(cfg.pricing, isAgyBackend ? GOOGLE_OFFICIAL_PRICE_TABLE : undefined);
   const tokenLedger = createTokenLedger({
+    onUsage: (session, sample, tokens, cost) => controls.usage(session, sample, tokens, cost),
     file: TOKEN_USAGE_FILE,
     log: (...args) => log(...args),
     priceTable,
@@ -3658,6 +3815,7 @@ async function main() {
   /** 摄入一条会话事件到 token 账本；任何异常都不能影响 QQ 主链路。 */
   function recordSessionUsage(sessionId, event) {
     try {
+      if (event?.type === 'turn/end') controls.finish(controls.sessions.get(sessionId));
       if (event?.type === 'model/selection') rememberModel(sessionId, event.data);
       const known = sessionModels.get(sessionId);
       tokenLedger.ingestEvent({
@@ -3750,6 +3908,7 @@ async function main() {
     const timer = setTimeout(() => {
       pendingWakeKeys.delete(key);
       pendingWakeLeaseTimers.delete(key);
+      endBackgroundTurn(key);
     }, 30 * 60 * 1000);
     timer.unref?.();
     pendingWakeLeaseTimers.set(key, timer);
@@ -4311,6 +4470,40 @@ async function main() {
   function v2ToolEnabled(flag) {
     return cfg.socialV2?.tools?.[flag] !== false;
   }
+
+  const companionAdmin = new CompanionAdmin({
+    store: companion, controls, memory, rhythm, media: mediaQueue, diary, state: bearState, delivery,
+    owner: () => cfg.ownerQQ ? 'private:' + cfg.ownerQQ : '',
+    active: () => [...socialV2.conversations.keys()],
+    allowed: key => { const [kind, id] = key.split(':'); return allowed(kind, Number(id), cfg); },
+    review: reviewProfile, retire: retireSession, feedback: readFeedbackEntries, redact: redactSensitiveText,
+    checkBrowser: () => checkBrowser(readConfigObject(path.join(ROOT, 'config.json')).bearBrowser),
+    createReminder(key, args) {
+      if (!allowOwnerFollowups(key)) fail('当前模式或会话未开放主人提醒', 403);
+      checkReminderText(args);
+      return bearState.followup('save', key, args);
+    },
+    services(scope) {
+      const config = readConfigObject(path.join(ROOT, 'config.json'));
+      const browser = config.bearBrowser || {};
+      const ffmpeg = process.env.FFMPEG_PATH || cfg.socialV2?.voice?.ffmpegPath;
+      const file = value => {
+        if (typeof value !== 'string' || !path.isAbsolute(value)) return false;
+        try { return fs.statSync(value).isFile(); } catch { return false; }
+      };
+      const files = browserFiles(browser);
+      return {
+        mode: currentMode, online: Boolean(bot.isConnected), paused: Boolean(socialV2.paused),
+        scopeAllowed: scope ? isSessionAllowedInCurrentMode(scope) : false, symbol: priceTable.symbol,
+        canCreateReminder: !!scope && allowOwnerFollowups(scope),
+        ffmpeg: file(ffmpeg) ? 'configured' : 'path', codex: Boolean(resolveCodexBinary()),
+        browser: files.ready, browserMissing: files.missing,
+        archive: file(path.join(STATE_DIR, 'bear-memory.db')), ...mediaCapabilities(config.bearMedia),
+        tts: !!(config.bearTts?.token && loopbackServiceURL(config.bearTts.url, 9880, '/v1/audio/speech')),
+        stickers: stickerEnabled() && stickerVectors ? stickerVectors.status(scope ? visibleStickers(scope) : []) : null,
+      };
+    },
+  });
 
   function startConsoleServer() {
     const port = cfg.consolePort ?? 3100;
@@ -5528,8 +5721,8 @@ async function main() {
             const entry = slangEntries[idx];
             if (entry.status !== SLANG_STATUS.CANDIDATE) { skippedCount++; skipped.push({ id, content: entry.content, reason: '不是候选' }); continue; }
             if (!entry.meaning || !String(entry.meaning).trim()) { skippedCount++; skipped.push({ id, content: entry.content, reason: '缺少含义' }); continue; }
-            entry.status = SLANG_STATUS.CONFIRMED;
-            entry.updatedAt = new Date().toISOString();
+            if (body.versions?.[id] !== entry.updatedAt) { skippedCount++; skipped.push({ id, reason: '内容已更新，请重新审核' }); continue; }
+            slangEntries[idx] = reviewSlang(entry, { expectedUpdatedAt: body.versions[id] }, true);
             confirmedCount++;
           }
           if (confirmedCount) saveSlangStore();
@@ -5562,21 +5755,13 @@ async function main() {
           const idx = slangEntries.findIndex((e) => e.id === id);
           if (idx < 0) { sendJson({ ok: false, error: '黑话不存在' }, 404); return; }
           const body = await readBody();
-          const entry = { ...slangEntries[idx] };
-          if (body.content !== undefined) entry.content = String(body.content ?? '').trim();
-          if (body.content !== undefined && slangEntries.some((e) => e.id !== id && e.content === entry.content
-              && normalizeSlangScope(e.scope) === normalizeSlangScope(entry.scope))) {
-            sendJson({ ok: false, error: `黑话「${entry.content}」已存在` }, 400);
+          let entry;
+          try { entry = reviewSlang(slangEntries[idx], body); }
+          catch (error) { sendJson({ ok: false, error: error.message }, error.statusCode || 400); return; }
+          if (slangEntries.some(e => e.id !== id && e.content === entry.content && normalizeSlangScope(e.scope) === normalizeSlangScope(entry.scope))) {
+            sendJson({ ok: false, error: '同一范围的黑话已存在' }, 400);
             return;
           }
-          if (body.meaning !== undefined) entry.meaning = String(body.meaning ?? '').trim();
-          if (body.usage !== undefined) entry.usage = String(body.usage ?? '').trim();
-          if (body.example !== undefined) entry.example = String(body.example ?? '').trim();
-          if (body.risk !== undefined) entry.risk = String(body.risk ?? '').trim();
-          if (body.sources !== undefined) entry.sources = Array.isArray(body.sources) ? body.sources.map(String).filter(Boolean).slice(0, 10) : [];
-          if (body.status !== undefined && [SLANG_STATUS.CANDIDATE, SLANG_STATUS.CONFIRMED, SLANG_STATUS.REJECTED].includes(body.status)) entry.status = body.status;
-          if (!entry.content) { sendJson({ ok: false, error: '黑话内容不能为空' }, 400); return; }
-          entry.updatedAt = new Date().toISOString();
           slangEntries[idx] = entry;
           saveSlangStore();
           log(`控制台：更新黑话「${entry.content}」`);
@@ -5588,18 +5773,10 @@ async function main() {
           const idx = slangEntries.findIndex((e) => e.id === id);
           if (idx < 0) { sendJson({ ok: false, error: '黑话不存在' }, 404); return; }
           const body = await readBody();
-          const entry = slangEntries[idx];
-          if (body.meaning !== undefined) entry.meaning = String(body.meaning ?? '').trim();
-          if (body.usage !== undefined) entry.usage = String(body.usage ?? '').trim();
-          if (body.example !== undefined) entry.example = String(body.example ?? '').trim();
-          if (body.risk !== undefined) entry.risk = String(body.risk ?? '').trim();
-          if (body.sources !== undefined) entry.sources = Array.isArray(body.sources) ? body.sources.map(String).filter(Boolean).slice(0, 10) : [];
-          if (!entry.meaning) {
-            sendJson({ ok: false, error: '请先填写含义再确认，否则不会注入 AI 上下文' }, 400);
-            return;
-          }
-          entry.status = SLANG_STATUS.CONFIRMED;
-          entry.updatedAt = new Date().toISOString();
+          let entry;
+          try { entry = reviewSlang(slangEntries[idx], body, true); }
+          catch (error) { sendJson({ ok: false, error: error.message }, error.statusCode || 400); return; }
+          slangEntries[idx] = entry;
           saveSlangStore();
           log(`控制台：确认黑话「${entry.content}」`);
           sendJson({ ok: true, entry });
@@ -5759,6 +5936,22 @@ async function main() {
           return;
         }
 
+        if (url.pathname === '/api/companion' && ['GET', 'POST'].includes(req.method)) {
+          if (!tokenMatches || isSidecarReq || req.headers['x-sidecar-token'] !== undefined
+              || req.headers['x-agent-token'] !== undefined || req.headers['x-agent-call'] !== undefined) {
+            sendJson({ ok: false, error: '请在本机管理员控制台打开陪伴管理' }, 403);
+            return;
+          }
+          try {
+            const value = req.method === 'GET' ? await companionAdmin.status(url.searchParams.get('scope') || '')
+              : await companionAdmin.act(await readBody());
+            sendJson({ ok: true, value });
+          } catch (error) {
+            sendJson({ ok: false, error: error.statusCode ? error.message : '陪伴管理暂不可用' }, error.statusCode || 500);
+          }
+          return;
+        }
+
         if (url.pathname === '/api/reply-decider' && ['GET', 'POST'].includes(req.method)) {
           if (!tokenMatches || isSidecarReq || req.headers['x-agent-token'] !== undefined || req.headers['x-agent-call'] !== undefined) {
             sendJson({ ok: false, error: '该接口仅控制台可用' }, 403);
@@ -5802,28 +5995,38 @@ async function main() {
               const operation = name.slice('group_profile_'.length);
               const scope = String(args.scope ?? '');
               ensureGroupScope(key, scope, ownerKey);
-              let source;
-              if (operation === 'save') {
-                const quote = String(args.source_quote ?? '').trim();
-                if (quote && scope === key) {
-                  const match = messages(scope).findLast(item => [item.plain, item.tail].some(text => String(text || '').includes(quote)));
-                  if (match) source = { scope, messageId: match.messageId, sender_id: match.userId, seq: match.seq, quote };
-                } else if (quote && key === ownerKey) {
-                  source = bearState.findArchivedGroupQuote(scope, quote);
+              const resolveSource = (id, quote) => {
+                if (!id && quote) {
+                  const matches = messages(key).filter(item => companion.input(key, item.messageId)?.content.includes(quote));
+                  if (matches.length === 1) id = matches[0].messageId;
                 }
-              }
-              value = bearState.groupProfile(operation, key, ownerKey, args, source);
+                if (!id) fail('请明确指定一条可见的来源消息', 403);
+                return sourceForTool(key, id, observed, key === ownerKey ? String(cfg.ownerQQ) : '');
+              };
+              value = profileAction({ memory, state: bearState, operation, key, ownerKey, args,
+                observed, resolveSource, controls: controls.config });
             } else if (/^followup_(list|save|update)$/.test(name)) {
-              if (name !== 'followup_list' && (key !== ownerKey || currentMode !== 'closed-agent')) {
-                fail('首轮定时提醒只对主人私聊开放', 403);
+              let source = null;
+              if (name !== 'followup_list') {
+                if (!allowOwnerFollowups(key)) fail('仅开放给未暂停的主人私聊', 403);
+                source = sourceForTool(key, args.source_id, observed, String(cfg.ownerQQ));
+                checkReminderText(args);
               }
-              value = bearState.followup(name.slice('followup_'.length), key, args);
+              value = bearState.followup(name.slice('followup_'.length), key, args, source);
             } else if (name === 'memory_search') {
-              value = await bearArchive.searchMemory(key, args);
+              value = await memory.search(key, args, seenThrough(key, observed));
+            } else if (name === 'memory_note_save') {
+              sourceForTool(key, args.source_id, observed, String(args.person_id));
+              value = memory.save(key, observed, args);
+            } else if (name === 'memory_note_forget') {
+              const source = sourceForTool(key, args.source_id, observed);
+              value = memory.remove(key, args.id, source, { revision: args.revision });
+            } else if (name === 'relationship') {
+              value = memory.relationship(key, args.person_id, seenThrough(key, observed));
             } else if (name === 'journal_search') {
-              value = bearArchive.searchJournal(key, args);
+              value = diary.search(key, args);
             } else if (name === 'journal_read') {
-              value = bearArchive.readJournal(key, args);
+              value = diary.read(key, args);
             } else if (name === 'journal_write') {
               value = bearArchive.writeJournal(key, args);
             } else if (name === 'tts_send') {
@@ -5843,6 +6046,7 @@ async function main() {
             } else {
               fail('未知布偶熊工具', 404);
             }
+            companion.trace(key, 'tool', name);
             sendJson({ ok: true, value });
           } catch (error) {
             if (!error.statusCode) log('布偶熊工具失败：' + String(error.code || error.name || 'Error'));
@@ -6458,9 +6662,7 @@ async function main() {
           if (!modeAllowed(`${kind}:${id}`, kind, id, cfg, currentMode)) { sendJson({ ok: false, error: `当前模式（${currentMode}）不允许向 ${kind}:${id} 发送测试消息` }, 403); return; }
           try {
             const safeMessage = escapeCqText(redactKnownTokensOnly(message));
-            const result = kind === 'private'
-              ? await bot.sendPrivateMessage(id, text(safeMessage))
-              : await bot.sendGroupMessage(id, text(safeMessage));
+            const result = await delivery.dispatch(kind + ':' + id, text(safeMessage), { source: 'operator' });
             log(`控制台：测试发送 ${kind}:${id} 成功`);
             sendJson({ ok: true, kind, id, message_id: result?.message_id ?? result });
           } catch (error) {
@@ -6673,11 +6875,12 @@ async function main() {
             merged.autoReplyCheckMs = Number.isFinite(n) ? Math.max(1000, Math.round(n)) : (current.autoReplyCheckMs ?? 30000);
           }
           // tools：只接受布尔开关
-          const toolFlags = ['getPrompt', 'getUnread', 'getRecent', 'socialState', 'sendGroup', 'sendPrivate', 'reply', 'sendBurst', 'sendMessage', 'waitMessages', 'feedback', 'getMyRecent', 'getMessageDetail', 'getActiveMembers', 'setWakeConfig', 'markRead', 'memory', 'slangQuery', 'slangSubmit', 'getImages', 'getForwardMsg', 'sendPoke', 'listStickers', 'getStickerImage', 'sendSticker', 'setStickerRemark', 'stickerNote', 'collectSticker', 'getSelfImage', 'sendSelfImage', 'sendGeneratedImage', 'sendVoice'];
+          const toolFlags = ['getPrompt', 'getUnread', 'getRecent', 'socialState', 'sendGroup', 'sendPrivate', 'reply', 'sendBurst', 'sendMessage', 'waitMessages', 'feedback', 'getMyRecent', 'getMessageDetail', 'getActiveMembers', 'setWakeConfig', 'markRead', 'memory', 'slangQuery', 'slangSubmit', 'getImages', 'getForwardMsg', 'sendPoke', 'listStickers', 'getStickerImage', 'sendSticker', 'setStickerRemark', 'stickerNote', 'collectSticker', 'getSelfImage', 'sendSelfImage', 'sendGeneratedImage', 'codexGenerateImage', 'mediaJob', 'sendVoice'];
           if (body.tools && typeof body.tools === 'object') {
-            merged.tools = { ...(current.tools ?? {}), ...body.tools };
+            const activeTools = cfg.socialV2?.tools || {};
+            merged.tools = { ...activeTools, ...(current.tools ?? {}), ...body.tools };
             for (const k of toolFlags) {
-              if (typeof merged.tools[k] !== 'boolean') merged.tools[k] = current.tools?.[k] !== false;
+              if (typeof merged.tools[k] !== 'boolean') merged.tools[k] = activeTools[k] !== false;
             }
           }
           // wake：数值与字符串数组归一化
@@ -6961,7 +7164,8 @@ async function main() {
             getSelfImage: 'qq_get_self_image',
             sendSelfImage: 'qq_send_self_image',
             sendGeneratedImage: 'qq_send_generated_image',
-            ...(resolveCodexBinary() ? { codexGenerateImage: 'qq_codex_generate_image' } : {}),
+            mediaJob: 'qq_media_job',
+            ...(v2ToolEnabled('sendGeneratedImage') && resolveCodexBinary() ? { codexGenerateImage: 'qq_codex_generate_image' } : {}),
             sendVoice: 'qq_send_voice / qq_list_voices'
           };
           const tools = cfg.socialV2?.tools ?? {};
@@ -7473,20 +7677,8 @@ async function main() {
             const splitWarn = findSplitBoundaryWarning(messages);
             sendJson({ ok: true, key, sent: sentMessages.length, failed: messages.length - sentMessages.length, ...(burstHint ? { hint: burstHint } : {}), ...(spaceWarn ? { warn: spaceWarn } : {}), ...(splitWarn ? { splitWarn } : {}) });
           } catch (error) {
-            if (error?.sent?.length) {
-              recordSentMessagesV2(key, error.sent);
-              log(`[reserved2] 工具分条发送部分成功 ${error.sent.length}/${messages.length} 条，已记录已发消息`);
-            }
-            // 失败/未发出的消息回滚预占的发送额度，避免假 429。
-            const sentCount = Array.isArray(error?.sent) ? error.sent.length : 0;
-            const failedCount = Math.max(0, messages.length - sentCount);
-            for (let i = 0; i < failedCount; i++) {
-              const idx = st.sendTimes.indexOf(now);
-              if (idx >= 0) st.sendTimes.splice(idx, 1);
-            }
-            if (st.sendTimes.length > 500) st.sendTimes = st.sendTimes.slice(-500);
-            saveSocialV2State();
-            sendJson({ ok: false, error: error?.message ?? String(error) }, 500);
+            const result = settleIncompleteText(key, st, now, messages.length, error);
+            sendJson(result, error.statusCode || (result.unknown || result.delivery === 'duplicate' ? 409 : 500));
           }
           return;
         }
@@ -7624,20 +7816,8 @@ async function main() {
             const splitWarn = findSplitBoundaryWarning(messages);
             sendJson({ ok: true, key, sent: sentMessages.length, failed: messages.length - sentMessages.length, delays, quoted: quotedInfo, ...(burstHint ? { hint: burstHint } : {}), ...(spaceWarn ? { warn: spaceWarn } : {}), ...(splitWarn ? { splitWarn } : {}) });
           } catch (error) {
-            if (error?.sent?.length) {
-              recordSentMessagesV2(key, error.sent);
-              log(`[reserved2] 工具统一发送部分成功 ${error.sent.length}/${messages.length} 条，已记录已发消息`);
-            }
-            // 失败/未发出的消息回滚预占的发送额度，避免假 429。
-            const sentCount = Array.isArray(error?.sent) ? error.sent.length : 0;
-            const failedCount = Math.max(0, messages.length - sentCount);
-            for (let i = 0; i < failedCount; i++) {
-              const idx = st.sendTimes.indexOf(now);
-              if (idx >= 0) st.sendTimes.splice(idx, 1);
-            }
-            if (st.sendTimes.length > 500) st.sendTimes = st.sendTimes.slice(-500);
-            saveSocialV2State();
-            sendJson({ ok: false, error: error?.message ?? String(error) }, 500);
+            const result = settleIncompleteText(key, st, now, messages.length, error);
+            sendJson(result, error.statusCode || (result.unknown || result.delivery === 'duplicate' ? 409 : 500));
           }
           return;
         }
@@ -7697,12 +7877,9 @@ async function main() {
               blocked.statusCode = 403;
               throw blocked;
             }
-            if (kind === 'group') {
-              await bot.raw('group_poke', { group_id: id, user_id: Number(targetUserId) });
-            } else {
-              // 私聊拍一拍：send_poke 自动路由到当前私聊对象
-              await bot.raw('send_poke', { user_id: id });
-            }
+            await delivery.dispatch(key, [], {
+              poke: kind === 'group' ? targetUserId : id, guard: sendGuard, trigger: dispatchTrigger(key)
+            });
             st.lastActionAt = now;
             st.lastAiReplyAt = now;
             st.wakeConfig.noActionCount = 0;
@@ -7847,6 +8024,22 @@ async function main() {
           }
           return;
         }
+        if (req.method === 'POST' && url.pathname === '/api/socialV2/media-job') {
+          const body = await readBody();
+          const key = String(body.key || '');
+          const token = req.headers['x-agent-token'];
+          const isCurrent = () => v2ToolEnabled('mediaJob') && token && agentTokenOk(key, token) && v2SessionAllowed(key) && currentMode === 'reserved2'
+            && cfg.socialV2?.enabled !== false && !socialV2.paused;
+          if (!isCurrent() || isSidecarReq) { sendJson({ ok: false, error: '会话不可用' }, 403); return; }
+          try {
+            const value = await mediaJob(key, body, isCurrent);
+            if (!isCurrent()) fail('会话已变化', 403);
+            sendJson({ ok: true, ...value });
+          } catch (error) {
+            sendJson({ ok: false, error: error.statusCode ? error.message : '媒体任务暂不可用' }, error.statusCode || 500);
+          }
+          return;
+        }
         if (req.method === 'POST' && url.pathname === '/api/socialV2/codex-generate-image') {
           const body = await readBody();
           const key = String(body.key ?? '').trim();
@@ -7867,59 +8060,18 @@ async function main() {
           }
           if (shouldBlockSilentReply(key)) { sendJson({ ok: false, error: '静默模式已开启，当前不允许发送' }, 403); return; }
 
-          let outFile = '';
+          const isCurrent = () => agentTokenOk(key, req.headers['x-agent-token']) && v2SessionAllowed(key);
           try {
-            const refIds = Array.isArray(body.referenceMessageIds)
-              ? body.referenceMessageIds.map((x) => String(x ?? '').trim()).filter(Boolean).slice(0, 3)
-              : [];
-            const refBuffers = [];
-            for (const refId of refIds) {
-              const mediaItems = findMessageMedia(key, refId);
-              if (mediaItems.length > 0) {
-                const fetchedList = await fetchMediaData(mediaItems.slice(0, 2));
-                for (const img of fetchedList) {
-                  if (img?.data) {
-                    refBuffers.push({
-                      buffer: Buffer.from(img.data, 'base64'),
-                      mimeType: img.mimeType || 'image/jpeg',
-                    });
-                  }
-                  if (refBuffers.length >= 3) break;
-                }
-              }
-              if (refBuffers.length >= 3) break;
-            }
-
-            const genRes = await generateImageWithCodex({
-              prompt: promptText,
-              referenceImages: refBuffers,
-              shape: String(body.shape || '1:1 square').trim(),
-              transparent: Boolean(body.transparent),
-              outputDir: path.join(ROOT, 'cat-workspace', 'codex-out'),
-              timeoutMs: 135_000,
-            });
-            outFile = genRes.outputPath;
-
-            const sendRes = await sendGeneratedImageV2(key, outFile, {
-              replyToMessageId: body.replyToMessageId,
-              atUserId: body.atUserId,
-            });
-            log(`[codex-imagegen] 已通过 Codex 生成并发送图片 ${key} (${Math.round(genRes.elapsedMs / 1000)}s, ${Math.round(genRes.bytes / 1024)}KB)`);
-            appendActivity(`${key} [reserved2] 发送 Codex 生成图片`);
-            sendJson({
-              ok: true,
-              key,
-              messageId: sendRes.messageId,
-              elapsedMs: genRes.elapsedMs,
-              referenceCount: refBuffers.length,
-            });
+            const job = submitRender(key, body, isCurrent);
+            const receipt = await mediaQueue.wait(key, job, body.background === true ? 0 : undefined);
+            if (!isCurrent()) fail('会话已变更', 403);
+            const ok = receipt.pending || (receipt.status === 'ready' && (receipt.delivery === 'confirmed' || body.send === false));
+            const sent = !job.reused && receipt.delivery === 'confirmed';
+            sendJson({ ok, key, ...receipt, ...receipt.result, sent,
+              ...(!ok ? { error: '生图任务 ' + job.id + '，处理 ' + receipt.status + '，发送 ' + (receipt.delivery || 'not_sent') } : {}) },
+              ok ? 200 : 409, { safeError: true });
           } catch (error) {
-            log(`[codex-imagegen] 失败 ${key}:`, error?.message ?? error);
-            sendJson({ ok: false, error: `Codex 生图发送失败：${error?.message ?? error}` }, 500, { safeError: true });
-          } finally {
-            if (outFile) {
-              try { fs.unlinkSync(outFile); } catch {}
-            }
+            sendJson({ ok: false, error: error.statusCode ? error.message : '生图任务暂不可用' }, error.statusCode || 500);
           }
           return;
         }
@@ -8023,11 +8175,10 @@ async function main() {
             limits: { maxSeconds: voice.maxSeconds, maxBytes: voice.maxBytes, maxPerMinute: voice.maxPerMinute, maxPerHour: voice.maxPerHour }
           };
           if (body.dryRun === true) { sendJson({ ok: true, dryRun: true, ...preview }); return; }
-          const now = Date.now();
           try {
             voiceBudgetCheck('operator:cli', voice);
             const sent = await sendVoiceV2(key, resolved.path, {
-              guard: false,
+              guard: false, budgetKey: 'operator:cli',
               audit: true,
               audio: {
                 volume: body.volume ?? voice.defaultVolume,
@@ -8035,11 +8186,10 @@ async function main() {
                 loudness: body.loudness ?? voice.loudness
               }
             });
-            voiceBudgetCommit('operator:cli', now);
             log(`[voice] (操作者) ${key} 已发送语音 ${path.basename(resolved.path)} (${sent.detail}${sent.audioMode === 'original' ? '' : '，' + sent.audioProcessing}, messageId=${sent.messageId ?? '?'})`);
             appendActivity(`${key} [voice] (操作者) 发送语音 ${path.basename(resolved.path)} (${sent.detail})`);
             // CLI 默认要落地校验（--verify 之外也能给出可信证据）；readback 仅在做"收到的语音"实验时用。
-            const verification = body.verify === false ? null : await verifyVoiceMessageSent(sent.messageId);
+            const verification = body.verify === false ? null : voiceVerification(sent);
             let readbackText = null;
             if (body.readback === true && sent.messageId) {
               try {
@@ -8129,7 +8279,6 @@ async function main() {
               warnings: sent.warnings
             });
           } catch (error) {
-            // 额度只在真正发出后才记账（voiceBudgetCommit），所以失败路径无需回滚。
             if (error instanceof VoiceRateLimitError) {
               sendJson({ ok: false, error: error.message }, 429);
               return;
@@ -8883,7 +9032,10 @@ async function main() {
             return;
           }
           try {
+            const epoch = companion.epoch(key);
+            const visible = () => epoch === companion.epoch(key) && v2SessionAllowed(key);
             const data = await bot.raw('get_forward_msg', { id });
+            if (!visible()) { sendJson({ ok: false, error: '转发来源已经变化' }, 409); return; }
             const formatted = formatForwardResponse(data);
             const remember = (fid) => {
               if (!fid) return;
@@ -8919,6 +9071,7 @@ async function main() {
             for (const fid of nestedIds) {
               try {
                 const ndata = await bot.raw('get_forward_msg', { id: fid });
+                if (!visible()) { sendJson({ ok: false, error: '转发来源已经变化' }, 409); return; }
                 const nfmt = formatForwardResponse(ndata, { maxMessages: 3, maxCharsPerMessage: 120 });
                 for (const nm of nfmt.messages || []) {
                   for (const nfid of nm.nestedForwardIds || []) remember(nfid);
@@ -8931,6 +9084,7 @@ async function main() {
             }
             // 把本层出现的媒体登记为「本会话确实见过」，供 qq_get_forward_media 取图。
             // 与 seenForwardIds 是同一套思路：只允许取回本会话见过的转发内容。
+            if (!visible()) { sendJson({ ok: false, error: '转发来源已经变化' }, 409); return; }
             rememberForwardMedia(key, formatted.messages || []);
             sendJson({ ok: true, key, id, ...formatted, nestedPreviews });
           } catch (error) {
@@ -8974,6 +9128,9 @@ async function main() {
           if (!media.length) { sendJson({ ok: true, key, media: [], images: [] }); return; }
           try {
             const images = await fetchMediaData(media);
+            if (refs !== forwardMediaRefs.get(canonicalV2Key(key)) || !v2SessionAllowed(key)) {
+              sendJson({ ok: false, error: '转发媒体来源已失效' }, 409); return;
+            }
             sendJson({ ok: true, key, media, images });
           } catch (error) {
             log(`转发媒体读取失败 ${key}:`, error?.message ?? error);
@@ -9077,7 +9234,11 @@ async function main() {
           if (req.headers['x-agent-token'] && !v2SessionAllowed(key)) { sendJson({ ok: false, error: '目标不在当前模式允许范围内' }, 403); return; }
           if (req.headers['x-agent-token'] && !v2ToolEnabled('memory')) { sendJson({ ok: false, error: '工具未启用：qq_memory_append' }, 403); return; }
           const st = getSocialV2State(key);
-          appendMemoryV2(st, category, content, extra);
+          const origin = req.headers['x-agent-token'] ? st.recentMessages.findLast(m =>
+            m.messageId && !m.recalled && !m.isSelf && !m.recovered && (st.modelSeenSeqs?.has(m.seq) || m.seq <= st.lastReadThroughSeq)
+            && (!extra.sourceId || String(m.messageId) === String(extra.sourceId))) : null;
+          if (req.headers['x-agent-token'] && !origin) { sendJson({ ok: false, error: '缺少可见的来源消息' }, 403); return; }
+          appendMemoryV2(st, category, content, extra, origin ? String(origin.messageId) : '');
           sendJson({ ok: true, key, category, content, memory: formatMemoryV2(st) });
           return;
         }
@@ -9491,20 +9652,8 @@ async function main() {
             if (sentMessages.length > 0) scheduleReplyCheckV2(key);
             sendJson({ ok: true, key, sent: sentMessages.length, failed: sentMessages.length ? 0 : 1, quoted: quotedInfo });
           } catch (error) {
-            if (error?.sent?.length) {
-              recordSentMessagesV2(key, error.sent);
-              log(`[send] ${url.pathname} ${key} 部分成功 ${error.sent.length}/1 条，已记录已发消息`);
-            }
-            // 失败/未发出的消息回滚预占的发送额度，避免假 429。
-            const sentCount = Array.isArray(error?.sent) ? error.sent.length : 0;
-            const failedCount = Math.max(0, 1 - sentCount);
-            for (let i = 0; i < failedCount; i++) {
-              const idx = st.sendTimes.indexOf(now);
-              if (idx >= 0) st.sendTimes.splice(idx, 1);
-            }
-            if (st.sendTimes.length > 500) st.sendTimes = st.sendTimes.slice(-500);
-            saveSocialV2State();
-            sendJson({ ok: false, error: error?.message ?? String(error) }, 500);
+            const result = settleIncompleteText(key, st, now, 1, error);
+            sendJson(result, error.statusCode || (result.unknown || result.delivery === 'duplicate' ? 409 : 500));
           }
           return;
         }
@@ -10022,6 +10171,37 @@ async function main() {
             }
             return;
           }
+          if (req.method === 'POST' && url.pathname === '/api/bili/agent/comments') {
+            const body = await readBody();
+            const key = String(body.key || '');
+            const biliKey = /^bili-(dm|inbox):([1-9]\d{0,19})$/.exec(key);
+            const valid = () => biliKey ? (biliKey[1] === 'inbox' || getAllowedBiliMids().map(String).includes(biliKey[2]))
+              : isSessionAllowedInCurrentMode(key) && (!req.headers['x-agent-token'] || agentTokenOk(key, req.headers['x-agent-token']));
+            if (!valid() || isSidecarReq) { sendJson({ ok: false, error: '当前会话不可读取评论' }, 403); return; }
+            const current = () => JSON.stringify([key, state.sessions[key] || key, companion.epoch(key)]);
+            const binding = current();
+            const check = () => {
+              if (!valid() || current() !== binding) fail('会话已变更，请重新读取评论', 403);
+            };
+            try {
+              if (body.image) {
+                const { buffer, mimeType, ...rest } = await biliClient.readCommentImage(binding, body.image);
+                check();
+                const preview = await toModelMedia(buffer, mimeType, '评论配图');
+                check();
+                if (!preview.ok) fail('配图处理失败');
+                sendJson({ ...rest, coverage: { images: 1, frames: false, subtitles: false },
+                  image: { mimeType: preview.mimeType, data: preview.buffer.toString('base64') } });
+              } else {
+                const result = await biliClient.readComments(binding, body);
+                check();
+                sendJson(result);
+              }
+            } catch (error) {
+              sendJson({ ok: false, error: error.statusCode ? error.message : '评论暂不可用' }, error.statusCode || 400);
+            }
+            return;
+          }
           if (req.method === 'GET' && url.pathname === '/api/bili/agent/search') {
             try {
               const kw = String(url.searchParams.get('keyword') || '').trim();
@@ -10301,9 +10481,15 @@ async function main() {
 
 
   async function sendBearTts(key, args) {
-    if (!isOwnerQqSessionKey(key) || currentMode !== 'closed-agent' || !bot.isConnected) {
-      fail('布偶熊克隆语音仅供在线主人私聊使用', 403);
-    }
+    const assertCurrentSession = captureSendGuard(key, { ai: true, explicitAllow: true });
+    const assertAllowed = () => {
+      if (!isOwnerQqSessionKey(key) || !bot.isConnected || !['closed-agent', 'reserved2'].includes(currentMode)) {
+        fail('布偶熊克隆语音仅供在线主人私聊使用', 403);
+      }
+      try { assertCurrentSession(); }
+      catch { fail('当前会话已暂停或发送权限已变化', 403); }
+    };
+    assertAllowed();
     const phrase = cleanSpeech(args.text);
     if (redactKnownTokensOnly(phrase) !== phrase || SENSITIVE_RE.test(phrase)) {
       fail('语音文本包含受保护的信息', 403);
@@ -10313,23 +10499,23 @@ async function main() {
     const voice = voiceCfg();
     const budgetKey = 'bear-tts:' + key;
     voiceBudgetCheck(budgetKey, voice);
-    const claim = bearState.claimVoice(key, phrase, replyTo);
+    Object.assign(assertAllowed, { version: assertCurrentSession.version, ticket: assertCurrentSession.ticket });
+    const started = Date.now();
+    const claim = bearState.claimVoice(key, phrase, '', started);
     let file;
     let attempted = false;
     let outcome = 'not_sent';
     try {
       file = await synthesizeBearSpeech(ROOT, readConfigObject(path.join(ROOT, 'config.json')).bearTts, phrase);
-      if (!isOwnerQqSessionKey(key) || currentMode !== 'closed-agent' || !bot.isConnected) {
-        fail('语音生成期间会话权限已变化', 403);
-      }
+      assertAllowed();
       attempted = true;
-      const sent = await sendVoiceV2(key, file, { guard: true, inline: true, replyToMessageId: replyTo });
+      const sent = await sendVoiceV2(key, file, { guard: assertAllowed, inline: true, budgetKey,
+        link: { kind: 'tts', ref: claim, due: started } });
       outcome = 'sent';
-      voiceBudgetCommit(budgetKey, Date.now());
       recordVoiceSentV2(key, sent, '[布偶熊克隆语音]');
-      return { sent: true, messageId: sent.messageId, duration: sent.duration };
+      return { sent: true, verified: sent.verified, messageId: sent.messageId, duration: sent.duration };
     } catch (error) {
-      if (!attempted) throw error;
+      if (!attempted || outcome === 'sent' || error.statusCode === 409 || ['not_sent','rejected'].includes(error.deliveryStatus)) throw error;
       outcome = 'unknown';
       fail('语音投递结果待核对，已挂起，请勿重发', 502);
     } finally {
@@ -10338,60 +10524,289 @@ async function main() {
     }
   }
 
+  function visibleMediaSource(key, id) {
+    const st = socialV2.conversations.get(key);
+    const row = companion.input(key, id);
+    const visible = row && st && (st.lastReadThroughSeq >= row.observed || st.modelSeenSeqs?.has(row.observed));
+    const msg = visible && [...st.recentMessages, ...st.unread].find(m => String(m.messageId) === row.id && m.seq === row.observed
+      && String(m.userId) === row.author && !m.recalled && !m.isSelf && !m.recovered);
+    if (!msg || !row.observed || row.suppressed || row.recovered) fail('需要本会话已读到的原始消息', 403);
+    return { msg, row };
+  }
+
+  function mediaAllowed(key, kind) {
+    if (!isSessionAllowedInCurrentMode(key) || currentMode !== 'reserved2' || socialV2.paused || cfg.socialV2?.enabled === false) return false;
+    if (kind === 'image') return v2ToolEnabled('sendGeneratedImage') && v2ToolEnabled('codexGenerateImage');
+    if (kind === 'song') return isOwnerQqSessionKey(key) && voiceCfg().enabled && v2ToolEnabled('sendVoice');
+    return v2ToolEnabled('getImages');
+  }
+
+  function mediaSender(key, isCurrent, options = {}) {
+    // Capture before rendering. A new user message invalidates only the
+    // automatic send, leaving an unambiguous, finished asset for manual use.
+    const guard = captureSendGuard(key, { ai: true, explicitAllow: true });
+    return async (asset, stillReady) => {
+      const check = () => {
+        guard();
+        stillReady();
+        if (!isCurrent() || !mediaAllowed(key, asset.kind)) fail('媒体授权已失效', 409);
+      };
+      Object.assign(check, { version: guard.version, ticket: guard.ticket });
+      let dir;
+      try {
+        check();
+        const trigger = 'media-' + asset.id;
+        const link = { kind: 'media', ref: asset.id };
+        if (asset.kind === 'image') {
+          return await sendGeneratedImageV2(key, '', { ...options, fromQueue: asset.buffer, guard: check, trigger, link });
+        }
+        if (asset.kind !== 'song') fail('该任务没有可发送的成品');
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-song-'));
+        const wav = path.join(dir, 'song.wav');
+        fs.writeFileSync(wav, asset.buffer);
+        voiceBudgetCheck(key, voiceCfg());
+        const sent = await sendVoiceV2(key, wav, { guard: check, inline: true, trigger, link });
+        recordVoiceSentV2(key, sent, '[音频任务]');
+        return sent;
+      } catch (error) {
+        if (!error.deliveryStatus) error.deliveryStatus = 'not_sent';
+        throw error;
+      } finally {
+        if (dir) fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+  }
+
+  function submitRender(key, body, isCurrent) {
+    if (!mediaAllowed(key, 'image')) fail('当前会话未启用生图', 403);
+    if (!v2ToolEnabled('mediaJob') && (body.background === true || body.send === false)) fail('媒体任务工具已关闭', 403);
+    const prompt = String(body.prompt ?? '').trim();
+    if (!prompt || prompt.length > 3000 || hasKnownTokenFragment(prompt) || SENSITIVE_RE.test(prompt)) fail('绘图内容无效或包含受保护的信息');
+    const shape = ['1:1 square', '16:9 landscape', '9:16 vertical', '9:16 portrait'].includes(body.shape) ? body.shape : '1:1 square';
+    const transparent = Boolean(body.transparent);
+    const ids = [...new Set((Array.isArray(body.referenceMessageIds) ? body.referenceMessageIds : []).map(String))];
+    if (ids.length > 3 || (ids.length && !v2ToolEnabled('getImages'))) fail('参考图不可用', 403);
+    const last = companion.last(key);
+    if (!last) fail('缺少原消息', 403);
+    visibleMediaSource(key, last.id);
+    if (body.replyToMessageId != null) visibleMediaSource(key, body.replyToMessageId);
+    for (const id of ids) {
+      const { msg } = visibleMediaSource(key, id);
+      if (!msg.media?.some(m => !m.quoted && ['image', 'sticker'].includes(m.kind))) fail('没有找到可用的直接参考图');
+    }
+    const refs = [...new Set([last.id, ...ids, ...(body.replyToMessageId != null ? [String(body.replyToMessageId)] : [])])];
+    const send = mediaSender(key, isCurrent, { replyToMessageId: body.replyToMessageId, atUserId: body.atUserId });
+    return mediaQueue.submit(key, { kind: 'image', refs, fingerprint: [prompt, shape, transparent] },
+      async ({ check, signal }) => {
+        const referenceImages = [];
+        for (const id of ids) {
+          const { msg } = visibleMediaSource(key, id);
+          const media = msg.media.filter(m => !m.quoted && ['image', 'sticker'].includes(m.kind));
+          const [item] = await fetchMediaData(media.slice(0, 1));
+          if (!item?.data) throw Object.assign(new Error('参考图失效'), { publicReason: 'missing_reference' });
+          referenceImages.push({ buffer: Buffer.from(item.data, 'base64'), mimeType: item.mimeType });
+          check();
+        }
+        if (!isCurrent() || !mediaAllowed(key, 'image')) fail('会话已变化', 403);
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-render-'));
+        try {
+          const result = await generateImageWithCodex({ prompt, shape, transparent, referenceImages, outputDir: dir, timeoutMs: 135_000, signal });
+          check();
+          if (fs.statSync(result.outputPath).size > MAX_MEDIA_BYTES) fail('图片过大');
+          const buffer = fs.readFileSync(result.outputPath);
+          if (!sniffImage(buffer)) fail('无法识别的成品');
+          return { buffer, mime: 'image/png', summary: { elapsedMs: result.elapsedMs, referenceCount: referenceImages.length } };
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      }, body.send === false ? null : send);
+  }
+
+  async function mediaJob(key, body, isCurrent) {
+    const action = body.action;
+    const id = String(body.id || '');
+    const st = socialV2.conversations.get(key);
+    if (action === 'list') {
+      const attachments = (st?.recentMessages || []).slice(-60).flatMap(m => {
+        if (!m.attachments?.length || m.recalled || !(m.seq <= st.lastReadThroughSeq || st.modelSeenSeqs?.has(m.seq))) return [];
+        return m.attachments.filter(a => mediaAllowed(key, a.kind)).map(({ tag, ...ref }) => ({ ...ref, messageId: m.messageId }));
+      }).slice(-12);
+      return { attachments, tasks: mediaQueue.list(key).filter(r => mediaAllowed(key, r.kind)).slice(0, 8), untrusted_external_material: true };
+    }
+    if (action === 'read') {
+      const { msg, row } = visibleMediaSource(key, body.messageId);
+      const ref = (msg.attachments || []).find(r => r.index === body.index);
+      if (!ref || !mediaAllowed(key, ref.kind)) fail('附件不可用或未获授权', 403);
+      const cfgMedia = readConfigObject(path.join(ROOT, 'config.json')).bearMedia || {};
+      const { kind } = ref;
+      const speech = body.speech === true;
+      const songMode = String(body.songMode || 'clip');
+      const start = Number(body.start ?? 0);
+      const job = mediaQueue.submit(key, { kind, refs: [row.id], fingerprint: [ref.tag, speech, songMode, start] },
+        async ({ check, signal }) => {
+          const authorize = () => {
+            check();
+            if (!isCurrent() || !mediaAllowed(key, kind)) fail('会话权限已变更', 403);
+          };
+          const buffer = await readAttachment({ scope: key, bot, source: row, ref, check: authorize, signal });
+          const result = await processAttachment({ buffer, kind, signal, speech, cfg: cfgMedia, songMode, start,
+            ffmpegPath: process.env.FFMPEG_PATH || cfg.socialV2?.voice?.ffmpegPath });
+          authorize();
+          return result;
+        });
+      const done = await mediaQueue.wait(key, job, body.background === true ? 0 : undefined);
+      if (!isCurrent() || !mediaAllowed(key, kind)) fail('会话权限已变更', 403);
+      if (done.pending || body.background === true) return done;
+      if (done.status !== 'ready') fail('媒体任务 ' + job.id + '，处理 ' + (done.result?.reason || done.status), 409);
+      const result = await mediaJob(key, { action: 'result', id: job.id }, isCurrent);
+      return { ...result, reused: job.reused };
+    }
+    const job = mediaQueue.get(key, id);
+    if (!mediaAllowed(key, job.kind)) fail('该类型任务已禁用', 403);
+    if (action === 'cancel') return mediaQueue.cancel(key, id);
+    if (action === 'status') return job;
+    if (action === 'send') {
+      const receipt = await mediaQueue.deliver(key, id, mediaSender(key, isCurrent));
+      if (receipt.delivery !== 'confirmed') {
+        fail('媒体任务 ' + id + '，发送 ' + receipt.delivery + (receipt.delivery === 'unknown' ? '，请勿重复投递' : ''), 409);
+      }
+      return { ...receipt, sent: true };
+    }
+    if (action !== 'result') fail('未知的媒体操作');
+    const asset = mediaQueue.result(key, id);
+    if (asset.mime.startsWith('image/')) {
+      const preview = await toModelMedia(asset.buffer, asset.mime, '任务结果');
+      if (!isCurrent() || !preview.ok || !mediaAllowed(key, asset.kind)) fail('预览不可用', 409);
+      mediaQueue.get(key, id);
+      return { ...job, result: asset.result, image: { mimeType: preview.mimeType, data: preview.buffer.toString('base64') } };
+    }
+    return job;
+  }
+
+  function seenThrough(key, observed) {
+    const st = socialV2.conversations.get(key);
+    if (!st || !Number.isSafeInteger(observed)) return 0;
+    return Math.min(observed, currentMode === 'reserved2' ? readThroughSeqV2(st) : st.lastUnreadSeq);
+  }
+
+  function sourceForTool(key, id, observed, author = '') {
+    const latest = companion.last(key);
+    const row = companion.input(key, id || latest?.id);
+    if (!row || row.suppressed || row.recovered || !row.content || !row.observed
+        || !Number.isSafeInteger(observed) || row.observed > observed
+        || (currentMode === 'reserved2' && row.observed > seenThrough(key, observed)
+          && !socialV2.conversations.get(key)?.modelSeenSeqs?.has(row.observed))
+        || !socialV2.conversations.get(key)?.recentMessages.some(m => String(m.messageId) === row.id && m.seq === row.observed
+          && String(m.userId) === row.author && !m.recalled && !m.isSelf)
+        || (author && row.author !== author)) fail('要求已观察的本会话本人原消息', 403);
+    return row;
+  }
+
+  function allowOwnerFollowups(key) {
+    return isOwnerQqSessionKey(key) && allowed('private', Number(cfg.ownerQQ), cfg)
+      && isSessionAllowedInCurrentMode(key)
+      && (currentMode === 'closed-agent' || (currentMode === 'reserved2' && !socialV2.paused && cfg.socialV2.enabled !== false));
+  }
+
+  function checkReminderText(args) {
+    const content = String(args.title ?? '') + String(args.note ?? '');
+    if (SENSITIVE_RE.test(content) || hasKnownTokenFragment(content)) fail('提醒内容包含受保护的信息', 403);
+  }
+
+  function reminderBlock(item) {
+    if (item.migrationOnly || (currentMode === 'reserved2' && item.origin === 'bear-import')) return 'imported';
+    if ((item.sourceIds || []).some(id => companion.input(item.scope, id)?.suppressed)) return 'revoked';
+    if (item.dueAt > Date.now()) return '';
+    if (currentMode === 'reserved2' && socialV2.paused) return 'paused';
+    if (!allowOwnerFollowups(item.scope)) return 'mode_blocked';
+    if (!bot.isConnected || !selfUserId) return 'gateway_offline';
+    if (item.kind === 'concern') {
+      if (Date.now() - item.dueAt > 86400_000) return 'expired_concern';
+      const blocked = rhythm.blocked(item.scope, 'concern');
+      if (blocked) return blocked;
+      const st = socialV2.conversations.get(item.scope);
+      if (st && isConversationBusyV2(item.scope, st)) return 'busy';
+      if (st && Date.now() - st.lastIncomingAt < 10 * 60_000) return 'recent_chat';
+    }
+    return '';
+  }
+
+  const allowDueItem = item => !reminderBlock(item);
+
+  let checkingDue = false;
   async function tickBearFollowups() {
-    const id = Number(cfg.ownerQQ);
-    const key = 'private:' + id;
-    if (!Number.isSafeInteger(id) || id <= 0 || currentMode !== 'closed-agent' || !bot.isConnected
-        || !allowed('private', id, cfg) || !modeAllowed(key, 'private', id, cfg, currentMode)) return;
-    const claim = bearState.claimDue(key);
+    const key = 'private:' + cfg.ownerQQ;
+    if (checkingDue || !bot.isConnected || !allowOwnerFollowups(key)) return;
+    const claim = bearState.claimDue(key, allowDueItem);
     if (!claim) return;
-    let outcome = 'unknown';
+    checkingDue = true;
+    let receipt, outcome = 'deferred';
     try {
-      const guard = captureSendGuard(key, { ai: true, explicitAllow: true });
-      const message = redactKnownTokensOnly('提醒：' + claim.title + (claim.note ? '\n' + claim.note : ''));
+      const concern = claim.kind === 'concern';
+      const guard = captureSendGuard(key, { ai: true, explicitAllow: true, fresh: concern, scheduled: true });
+      const prefix = concern ? '' : claim.kind === 'anniversary' ? '纪念日提醒：' : '提醒：';
+      const message = redactKnownTokensOnly(prefix + claim.title + (claim.note ? '\n' + claim.note : ''));
       const send = sendChainFor(key).then(async () => {
         guard();
-        if (!bot.isConnected || currentMode !== 'closed-agent' || !isOwnerQqSessionKey(key)) {
-          fail('提醒目标已不可用', 409);
+        if (!bot.isConnected || !allowOwnerFollowups(key) || !bearState.currentClaim(claim) || !allowDueItem(claim)) {
+          fail('提醒目标或事项已变化', 409);
         }
-        await withTimeout(bot.sendPrivateMessage(id, text(escapeCqText(message))), SEND_TIMEOUT_MS, '布偶熊提醒');
+        if (concern) {
+          guard.ticket = rhythm.start(key, 'concern');
+          if (!guard.ticket) fail('本次关心延后', 409);
+        }
+        outcome = 'unknown';
+        return delivery.dispatch(key, text(escapeCqText(message)), {
+          guard,
+          trigger: 'due-' + claim.id + '-' + claim.dueAt, identity: claim.id,
+          link: { kind: 'reminder', ref: claim.id, due: claim.dueAt, revision: claim.revision },
+          timeoutMs: SEND_TIMEOUT_MS, source: 'reminder',
+        });
       });
       rememberSendChain(key, send.catch(() => {}));
-      await send;
+      receipt = await send;
       outcome = 'sent';
+      if (currentMode === 'reserved2') recordSentMessagesV2(key, [message]);
     } catch (error) {
-      if (error.statusCode === 409) outcome = 'failed';
-      log('布偶熊提醒投递已挂起，需人工核对。');
+      if (error.deliveryStatus === 'not_sent') outcome = 'deferred';
+      if (error.deliveryStatus === 'rejected') outcome = 'rejected';
+      log('提醒处理结果', outcome);
     } finally {
-      bearState.finishDelivery(claim, outcome);
+      checkingDue = false;
+      bearState.finishDelivery(claim, outcome, receipt);
+      companion.trace(key, 'reminder', outcome);
     }
   }
   bearState.haltUnknownDeliveries();
+  try { delivery.syncReceipts(); } catch { log('部分投递记录暂时无法同步，将在下次启动时核对。'); }
   setInterval(() => {
     tickBearFollowups().catch(() => log('布偶熊提醒检查失败。'));
   }, 30_000).unref();
 
   function sendToQQ(key, msg, { ai = false } = {}) {
-    let sendChain = sendChainFor(key);
-    const assertSendAllowed = captureSendGuard(key, { ai });
-    const safeMsg = redactKnownTokensOnly(msg);
-    const [kind, id] = key.split(':');
-    const parts = splitForQQ(safeMsg);
-    lastSendFailed.delete(key);
-    for (const part of parts) {
-      sendChain = sendChain
-        .then(async () => {
-          assertSendAllowed();
-          if (kind === 'private') await withTimeout(bot.sendPrivateMessage(Number(id), text(escapeCqText(part))), SEND_TIMEOUT_MS, `QQ发送 ${kind}:${id}`);
-          else await withTimeout(bot.sendGroupMessage(Number(id), text(escapeCqText(part))), SEND_TIMEOUT_MS, `QQ发送 ${kind}:${id}`);
-        })
-        .catch((error) => {
-          lastSendFailed.set(key, true);
-          log(`QQ 发送失败 (${key}):`, error?.message ?? error);
-        })
-        .then(() => sleep(cfg.sendDelayMs));
-    }
-    return rememberSendChain(key, sendChain);
+    const parts = splitForQQ(redactKnownTokensOnly(msg));
+    return sendPlainBatch(key, parts, () => cfg.sendDelayMs, ai).then(() => {});
+  }
+
+  // A failed operation stops its remaining bubbles but never poisons the next turn.
+  function sendPlainBatch(key, parts, gap, ai) {
+    const guard = captureSendGuard(key, { ai });
+    const trigger = ai ? dispatchTrigger(key) : crypto.randomUUID();
+    const sent = [];
+    const work = sendChainFor(key).then(async () => {
+      lastSendFailed.delete(key);
+      try {
+        for (const [part, message] of parts.entries()) {
+          if (part) await sleep(gap());
+          await delivery.dispatch(key, text(escapeCqText(message)), {
+            trigger, part, guard, timeoutMs: SEND_TIMEOUT_MS, source: ai ? 'chat' : 'notice',
+          });
+          sent.push(message);
+        }
+      } catch (error) {
+        lastSendFailed.set(key, true);
+        log('QQ 发送已停止', key, error.message);
+      }
+    });
+    return rememberSendChain(key, work).then(() => sent);
   }
 
   /** 上一批发往该会话的消息是否全部成功。 */
@@ -10552,9 +10967,6 @@ async function main() {
   // 分条发送：与本会话的 sendToQQ 共用同一条发送链，严格顺序；条间随机间隔，
   // 有概率使用长间隔（错落感）；最后一条后不再 sleep。
   function sendBurstToQQ(key, messages, socialCfgOrMin, maybeMax) {
-    let sendChain = sendChainFor(key);
-    const assertSendAllowed = captureSendGuard(key, { ai: true });
-    const [kind, id] = key.split(':');
     let min, max, longProb = 0, longMin = 0, longMax = 0;
     if (typeof socialCfgOrMin === 'object' && socialCfgOrMin !== null) {
       const cfg = socialCfgOrMin;
@@ -10568,35 +10980,11 @@ async function main() {
       max = Math.max(min, Number(maybeMax) || min);
     }
 
-    const sent = [];
-    for (let i = 0; i < messages.length; i++) {
-      const msg = redactKnownTokensOnly(messages[i]);
-      const isLast = i === messages.length - 1;
-      sendChain = sendChain
-        .then(async () => {
-          assertSendAllowed();
-          if (kind === 'private') await withTimeout(bot.sendPrivateMessage(Number(id), text(escapeCqText(msg))), SEND_TIMEOUT_MS, `QQ发送 ${kind}:${id}`);
-          else await withTimeout(bot.sendGroupMessage(Number(id), text(escapeCqText(msg))), SEND_TIMEOUT_MS, `QQ发送 ${kind}:${id}`);
-          sent.push(msg);
-        })
-        .catch((error) => {
-          log(`QQ 发送失败 (${key}):`, error?.message ?? error);
-          // 与 sendToQQ 同样的失败记账。少了这一步，调用方 `lastSendSucceeded(key)`
-          // 会把「一条都没发出去」当成「我已经说过话了」：刷新 lastActiveMessageAt /
-          // lastAiReplyAt 并抑制后续接话，而群里什么都没收到 —— 静默丢回复。
-          lastSendFailed.set(key, true);
-        });
-      if (!isLast) {
-        const useLong = longProb > 0 && Math.random() < longProb;
-        const delay = useLong ? randInt(longMin, longMax) : randInt(min, max);
-        sendChain = sendChain.then(() => sleep(delay));
-      }
-    }
-    return rememberSendChain(key, sendChain).then(() => sent);
+    return sendPlainBatch(key, messages.map(redactKnownTokensOnly),
+      () => longProb > 0 && Math.random() < longProb ? randInt(longMin, longMax) : randInt(min, max), true);
   }
 
-
-  async function onebotSend(kind, id, message, replyToMessageId, atUserId = null) {
+  async function onebotSend(kind, id, message, replyToMessageId, atUserId, options) {
     const segments = [];
     if (replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== '') {
       const rid = String(replyToMessageId).trim();
@@ -10616,9 +11004,8 @@ async function main() {
       throw new Error('发送内容包含会话令牌，已阻止发送');
     }
     segments.push({ type: 'text', data: { text: escapeCqText(rawMessage) } });
-    const action = kind === 'private' ? 'send_private_msg' : 'send_group_msg';
-    const params = kind === 'private' ? { user_id: Number(id), message: segments } : { group_id: Number(id), message: segments };
-    return await bot.call(action, params, { timeoutMs: 20000 });
+
+    return delivery.dispatch(kind + ':' + id, segments, options);
   }
 
   // ── 图片/表情字节解析（供一代自动内联与二代按需工具） ────────────────────
@@ -11135,6 +11522,27 @@ async function main() {
     return delays;
   }
 
+  function settleIncompleteText(key, st, reservedAt, total, error) {
+    const sent = Array.isArray(error.sent) ? error.sent.length : 0;
+    const delivery = error.deliveryStatus || 'not_sent';
+    const unknown = delivery === 'unknown' ? 1 : 0;
+    // The gateway might have accepted the uncertain bubble. Refund only
+    // unattempted or explicitly rejected sends, preserving the burst limit.
+    const failed = Math.max(0, total - sent - unknown);
+    for (let i = 0; i < failed; i++) {
+      const idx = st.sendTimes.indexOf(reservedAt);
+      if (idx >= 0) st.sendTimes.splice(idx, 1);
+    }
+    if (sent && st === socialV2.conversations.get(key)) {
+      st.lastAiReplyAt = Date.now();
+      st.lastActionAt = st.lastAiReplyAt;
+      st.wakeConfig.noActionCount = 0;
+      recordSentMessagesV2(key, error.sent);
+    } else saveSocialV2State();
+    const prefix = sent ? '已确认 ' + sent + '/' + total + ' 条，后续发送停止。' : '';
+    return { ok: false, error: prefix + (error.message || '发送中断'), sent, unknown, failed, delivery };
+  }
+
   function sendMessagesV2(key, messages, delays, replyToMessageId, atUserId = null) {
     // 先审计整批：令牌可被拆成多段，每段都短于逐条闸门的 12 字符窗口。
     // 必须在发送第一段前拒绝；onebotSend 仍会在实际发送时再次检查单条。
@@ -11146,43 +11554,26 @@ async function main() {
     const assertSendAllowed = captureSendGuard(key, { ai: true });
     const [kind, id] = key.split(':');
     const sent = [];
-    const failed = [];
-    for (let i = 0; i < messages.length; i++) {
-      const msg = messages[i];
-      const useReply = i === 0 ? replyToMessageId : null;
-      const useAt = i === 0 ? atUserId : null;
-      sendChain = sendChain
-        .then(async () => {
+    const trigger = dispatchTrigger(key);
+    const work = sendChain.then(async () => {
+      try {
+        for (const [part, msg] of messages.entries()) {
+          if (part && delays[part - 1]) await sleep(delays[part - 1]);
           assertSendAllowed();
-          await onebotSend(kind, id, msg, useReply, useAt);
+          await onebotSend(kind, id, msg, part ? null : replyToMessageId, part ? null : atUserId, {
+            trigger, part, guard: assertSendAllowed,
+          });
           sent.push(msg);
-        })
-        .catch((error) => {
-          const errMsg = String(error?.message ?? error);
-          log(`QQ 发送失败 (${key}):`, errMsg);
-          if (/已被移出该群|请重新加群|不是群成员|群不存在|result=110\b/i.test(errMsg)) {
-            const st = socialV2.conversations.get(key);
-            if (st && !st.notInGroup) {
-              st.notInGroup = true;
-              cancelProactiveCheckV2(key);
-              log(`[reserved2] 检测到机器人已不在 ${key} 内，已暂停该群主动冒泡定时器（重新入群收到消息后自动恢复）`);
-            }
-          }
-          failed.push(error);
-        });
-      if (i < delays.length) {
-        const d = delays[i];
-        sendChain = sendChain.then(() => sleep(d));
-      }
-    }
-    return rememberSendChain(key, sendChain).then(() => {
-      if (failed.length > 0) {
-        const err = new Error(`QQ 发送失败 ${failed.length}/${messages.length} 条：${failed[0]?.message ?? '未知错误'}`);
+        }
+      } catch (err) {
         err.sent = sent.slice();
+        log('QQ 分段发送停止', key, err.message);
         throw err;
       }
       return sent;
     });
+    rememberSendChain(key, work.catch(() => {}));
+    return work;
   }
 
   // 审计范围：closed-agent 仅对 owner 私聊跳过；其余模式/会话一律审计
@@ -11194,10 +11585,17 @@ async function main() {
   }
 
   // 入队校验无法约束排队等待期间的权限变化，每条消息临近实际发送时再次校验。
-  function captureSendGuard(key, { ai = false, explicitAllow = false } = {}) {
+  function captureSendGuard(key, { ai = false, explicitAllow = false, fresh = ai, scheduled = false } = {}) {
     const policy = sessionPolicy(key);
     const sessionId = state.sessions[key];
-    return () => {
+    const version = inputVersions.get(key);
+    const epoch = canonicalV2Key(key) ? companion.epoch(key) : 0;
+    const ticket = ai && !scheduled && currentMode === 'reserved2' ? backgroundTurns.get(key) : null;
+    const guard = () => {
+      if (ticket && !rhythm.valid(ticket)) fail('已取消过期的主动消息', 409);
+      if ((fresh && version !== inputVersions.get(key)) || (ai && companion.epoch(key) !== epoch)) {
+        fail('会话有新输入或资料已撤回，旧发送已取消', 409);
+      }
       if (ai && (shouldBlockSilentReply(key) || (currentMode === 'reserved2'
           && (socialV2.paused || cfg.socialV2?.enabled === false)))) {
         throw new Error('发送已取消：AI 已暂停、关闭或进入静默模式');
@@ -11211,6 +11609,7 @@ async function main() {
         if (!allowed(kind, id, cfg)) throw new Error('发送已取消：目标已不在白名单');
       }
     };
+    return Object.assign(guard, { ticket, version });
   }
 
   // 静默模式：除 owner 私聊外，不发送任何在途 AI 回复。
@@ -12122,7 +12521,8 @@ async function main() {
     return lines.join('\n');
   }
 
-  function appendMemoryV2(st, category, content, extra = {}) {
+  function appendMemoryV2(st, category, content, extra = {}, sourceId = '') {
+    const evidence = item => [...new Set([...(item?.sourceIds || []), ...(sourceId ? [sourceId] : [])])].slice(-20);
     if (!st) return;
     const text = redactKnownTokensOnly(String(content ?? '')).trim();
     const cat = String(category || '').trim();
@@ -12137,6 +12537,7 @@ async function main() {
       if (!Array.isArray(st.activeTopics)) st.activeTopics = [];
       const existing = st.activeTopics.find((t) => t && String(t.text || '') === text);
       if (existing) {
+        existing.sourceIds = evidence(existing);
         existing.lastMentionAt = Date.now();
         if (Array.isArray(extra.participants)) {
           const set = new Set([...(existing.participants || []), ...extra.participants.map((p) => redactKnownTokensOnly(String(p)))]);
@@ -12145,6 +12546,7 @@ async function main() {
         if (extra.pendingQuestion) existing.pendingQuestion = truncateText(redactKnownTokensOnly(String(extra.pendingQuestion)), 200);
       } else {
         st.activeTopics.push({
+          sourceIds: evidence(),
           text: truncateText(text, 200),
           lastMentionAt: Date.now(),
           participants: Array.isArray(extra.participants) ? extra.participants.map((p) => redactKnownTokensOnly(String(p))).slice(0, 10) : [],
@@ -12156,11 +12558,13 @@ async function main() {
       if (!Array.isArray(st.pendingThoughts)) st.pendingThoughts = [];
       const existing = st.pendingThoughts.find((t) => t && String(t.text || '') === text);
       if (existing) {
+        existing.sourceIds = evidence(existing);
         existing.createdAt = Date.now();
         existing.expiresAt = Date.now() + (Number(extra.expiresAtMs) || 2 * 60 * 60 * 1000);
         if (extra.motivation) existing.motivation = redactKnownTokensOnly(String(extra.motivation)).slice(0, 50);
       } else {
         st.pendingThoughts.push({
+          sourceIds: evidence(),
           text: text.slice(0, 200),
           createdAt: Date.now(),
           expiresAt: Date.now() + (Number(extra.expiresAtMs) || 2 * 60 * 60 * 1000),
@@ -12177,6 +12581,7 @@ async function main() {
       if (text && !traits.includes(text.slice(0, 50))) traits.push(text.slice(0, 50));
       st.memberImpressions[target] = {
         traits,
+        evidence: [...(old.evidence || []), ...(sourceId ? [{ id: sourceId, trait: text.slice(0, 50) }] : [])].slice(-50),
         interactionCount: (Number(old.interactionCount) || 0) + 1,
         lastSeenAt: Date.now()
       };
@@ -12404,12 +12809,16 @@ async function main() {
     // Recheck queued wakes at dispatch time: no model call while paused/disabled
     // and no reserved2 prompt leaking into an ordinary chat after a mode switch.
     const wakeBlocked = () => opts.wakeReason && (currentMode !== 'reserved2' || socialV2.paused || cfg.socialV2?.enabled === false);
+    const optionalExpired = () => (opts.backgroundCall && (!dshReady || !bot.isConnected || socialV2.paused || rhythm.stats(key).muted))
+      || (opts.ticket && (currentMode !== 'reserved2' || cfg.socialV2?.enabled === false || socialV2.paused
+        || opts.ticket.version !== inputVersions.get(key) || opts.ticket !== backgroundTurns.get(key)
+        || !rhythm.valid(opts.ticket) || !dshReady || !bot.isConnected));
     const skipWake = () => {
       pendingWakeKeys.delete(key);
       disarmPendingWakeLease(key);
       return { ok: true, skipped: true };
     };
-    if (wakeBlocked()) return skipWake();
+    if (wakeBlocked() || optionalExpired()) return skipWake();
     if (!dshReady) {
       const items = queued.get(key) ?? [];
       if (items.length >= QUEUE_MAX) {
@@ -12425,6 +12834,7 @@ async function main() {
       sessionId = await ensureSession(key);
     } catch (error) {
       if (String(error?.message ?? error).includes('会话创建期间已重置')) {
+        if (opts.ticket || opts.backgroundCall) return skipWake();
         enqueueForRetry(key, promptText, opts);
         return { ok: true, retried: true };
       }
@@ -12457,7 +12867,7 @@ async function main() {
       // offline queue may have received more messages since this wake was queued.
       wakeState = getSocialV2State(key);
       wakeToken = wakeState.agentToken;
-      promptText = buildWakePromptV2(key, opts.wakeReason, { rotatedReason });
+      promptText = buildWakePromptV2(key, opts.wakeReason === 'continuation' ? 'replyCheck' : opts.wakeReason, { rotatedReason });
       wakeSnapshot = buildWakeSnapshotV2(key);
       if (wakeSnapshot) {
         promptText += `\n\n【本次消息快照】\n${JSON.stringify(wakeSnapshot)}\n以上消息已提供，无需重复查询；partial=true 时用 qq_get_unread_messages(afterSeq=readThroughSeq) 继续读取。先处理当前消息；回复前如需确认后续补充，用 qq_wait_for_messages(purpose="reply") 补足短静默，已安静够久会立即返回，不要先长等。收尾只确认你已处理的 readThroughSeq（本地 seq，非 QQ messageId），传给 qq_mark_read 或 qq_set_wake_config 的 throughSeq；新到消息留待处理。`;
@@ -12485,13 +12895,31 @@ async function main() {
         promptText = `${sharedMemBlock}${closedAgentTokLine}${promptText}`;
       }
     }
+    const deliveryEpoch = companion.epoch(key);
+    let recalledItems = [];
     let content = [{ type: 'text', text: withSlangContext(promptText, key) }];
     if (Array.isArray(opts.media) && opts.media.length > 0) {
       const imageParts = await resolveMediaList(opts.media);
       content = [{ type: 'text', text: withSlangContext(promptText, key) }, ...imageParts];
     }
+    if (controls.config.recall && (wakeSnapshot || (currentMode === 'closed-agent' && isOwnerQqSessionKey(key) && !opts.silent))) {
+      const st = socialV2.conversations.get(key);
+      const batch = wakeSnapshot ? [...wakeSnapshot.recent, ...wakeSnapshot.messages] : st?.recentMessages || [];
+      const data = await memory.context(key, batch, wakeSnapshot?.readThroughSeq ?? st?.lastUnreadSeq ?? 0);
+      if (data) {
+        content.push({ type: 'text', text: JSON.stringify(data) });
+        recalledItems = data.items;
+      }
+    }
+    if (deliveryEpoch !== companion.epoch(key)) throw new Error('资料已撤回或更新，取消过期上下文');
     // 媒体解析成功后再标记退场，避免解析异常时残留退场标记。
     if (!isCurrentSession(key, sessionId)) throw new Error('投递前会话已重置或权限已变化');
+    if (wakeBlocked() || optionalExpired()) return skipWake();
+    if (opts.backgroundCall) controls.bind(sessionId, opts.backgroundCall);
+    if (opts.ticket) {
+      if (!opts.backgroundCall) controls.bind(sessionId, opts.ticket.call);
+      content.push({ type: 'text', text: JSON.stringify({ opportunity: opts.ticket.kind, optional: true, max_messages: 1 }) });
+    }
     if (opts.farewell) social.exitingSessions.add(sessionId);
     let accepted;
     try {
@@ -12506,6 +12934,9 @@ async function main() {
       const safeErrText = shouldAuditKey(key) && SENSITIVE_RE.test(errText) ? '（含敏感信息，已隐藏）' : errText;
       await reportTurnFailure(key, 'error', { message: errText }, !opts.silent);
       return { ok: false, error: safeErrText };
+    }
+    if (recalledItems.length && deliveryEpoch === companion.epoch(key)) {
+      memory.traceSelection(key, recalledItems);
     }
     if (wakeSnapshot && isCurrentSession(key, sessionId)
         && socialV2.conversations.get(canonicalV2Key(key)) === wakeState
@@ -13098,6 +13529,8 @@ async function main() {
   }
   async function resolveReplyInfo(kind, convId, messageId, selfId = null) {
     pruneReplyInfoCache();
+    const visible = () => !companion.input(kind + ':' + convId, messageId)?.suppressed;
+    if (!visible()) return null;
     const cacheKey = `${kind}:${String(convId)}:${String(messageId)}`;
     const hit = replyInfoCache.get(cacheKey);
     if (hit && Date.now() - hit.ts < (hit.info ? REPLY_INFO_TTL_MS : REPLY_NEGATIVE_TTL_MS)) return hit.info;
@@ -13109,7 +13542,8 @@ async function main() {
         return null;
       }
       const raw = await bot.getMessage(numericId);
-      if (!raw) {
+      if (!visible() || !raw || raw.recalled || raw.is_recalled
+          || (raw.message_id != null && String(raw.message_id) !== String(messageId))) {
         replyInfoCache.set(cacheKey, { info: null, ts: Date.now() });
         return null;
       }
@@ -13148,6 +13582,7 @@ async function main() {
         includeReply: false
       });
       const senderUserId = raw.sender?.user_id ?? raw.user_id ?? null;
+      if (!visible()) return null;
       const replyForwardIds = extractForwardIds(raw.message ?? []).map(sanitizeForwardId).filter(Boolean);
       const replyMedia = extractMediaFromSegments(raw.message ?? []);
       if (replyForwardIds.length) {
@@ -13174,10 +13609,13 @@ async function main() {
     const refStr = String(ref ?? '').trim();
     if (!refStr) return null;
     const found = Array.isArray(st?.recentMessages) ? st.recentMessages.find((m) => m && String(m.seq) === refStr) : null;
+    const suppressed = () => found?.recalled || companion.input(kind + ':' + convId, found?.messageId || refStr)?.suppressed;
+    if (suppressed()) return null;
     // 若 ref 命中本地 seq，且本地存有真实 messageId，优先按 seq 映射，避免与真实 id 冲突。
     if (found && found.messageId && String(found.messageId) !== refStr) {
       const realId = String(found.messageId);
       const realInfo = await resolveReplyInfo(kind, convId, realId);
+      if (suppressed()) return null;
       return {
         info: realInfo || {
           sender: String(found.sender || ''),
@@ -13190,10 +13628,12 @@ async function main() {
       };
     }
     let info = await resolveReplyInfo(kind, convId, refStr);
+    if (suppressed()) return null;
     if (info) return { info, messageId: refStr };
     if (found && found.messageId) {
       const realId = String(found.messageId);
       const realInfo = await resolveReplyInfo(kind, convId, realId);
+      if (suppressed()) return null;
       return {
         info: realInfo || {
           sender: String(found.sender || ''),
@@ -13236,9 +13676,9 @@ async function main() {
     // 它们本来就可能连续多条内容相同，不能按内容去重）。
     // 用有界 LRU（保留最近 500 个 id）而不是无限 Set，避免长期运行无界增长。
     const msgId = messageId != null && String(messageId) !== '' ? String(messageId) : null;
-    if (msgId && seenMessageIds.has(msgId)) return;
+    if (msgId && seenMessageIds.has(key + '/' + msgId)) return;
     if (msgId) {
-      seenMessageIds.add(msgId);
+      seenMessageIds.add(key + '/' + msgId);
       if (seenMessageIds.size > MAX_SEEN_MESSAGE_IDS) {
         // Set 迭代顺序即插入顺序：删掉最老的若干个。
         for (const old of seenMessageIds) {
@@ -13920,6 +14360,17 @@ async function main() {
       && st.lastReadThroughSeq === readSeq && st.unread.length === batch.length
       && st.unread.every((message, index) => message === batch[index]);
 
+    const decisionCall = controls.reserve(key, 'reply_decider');
+    if (!decisionCall) {
+      if (replyDecider.mode === 'active' && isFresh()) {
+        acknowledgeMessagesV2(st, observedSeq);
+        saveSocialV2State();
+        restoreSleep();
+        return false;
+      }
+      if (decisionOnly) restoreSleep();
+      return !decisionOnly;
+    }
     const history = st.recentMessages.map((message) => decisionMessageV2(message, botId));
     replyDecisionsInFlight.add(st);
     let status;
@@ -13928,6 +14379,7 @@ async function main() {
         scope: key,
         observedSeq,
         dialogue: evidence(history, batchEvents, botId, [selfNickname]),
+        onUsage: usage => controls.unpriced(decisionCall, usage),
         isFresh,
         suppress: () => {
           acknowledgeMessagesV2(st, observedSeq);
@@ -13935,8 +14387,10 @@ async function main() {
         }
       });
     } finally {
+      controls.finish(decisionCall);
       replyDecisionsInFlight.delete(st);
     }
+    companion.trace(key, 'reply_decider', status);
     appendActivity(key + ' [reply-decider] ' + status);
     if (!canWake() || hasDirectedWake()) return false;
     if (status === 'silent' || status === 'unavailable_skipped' || (decisionOnly && status === 'stale')) {
@@ -13944,6 +14398,55 @@ async function main() {
       return false;
     }
     return st.unread.length > 0;
+  }
+
+  function hasFreshHumanInput(st) {
+    return st.unread.some(m => !m.isSelf && !m.recalled && !m.recovered && !st.modelSeenSeqs?.has(m.seq));
+  }
+
+  function endBackgroundTurn(key, ticket = backgroundTurns.get(key)) {
+    if (!ticket) return;
+    rhythm.cancel(ticket);
+    controls.finish(ticket.call);
+    if (backgroundTurns.get(key) === ticket) backgroundTurns.delete(key);
+  }
+
+  function startBackgroundTurn(key, kind, feature = kind) {
+    if (!dshReady || !bot.isConnected || socialV2.paused || shouldBlockSilentReply(key)) return null;
+    const ticket = rhythm.start(key, kind);
+    if (!ticket) return null;
+    ticket.call = controls.reserve(key, feature);
+    if (!ticket.call) { rhythm.cancel(ticket); return null; }
+    ticket.version = inputVersions.get(key);
+    endBackgroundTurn(key);
+    backgroundTurns.set(key, ticket);
+    return ticket;
+  }
+
+  function cancelContinuation(key) {
+    clearTimeout(continuationTimers.get(key));
+    continuationTimers.delete(key);
+  }
+
+  function scheduleContinuation(key, receiptId) {
+    if (currentMode !== 'reserved2' || !isOwnerQqSessionKey(key) || !controls.config.continuationsPerDay
+        || rhythm.blocked(key, 'continuation')) return;
+    cancelContinuation(key);
+    const epoch = companion.epoch(key);
+    const version = inputVersions.get(key);
+    const revision = controls.current.revision;
+    const after = controls.config.continuationSeconds * 1000;
+    const timer = setTimeout(() => {
+      continuationTimers.delete(key);
+      const st = socialV2.conversations.get(key);
+      const latest = companion.db.prepare('SELECT n,status FROM qq_outbox WHERE scope=? ORDER BY n DESC LIMIT 1').get(key);
+      if (!st || st.sleepTimer || st.pendingWakeTimer || epoch !== companion.epoch(key) || revision !== controls.current.revision
+          || version !== inputVersions.get(key) || latest?.n !== receiptId || latest.status !== 'confirmed'
+          || hasFreshHumanInput(st)) return;
+      void sendWakePromptV2(key, 'continuation').catch(() => companion.trace(key, 'continuation', 'failed'));
+    }, after);
+    timer.unref?.();
+    continuationTimers.set(key, timer);
   }
 
   async function sendWakePromptV2(key, reason) {
@@ -13954,6 +14457,11 @@ async function main() {
       return;
     }
     const st = getSocialV2State(key);
+    const optional = reason === 'proactiveCheck' || reason === 'continuation';
+    if (optional && (!bot.isConnected || !dshReady || isConversationBusyV2(key, st) || st.notInGroup
+        || (reason === 'continuation' && !isOwnerQqSessionKey(key))
+        || (reason === 'proactiveCheck' && cfg.socialV2?.proactive?.enabled === false)
+        || hasFreshHumanInput(st))) return;
     // 防重入：如果该会话已经有一个 DSH turn 在进行中（AI 正在思考/调用工具），
     // 或已有排队/在途 prompt，则不再投递新的候选唤醒，避免“思维链进行中又塞入一个 question 唤醒”。
     if (isConversationBusyV2(key, st)) {
@@ -13979,6 +14487,7 @@ async function main() {
     const recentMinute = (st.wakeTimes || []).filter((t) => now - t < 60000).length;
     const recentHour = (st.wakeTimes || []).filter((t) => now - t < 3600000).length;
     if ((maxPerMinute > 0 && recentMinute >= maxPerMinute) || (maxPerHour > 0 && recentHour >= maxPerHour)) {
+      if (optional) { companion.trace(key, reason, 'wake_limit'); return; }
       let retryAfterMs = 0;
       if (maxPerMinute > 0 && recentMinute >= maxPerMinute) {
         const times = (st.wakeTimes || []).filter((t) => now - t < 60000).sort((a, b) => a - b);
@@ -14010,6 +14519,21 @@ async function main() {
         && (replyDecider.mode !== 'off' || reason === 'decision_gate')) {
       if (!await applyReplyGateV2(key, st, reason)) return;
     }
+    const unattended = ['replyCheck', 'timeout'].includes(reason) && !hasFreshHumanInput(st);
+    const ticket = optional || unattended ? startBackgroundTurn(key, reason === 'continuation' ? 'continuation' : 'proactive') : null;
+    if ((optional || unattended) && !ticket) {
+      // This timer has fired. Leave a valid set of wake triggers for the next
+      // human message, without retrying an expired discretionary wake.
+      if (reason === 'timeout' && !st.wakeConfig.infinite && Date.parse(st.wakeConfig.sleepUntil) <= Date.now()) {
+        st.wakeConfig.sleepUntil = null;
+        st.wakeConfig.infinite = true;
+        ensureWakeableV2(st, { key });
+        saveSocialV2State();
+      }
+      return;
+    }
+    if (!ticket) endBackgroundTurn(key);
+    cancelContinuation(key);
     // Only a real new wake resets observation; skipped/busy candidates must
     // preserve the current turn's progress through its required wait window.
     if (st.rateLimitRetryTimer) {
@@ -14035,9 +14559,10 @@ async function main() {
     st.wakeConfig.wakeCount = (st.wakeConfig.wakeCount || 0) + 1;
     st.lastWakeReason = reason;
     saveSocialV2State();
-    const promptText = buildWakePromptV2(key, reason);
+    const promptText = buildWakePromptV2(key, reason === 'continuation' ? 'replyCheck' : reason);
     log(`[reserved2] 唤醒 ${key}（${reason}）`);
     const rollbackWakeTime = () => {
+      if (ticket) endBackgroundTurn(key, ticket);
       const idx = st.wakeTimes.lastIndexOf(wakeTime);
       if (idx >= 0) st.wakeTimes.splice(idx, 1);
       saveSocialV2State();
@@ -14045,7 +14570,7 @@ async function main() {
     try {
       pendingWakeKeys.add(key);
       armPendingWakeLease(key);
-      const result = await deliverPrompt(key, promptText, { wakeReason: reason });
+      const result = await deliverPrompt(key, promptText, { wakeReason: reason, ticket });
       const restoreFiniteSleep = () => {
         if (hadFiniteSleep) {
           st.wakeConfig.sleepUntil = prevSleepUntil;
@@ -14054,7 +14579,7 @@ async function main() {
           setupSleepTimerV2(key);
         }
       };
-      if (result && result.ok === false) {
+      if (result && (result.ok === false || result.skipped)) {
         pendingWakeKeys.delete(key);
         disarmPendingWakeLease(key);
         rollbackWakeTime();
@@ -14087,7 +14612,8 @@ async function main() {
   }
 
   function scheduleReplyCheckV2(key) {
-    if (cfg.socialV2?.enabled === false) return;
+    if (cfg.socialV2?.enabled === false || continuationTimers.has(key) || backgroundTurns.has(key)) return;
+    if (isOwnerQqSessionKey(key)) return; // Private arrivals always wake. Empty follow-ups are opt-in.
     if (socialV2.paused || currentMode !== 'reserved2') return;
     const st = getSocialV2State(key);
     // 已有真实唤醒/有限睡眠/回复检查在排队时不再重复安排，避免 AI 被连环唤醒。
@@ -14350,6 +14876,8 @@ async function main() {
   }
 
   function clearSocialV2Timers(key) {
+    cancelContinuation(key);
+    endBackgroundTurn(key);
     const st = socialV2.conversations.get(key);
     if (!st) return;
     st.replyGateEpoch = (st.replyGateEpoch ?? 0) + 1;
@@ -14412,15 +14940,24 @@ async function main() {
       log(`忽略名单中的发送者消息 ${key}`);
       return;
     }
+    const inboundId = String(event.message_id ?? event.msg_id ?? '');
+    const author = String(event.user_id ?? '');
+    if (event.sender?.user_id != null && String(event.sender.user_id) !== author) return;
+    if (inboundId && companion.input(key, inboundId)) return;
+    inputVersions.set(key, (inputVersions.get(key) || 0) + 1);
+    cancelContinuation(key);
+    rhythm.cancel(backgroundTurns.get(key));
     const resolveAtName = async (qq) => {
       // 只有群聊才需要把 @QQ号 解析成群名片/昵称；私聊没有群成员概念
       if (kind !== 'group') return null;
       return resolveGroupMemberName(event.group_id, qq);
     };
     const quotedForwardIds = [];
+    const quotedIds = [];
     const quotedMediaList = [];
     const resolveReply = async (messageId) => {
       const info = await resolveReplyInfo(kind, id, messageId, event.self_id);
+      if (info && !quotedIds.includes(messageId)) quotedIds.push(messageId);
       if (info?.forwardIds?.length) {
         for (const fid of info.forwardIds) {
           if (!quotedForwardIds.includes(fid)) quotedForwardIds.push(fid);
@@ -14435,8 +14972,16 @@ async function main() {
     };
     // textContent 带引用对象信息，供 DSH 判断“这句话在对谁说”；
     // plainContent 只保留当前消息自己的文字，用于命令/指向性判断，避免被引用原文干扰。
-    const textContent = await segmentsToText(event.message ?? [], { resolveAtName, resolveReply });
+    let textContent = await segmentsToText(event.message ?? [], { resolveAtName, resolveReply });
     const plainContent = await segmentsToText(event.message ?? [], { resolveAtName, includeReply: false });
+    let quoteTargetIsSelf = await isQuoteTargetSelf(event.message ?? [], kind, id, event.self_id);
+    if (!isSessionAllowedInCurrentMode(key) || (inboundId && companion.input(key, inboundId))) return;
+    if (quotedIds.some(mid => companion.input(key, mid)?.suppressed)) {
+      textContent = plainContent;
+      quoteTargetIsSelf = false;
+      quotedMediaList.length = quotedForwardIds.length = quotedIds.length = 0;
+    }
+    if (!plainContent && !quoteTargetIsSelf) return;
     const directMedia = extractMediaFromSegments(event.message ?? [])
       .map(item => explicitSticker(item) ? { ...item, directSticker: true } : item);
     const mediaList = [...directMedia, ...quotedMediaList.map(item => ({ ...item, quoted: true }))].slice(0, MAX_MEDIA_COUNT);
@@ -14449,6 +14994,7 @@ async function main() {
         mediaByRef = new Map();
         messageMediaStore.set(key, mediaByRef);
       }
+      Object.assign(mediaList, { sourceId: inboundId, quotedIds });
       for (const ref of refsToStore) mediaByRef.set(ref, mediaList);
       // 防止无限增长：超过上限时删除最旧一条（Map 保持插入序）
       while (mediaByRef.size > MAX_MEDIA_STORE_PER_KEY) {
@@ -14457,13 +15003,41 @@ async function main() {
         mediaByRef.delete(oldestKey);
       }
     }
-    // 引用对象是机器人自己时，视为直接对 AI 说（即使当前文字没有 @/关键词）。
-    // 因此必须先解析 quoteTargetIsSelf 再做空文本过滤，避免“只引用不附文”被漏掉。
-    const quoteTargetIsSelf = await isQuoteTargetSelf(event.message ?? [], kind, id, event.self_id);
-    if (!isSessionAllowedInCurrentMode(key)) return;
-    if (!plainContent && !quoteTargetIsSelf) return;
+    // Only the sender's own text can support a preference, command or reminder.
+    // Formatted cards, forwarded text and resolved quotes are never evidence.
+    const directText = Array.isArray(event.message)
+      ? event.message.filter(seg => seg?.type === 'text' && typeof seg.data?.text === 'string')
+        .map(seg => seg.data.text).join('\n').trim() : '';
+    if (inboundId && /^-?[1-9]\d{0,19}$/.test(inboundId)) {
+      if (!companion.record(key, { id: inboundId, author,
+        content: hasKnownTokenFragment(directText) || SENSITIVE_RE.test(directText) ? '' : directText })) return;
+      if (kind === 'group' && currentMode === 'reserved2') recovery.mark(key, event, selfUserId || event.self_id);
+    }
     const isOwner = String(event.user_id) === String(cfg.ownerQQ ?? '');
     const roleState = readRoleState();
+    if (isOwner && isOwnerQqSessionKey(key) && Array.isArray(event.message) && event.message.every(s => s.type === 'text')) {
+      const quietUntil = quietRequest(directText, Date.now());
+      if (quietUntil !== null && inboundId) {
+        const until = rhythm.setQuiet(key, quietUntil, inboundId);
+        await sendToQQ(key, until ? '已开启勿扰，到北京时间 ' + until + '。约好的提醒照常。' : '已恢复主动聊天。');
+        return;
+      }
+      const review = /^\/(确认外号|拒绝外号)\s+([a-f0-9-]{36})$/.exec(directText);
+      if (review || directText === '/待确认外号') {
+        let reply;
+        try {
+          if (review) {
+            const outcome = reviewProfile(review[2], review[1] === '确认外号');
+            reply = outcome.approved ? '已确认该群的外号。' : '已拒绝该外号。';
+          } else {
+            reply = memory.pendingProfiles().filter(r => allowed('group', Number(r.scope.slice(6)), cfg))
+              .slice(0, 5).map(r => [r.scope, r.person, r.request.aliases.join('、'), r.id].join(' ')).join('\n') || '没有待确认的外号。';
+          }
+        } catch (error) { reply = error.statusCode ? error.message : '确认失败，请稍后再试。'; }
+        await sendToQQ(key, reply);
+        return;
+      }
+    }
     const command = stickerEnabled() && ownerStickerCommand(event, cfg.ownerQQ);
     if (command) {
       const target = command.reply;
@@ -14605,7 +15179,9 @@ async function main() {
     if (currentMode === 'reserved2' || (currentMode === 'closed-agent' && isOwnerQqSessionKey(key))) {
       const sender = kind === 'group' ? (event.sender?.card || event.sender?.nickname || String(event.user_id)) : '私聊';
       const allForwardIds = [...new Set([...extractForwardIds(event.message ?? []), ...quotedForwardIds])];
-      const decisionInput = {};
+      const attachments = attachmentsOf(event.message);
+      const decisionInput = attachments.length ? { attachments } : {};
+      if (quotedIds.length) Object.assign(decisionInput, { quotedIds, quotedForwardIds });
       if (kind === 'group') {
         const segments = Array.isArray(event.message) ? event.message : undefined;
         const text = segments ? segments.map((segment) => segment?.data?.text ?? '').join('') : event.message;
@@ -14623,12 +15199,20 @@ async function main() {
       }
       storedMessage = appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, isOwner,
         event.message_id ?? event.msg_id ?? null, mediaList, event.user_id ?? null, allForwardIds, decisionInput);
+      if (storedMessage && inboundId) {
+        companion.db.prepare('UPDATE inputs SET observed=? WHERE scope=? AND id=? AND suppressed=0')
+          .run(storedMessage.seq, key, inboundId);
+        if (Array.isArray(event.message) && event.message.every(s => s.type === 'text') && directText.length <= 240) {
+          try { memory.observe(key, companion.input(key, inboundId)); }
+          catch { companion.trace(key, 'memory', 'declaration_skipped'); }
+        }
+      }
     }
     // 二代仿真模式（reserved2）：唤醒调度
     if (currentMode === 'reserved2') {
       const sender = kind === 'group' ? (event.sender?.card || event.sender?.nickname || String(event.user_id)) : '私聊';
       // 二代同样收集群聊黑话学习素材（AI 自主提交之外，桥接仍自动提取高频陌生词）
-      if (kind === 'group') feedSlangWindow(key, sender, plainContent);
+      if (kind === 'group') feedSlangWindow(key, sender, plainContent, inboundId);
       if (socialV2.paused) {
         appendActivity(`${key} [reserved2] AI 已暂停，消息仅入库不唤醒：${textContent.slice(0, 80)}`);
         return;
@@ -14652,7 +15236,7 @@ async function main() {
 
     // 黑话学习素材：只从群聊普通消息进入滚动窗口（命令/角色控制语不学；只学当前消息自己的文字，不学引用原文）
     if (kind === 'group') {
-      feedSlangWindow(key, event.sender?.card || event.sender?.nickname || String(event.user_id), plainContent);
+      feedSlangWindow(key, event.sender?.card || event.sender?.nickname || String(event.user_id), plainContent, inboundId);
     }
 
     // 角色扮演提示注入（仅注入给 agent，不影响群友之间的正常对话语义）
@@ -14871,50 +15455,55 @@ async function main() {
     const key = groupId != null ? convKey('group', String(groupId)) : convKey('private', String(event?.user_id ?? ''));
     const canonical = canonicalV2Key(key);
     const messageId = event?.message_id != null ? String(event.message_id) : '';
-    if (!canonical || !messageId) return false;
+    if (!canonical || !/^-?[1-9]\d{0,19}$/.test(messageId) || (type === 'group_recall') !== (groupId != null)) return false;
+    if (selfUserId && event.self_id != null && String(event.self_id) !== selfUserId) return false;
+    const source = companion.input(canonical, messageId);
+    if (!source && !socialV2.conversations.has(canonical) && !isSessionAllowedInCurrentMode(canonical)) return false;
+    if (!source?.suppressed) companion.suppress(canonical, messageId);
+    memory.recall(canonical, messageId);
+    rhythm.recall(canonical, messageId);
+    mediaQueue.revoke(canonical, messageId);
+    cancelContinuation(canonical);
+    rhythm.cancel(backgroundTurns.get(canonical));
+    bearState.revokeFollowups(canonical, messageId);
+    inputVersions.set(canonical, (inputVersions.get(canonical) || 0) + 1);
+    try { bearState.revokeGroupSource(canonical, messageId); }
+    catch { log('外号本撤回清理失败。'); }
     // The source may already be outside both in-memory message windows.
     try { stickerState?.recall(canonical, messageId); }
     catch (error) {
       stickerState = null;
       log('表情撤回清理失败，已暂停表情功能:', error?.message);
     }
-    const st = socialV2.conversations.get(canonical);
-    if (!st) return false;
-
-    const originals = [...(st.recentMessages || []), ...(st.unread || [])]
-      .filter((m) => m && String(m.messageId ?? '') === messageId);
-    if (!originals.length) return false;
-
-    try { bearState.revokeGroupSource(canonical, messageId); }
-    catch { log('外号本撤回清理失败。'); }
-    // 占位：保留 seq 与时间（水位与排序都依赖它们），正文换成明确标记。
-    const placeholder = (m) => ({
-      ...m,
-      text: '[该消息已被撤回]',
-      plain: '[该消息已被撤回]',
-      tail: '',
-      media: [],
-      hasMedia: false,
-      forwardIds: [],
-      hasForward: false,
-      decisionText: undefined,
-      sticker: undefined,
-      recalled: true
-    });
-    for (const field of ['recentMessages', 'unread']) {
-      st[field] = (st[field] || []).map((m) => (String(m?.messageId ?? '') === messageId ? placeholder(m) : m));
-    }
-    // 派生缓存必须一起清，否则它们还会把原文吐回去。
-    for (const cached of replyInfoCache.keys()) {
-      if (String(cached).startsWith(`${canonical}:`)) replyInfoCache.delete(cached);
-    }
+    // A recalled ID can still be cached under a gateway sequence number
+    // or appear in another message's expanded reply. Keep its own text.
+    replyInfoCache.delete(canonical + ':' + messageId);
     const media = messageMediaStore.get(canonical);
     if (media) {
-      media.delete(messageId);
-      for (const m of originals) if (m.seq != null) media.delete(String(m.seq));
+      for (const [ref, list] of media) {
+        if (ref === messageId || list.sourceId === messageId) media.delete(ref);
+        else if (list.quotedIds?.includes(messageId)) {
+          media.set(ref, Object.assign(list.filter(m => !m.quoted), { sourceId: list.sourceId }));
+        }
+      }
     }
-    for (const m of originals) {
-      for (const fid of m.forwardIds || []) seenForwardIds.get(canonical)?.delete(String(fid));
+    const win = slangWindows.get(canonical);
+    if (win) slangWindows.set(canonical, win.filter(m => m.messageId !== messageId));
+    const cleaned = removeSlangSource(slangEntries, canonical, messageId);
+    if (cleaned !== slangEntries) {
+      slangEntries = cleaned;
+      saveSlangStore();
+    }
+    // Nested forwards lack parent IDs. Discard transient grants and rebuild
+    // only from the entries that remain visible in this conversation.
+    seenForwardIds.delete(canonical);
+    forwardMediaRefs.delete(canonical);
+    const st = socialV2.conversations.get(canonical);
+    if (!st) return false;
+    revokeLightMemory(st, messageId);
+    for (const field of ['recentMessages', 'unread']) {
+      st[field] = (st[field] || []).map(m => scrubRecalledMessage(m, messageId));
+      for (const m of st[field]) if (m.forwardIds?.length) rememberSeenForwardIds(canonical, m.forwardIds);
     }
     saveSocialV2State();
     log(`已处理撤回：${canonical} messageId=${messageId}`);
@@ -15165,7 +15754,7 @@ async function main() {
                 if (pending?.has(callId)) {
                   pending.delete(callId);
                   if (pending.size === 0) pendingSendToolCalls.delete(frame.sessionId);
-                  if (!resultError) {
+                  if (!resultError && didSendToolDeliver(toolName, resultBlock?.text)) {
                     sendToolSucceededSessions.add(frame.sessionId);
                   }
                 }
@@ -15230,11 +15819,13 @@ async function main() {
               // reserved2 防遗忘：每次唤醒回合结束时，若 AI 没有调用 qq_set_wake_config 设置下一次唤醒条件，
               // 则发送提醒；连续未设置达到上限后重置为默认唤醒配置。静默/后台提醒回合已在上方 continue，不触发。
               const hadExplicitMarkRead = markReadCalledKeys.has(key);
+              const finishedTicket = backgroundTurns.get(key);
+              if (finishedTicket) endBackgroundTurn(key, finishedTicket);
               const hadWakeConfigUpdated = wakeConfigUpdatedKeys.has(key);
               if (pendingWakeKeys.has(key)) {
                 pendingWakeKeys.delete(key);
                 disarmPendingWakeLease(key);
-                if (key.startsWith('private:')) {
+                if (key.startsWith('private:') || finishedTicket) {
                   // 私聊每条新消息都会 100% 触发唤醒，无需强制追问唤醒条件或阻塞 5 分钟沉睡观察窗口
                   wakeConfigUpdatedKeys.delete(key);
                   markReadCalledKeys.delete(key);
@@ -15273,6 +15864,7 @@ async function main() {
               // 繁忙期间被暂存的唤醒原因：当前 turn 结束后补一次（定时器类与消息类语义不同，
               // 详见 replayPendingWakeReasonsV2 的注释）。
               replayPendingWakeReasonsV2(key);
+              if (finishedTicket) continue; // No automatic text fallback or second nudge on an optional wake.
               if (ended.reason.kind === 'completed' && ended.text.trim()) {
                 const plain = mdToPlain(ended.text);
                 // 纯 Markdown/空白输出按“无文本”处理，避免后续 planSocialTimeline 拿空串崩溃。
@@ -15602,7 +16194,10 @@ async function main() {
       : '✅ OneBot 报告 QQ 账号已上线（bot_status: online）');
   });
 
+  let connectionGeneration = 0;
   bot.on('open', (info) => {
+    const thisConnection = ++connectionGeneration;
+    const boundaries = recovery.snapshot();
     onebotHealth.connected = true;
     const modeDesc = info?.mode === 'ws-reverse'
       ? `反向 WebSocket 连入 (${info.path || cfg.onebot.reversePath}${info.selfId ? `, QQ=${info.selfId}` : ''})`
@@ -15610,18 +16205,27 @@ async function main() {
     log(`✅ OneBot 机器人已连接：${modeDesc}`);
     void pollOnebotStatus();
     bot.getLoginInfo({ timeoutMs: 6000 }).then((login) => {
+      if (thisConnection !== connectionGeneration || !bot.isConnected) return;
       if (login?.nickname) {
         selfNickname = String(login.nickname).toLowerCase();
         selfDisplayName = String(login.nickname).trim();
         log(`机器人账号已识别: ${login.nickname} (${login.user_id ?? ''})`);
       }
-      if (login?.user_id != null) selfUserId = String(login.user_id);
+      if (login?.user_id != null) {
+        selfUserId = String(login.user_id);
+        void recovery.recover(selfUserId, boundaries).catch(() => log('群历史回补未完成'));
+      }
     }).catch(() => {});
   });
 
   bot.on('close', (info) => {
     onebotHealth.connected = Boolean(bot.isConnected);
     if (!onebotHealth.connected) {
+      connectionGeneration++;
+      recovery.cancel();
+      selfUserId = '';
+      selfNickname = '';
+      selfDisplayName = '';
       log(`OneBot 连接已断开（code=${info?.code ?? '?'}）${cfg.onebot?.mode === 'ws-reverse' ? '，等待机器人重连…' : '，自动重连中…'}`);
     }
   });

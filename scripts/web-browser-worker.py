@@ -114,14 +114,59 @@ async def run(library_path, proxy):
                 await browser.close()
 
 
+def check_runtime(library, proxy):
+    """Inspect local imports, never launch Chromium or request a URL."""
+    from importlib.metadata import PackageNotFoundError, version
+    from inspect import iscoroutinefunction, signature
+    sys.path.insert(0, str(library))
+    report = {"ready": False, "reason": "dependencies", "versions": {"python": sys.version.split()[0]}}
+    versions = report["versions"]
+    pins = dict(line.strip().split("==", 1) for line in
+                Path(__file__).with_name("requirements-browser.txt").read_text(encoding="utf-8").splitlines()
+                if line.strip() and not line.startswith("#"))
+    for name in pins:
+        try:
+            versions[name] = version(name)
+        except PackageNotFoundError:
+            versions[name] = "missing"
+    report["pinned"] = all(versions[k] == v for k, v in pins.items())
+    if "missing" in versions.values():
+        return report
+    try:
+        report["reason"] = "proxy"
+        parse_proxy(proxy)
+        report["reason"] = "imports"
+        import bear_agent
+        from bear_agent import web_browser, web
+        from playwright.async_api import BrowserContext, async_playwright
+        versions["bear"] = getattr(bear_agent, "__version__", "unknown")
+        report["reason"] = "contract"
+        if any(not Path(m.__file__).resolve().is_relative_to(library) for m in (web, web_browser)):
+            return report
+        turn = web_browser.BrowserTurn
+        signature(turn).bind([], is_visible=lambda _: False)
+        signature(turn._request).bind(None, "", "GET", {})
+        if not all(iscoroutinefunction(fn) for fn in (turn._request, turn.execute, turn.close, web.public_addresses)):
+            return report
+        if not all(callable(fn) for fn in (web_browser._browser_url, web.UnsafeURL, async_playwright, BrowserContext.route_web_socket)):
+            return report
+    except Exception:
+        return report
+    return {**report, "ready": True, "reason": "ok"}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--library", type=Path, required=True)
     parser.add_argument("--proxy", default="")
+    parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     library = args.library.resolve(strict=True)
     if not (library / "bear_agent/web_browser.py").is_file():
         raise ValueError("Browser runtime library unavailable")
+    if args.check:
+        print(json.dumps(check_runtime(library, args.proxy)))
+        return
     asyncio.run(run(library, parse_proxy(args.proxy)))
 
 

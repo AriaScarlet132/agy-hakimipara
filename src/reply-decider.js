@@ -176,7 +176,7 @@ export function createReplyDecider({ mode, saveMode, client, appendAudit }) {
       const configured = await client.configured();
       return { ok: true, mode: currentMode, provider: 'openai-decisions', model: MODEL, replyAtOrAbove: REPLY_AT_OR_ABOVE, configured };
     },
-    async evaluate({ scope, observedSeq, dialogue, isFresh, suppress }) {
+    async evaluate({ scope, observedSeq, dialogue, isFresh, suppress, onUsage }) {
       const mode = currentMode;
       const observedRevision = revision;
       const verdict = await client.assess(dialogue);
@@ -187,6 +187,7 @@ export function createReplyDecider({ mode, saveMode, client, appendAudit }) {
       if (status === 'silent' || status === 'unavailable_skipped') suppress();
       const { probability, error, elapsedMs, usage } = verdict;
       appendAudit({ model: MODEL, mode, status, scope, observedSeq, probability, error, elapsedMs, usage });
+      onUsage?.(usage);
       return status;
     }
   };

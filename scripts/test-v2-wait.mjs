@@ -13,6 +13,7 @@ import {
   END_ROUND_WAIT_MIN_MS,
   END_ROUND_WAIT_MAX_MS,
   isSendToolName,
+  didSendToolDeliver,
   looksLikeV2InternalSummary,
   shouldFallbackPrivateV2Reply
 } from '../src/v2-wait.js';
@@ -108,6 +109,16 @@ const sendTools = [
 for (const name of sendTools) {
   assert(isSendToolName(name) === true, `发送工具名识别 true: ${name}`);
 }
+for (const name of ['mcp__onebot__qq_media_job', 'mcp_onebot_qq_codex_generate_image']) {
+  const receipt = { ok: true, delivery: 'confirmed', sent: true };
+  const confirmed = JSON.stringify(receipt);
+  assert(didSendToolDeliver(name, confirmed), '媒体本轮投递成功 ' + name);
+  assert(didSendToolDeliver(name, JSON.stringify({ content: [{ type: 'text', text: confirmed }] })), '媒体回执封装 ' + name);
+  for (const patch of [{ pending: true }, { sent: false }, { sent: undefined }, { delivery: 'unknown' }, { ok: false }]) {
+    assert(!didSendToolDeliver(name, JSON.stringify({ ...receipt, ...patch })), '查询、排队或失败不能算已发送 ' + name);
+  }
+}
+assert(didSendToolDeliver('qq_reply', 'ok'), '保留普通回复成功判定');
 const nonSendTools = [
   '',
   'mcp_qq-cat-runtime_onebot_qq_mark_read',

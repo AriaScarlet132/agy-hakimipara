@@ -149,6 +149,9 @@
       "stickerNote": true,
       "collectSticker": true,
       "getSelfImage": true,
+      "mediaJob": true,
+      "sendGeneratedImage": true,
+      "codexGenerateImage": true,
       "sendVoice": false
     },
     "wake": {

@@ -57,10 +57,12 @@ export function resolveCodexBinary(configuredPath = '') {
 }
 
 function killProcessTree(child) {
-  if (!child || !child.pid) return;
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   try {
     if (process.platform === 'win32') {
-      spawn('taskkill', ['/F', '/T', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true }).unref();
+      const killer = spawn('taskkill', ['/F', '/T', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true });
+      killer.on('error', () => { try { child.kill(); } catch {} });
+      killer.unref();
     } else {
       child.kill('SIGKILL');
     }
@@ -122,7 +124,9 @@ export async function generateImageWithCodex({
   outputDir,
   timeoutMs = 135_000,
   codexBin = '',
+  signal,
 }) {
+  signal?.throwIfAborted();
   const bin = resolveCodexBinary(codexBin);
   if (!bin) {
     throw new Error('本机未检测到 OpenAI Codex CLI（codex），请改用内置生图子代理 image-generator');
@@ -133,7 +137,10 @@ export async function generateImageWithCodex({
   }
 
   const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
-  const genRoot = path.join(codexHome, 'generated_images');
+  const genRoot = path.resolve(codexHome, 'generated_images');
+  // Only a new session may supply this job's image. A stale CLI status line
+  // cannot select another conversation's cached result.
+  const existing = new Set(fs.existsSync(genRoot) ? fs.readdirSync(genRoot).map(s => s.toLowerCase()) : []);
   const tmpRefDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-cat-codex-ref-'));
   const refFiles = [];
 
@@ -182,7 +189,17 @@ export async function generateImageWithCodex({
       spawnOpts.windowsVerbatimArguments = true;
     }
 
+    signal?.throwIfAborted();
+    let exited = false, stopping = false;
     const child = spawn(spawnCmd, spawnArgs, spawnOpts);
+    const abort = () => {
+      if (exited || stopping) return;
+      stopping = true;
+      killProcessTree(child);
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    child.once('error', () => { exited = true; });
+    child.once('close', () => signal?.removeEventListener('abort', abort));
 
     let combinedLog = '';
     child.stdout.on('data', (chunk) => {
@@ -194,7 +211,6 @@ export async function generateImageWithCodex({
     child.stdin.on('error', () => {});
     child.stdin.end(fullPrompt, 'utf8');
 
-    let exited = false;
     child.on('close', () => { exited = true; });
 
     const startedAt = Date.now();
@@ -203,14 +219,14 @@ export async function generateImageWithCodex({
 
     const findLatestSessionPng = (sid) => {
       const sdir = path.join(genRoot, sid);
-      if (!fs.existsSync(sdir)) return '';
+      if (existing.has(sid.toLowerCase()) || !fs.existsSync(sdir) || !fs.lstatSync(sdir).isDirectory()) return '';
       const pngs = fs.readdirSync(sdir)
         .filter((f) => f.toLowerCase().endsWith('.png'))
         .map((f) => {
           const full = path.join(sdir, f);
           let stat = null;
-          try { stat = fs.statSync(full); } catch {}
-          return stat ? { full, mtimeMs: stat.mtimeMs, size: stat.size } : null;
+          try { stat = fs.lstatSync(full); } catch {}
+          return stat?.isFile() ? { full, mtimeMs: stat.mtimeMs, size: stat.size } : null;
         })
         .filter(Boolean)
         .sort((a, b) => b.mtimeMs - a.mtimeMs);
@@ -218,6 +234,7 @@ export async function generateImageWithCodex({
     };
 
     while (Date.now() - startedAt < timeoutMs) {
+      signal?.throwIfAborted();
       if (!sessionId) {
         const m = combinedLog.match(/session id:\s*([0-9a-fA-F-]{8,64})/i);
         if (m) sessionId = m[1].trim();
@@ -231,7 +248,7 @@ export async function generateImageWithCodex({
           const sz2 = fs.existsSync(cand) ? fs.statSync(cand).size : 0;
           if (sz1 > 16_384 && sz1 === sz2) {
             foundPngPath = cand;
-            killProcessTree(child);
+            abort();
             break;
           }
         }
@@ -241,8 +258,9 @@ export async function generateImageWithCodex({
       await sleep(600);
     }
 
+    signal?.throwIfAborted();
     if (!foundPngPath) {
-      killProcessTree(child);
+      abort();
       if (!sessionId) {
         const m = combinedLog.match(/session id:\s*([0-9a-fA-F-]{8,64})/i);
         if (m) sessionId = m[1].trim();
@@ -256,6 +274,9 @@ export async function generateImageWithCodex({
       throw new Error('Codex 未能在时限内产出图片（可能是云端额度限流或描述未触发 image_gen）');
     }
 
+    signal?.throwIfAborted();
+    const produced = fs.lstatSync(foundPngPath);
+    if (!produced.isFile() || produced.size > 12 * 1024 * 1024) throw new Error('生图文件类型或大小不受支持');
     const buf = fs.readFileSync(foundPngPath);
     // 校验 PNG 魔数 \x89PNG\r\n\x1a\n
     if (buf.length < 24 || buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) {
@@ -266,10 +287,14 @@ export async function generateImageWithCodex({
     const outFile = path.join(outputDir, `codex_gen_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.png`);
     fs.writeFileSync(outFile, buf);
 
-    // 提取完成后立即清理本次 Codex 会话在 ~/.codex/generated_images/<sessionId> 留下的大图缓存，防止长期挤占系统盘空间
-    if (sessionId) {
-      try { fs.rmSync(path.join(genRoot, sessionId), { recursive: true, force: true }); } catch {}
-    }
+    // Remove only the file just copied. Preserve any other session artifacts.
+    try {
+      const current = fs.lstatSync(foundPngPath);
+      if (current.isFile() && current.ino === produced.ino && current.mtimeMs === produced.mtimeMs) {
+        fs.unlinkSync(foundPngPath);
+        fs.rmdirSync(path.dirname(foundPngPath)); // only if empty
+      }
+    } catch { /* optional cache cleanup */ }
 
     return {
       ok: true,

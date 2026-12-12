@@ -159,6 +159,30 @@ export function saveSlang(file, entries, { max = SLANG_MAX_ENTRIES } = {}) {
   return { entries: capped, dropped };
 }
 
+// Approval binds to the candidate the operator actually saw. An ordinary edit
+// cannot promote a term, and a new definition needs a separate review.
+export function reviewSlang(entry, body, confirm = false) {
+  if ((confirm || body.expectedUpdatedAt !== undefined) && body.expectedUpdatedAt !== entry.updatedAt) {
+    throw Object.assign(new Error('黑话已更新，请重新加载后审核'), { statusCode: 409 });
+  }
+  if (confirm && entry.status !== SLANG_STATUS.CANDIDATE) {
+    throw Object.assign(new Error('仅可确认当前候选'), { statusCode: 409 });
+  }
+  const next = { ...entry };
+  const fields = ['content', 'meaning', 'usage', 'example', 'risk'];
+  for (const field of fields) {
+    if (body[field] !== undefined && !(confirm && field === 'content')) next[field] = String(body[field] ?? '').trim();
+  }
+  if (body.sources !== undefined) next.sources = Array.isArray(body.sources) ? body.sources.map(String).filter(Boolean).slice(0, 10) : [];
+  if (!next.content || (confirm && !next.meaning)) throw Object.assign(new Error('请先填写词条和含义'), { statusCode: 400 });
+  if (confirm) next.status = SLANG_STATUS.CONFIRMED;
+  else if ([SLANG_STATUS.CANDIDATE, SLANG_STATUS.REJECTED].includes(body.status)) next.status = body.status;
+  else if (entry.status === SLANG_STATUS.CONFIRMED && (fields.some(f => entry[f] !== next[f])
+      || JSON.stringify(entry.sources) !== JSON.stringify(next.sources))) next.status = SLANG_STATUS.CANDIDATE;
+  next.updatedAt = new Date(Math.max(Date.now(), (Date.parse(entry.updatedAt) || 0) + 1)).toISOString();
+  return next;
+}
+
 export function createSlangEntry({ content, meaning = '', usage = '', example = '', risk = '', sources = [], status = SLANG_STATUS.CANDIDATE, source = 'ai', evidence = [], scope = 'global' } = {}) {
   return normalizeSlangEntry({
     content,
@@ -428,4 +452,24 @@ export function parseResearchJson(text) {
       sources: Array.isArray(item.sources) ? item.sources.map((s) => String(s ?? '').trim()).filter(Boolean).slice(0, 10) : [],
       confirmed: item.confirmed === true,
     }));
+}
+
+// Evidence learned after this upgrade includes the originating gateway ID.
+// Keep independent examples. A definition based on a recalled message must
+// leave the style prompt until a new review is completed.
+export function removeSlangSource(entries, key, id) {
+  let changed = false;
+  const next = entries.flatMap(entry => {
+    if (!Array.isArray(entry.evidence)) return [entry];
+    const evidence = entry.evidence.filter(e => !(e?.key === key && e?.messageId === id));
+    const removed = entry.evidence.length - evidence.length;
+    if (!removed) return [entry];
+    changed = true;
+    if (!evidence.length && entry.source === 'ai' && entry.status !== SLANG_STATUS.REJECTED) return [];
+    const updatedAt = new Date(Math.max(Date.now(), (Date.parse(entry.updatedAt) || 0) + 1)).toISOString();
+    const reset = entry.source === 'ai' && entry.status !== SLANG_STATUS.REJECTED
+      ? { status: SLANG_STATUS.CANDIDATE, meaning: '', usage: '', example: '', sources: [], lastInferenceCount: 0 } : {};
+    return [{ ...entry, ...reset, updatedAt, evidence, count: Math.max(0, entry.count - removed) }];
+  });
+  return changed ? next : entries;
 }

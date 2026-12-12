@@ -88,7 +88,8 @@ export function createBearArchive(root, { getEmbedding = () => null, fetchImpl =
     const match = expression(query);
     if (!match) fail('请提供检索关键词');
     const count = selectLimit(args.limit);
-    const config = getEmbedding();
+    const configured = args.lexicalOnly ? null : getEmbedding();
+    const config = configured?.enabled === false ? null : configured;
     const { lexical, candidates } = withDb(false, db => {
       const sql = "SELECT kind,row_ref AS id,title,content FROM bear_search WHERE bear_search MATCH ? AND scope=?"
         + " AND kind IN (?,?,?) ORDER BY (instr(content, ?) = 0), rank LIMIT ?";

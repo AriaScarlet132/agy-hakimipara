@@ -81,7 +81,7 @@ function normalizeEntry(raw) {
   };
 }
 
-export function createSharedMemoryStore({ filePath, getConfig = () => DEFAULT_SHARED_MEMORY_CONFIG } = {}) {
+export function createSharedMemoryStore({ filePath, isHidden = () => false, getConfig = () => DEFAULT_SHARED_MEMORY_CONFIG } = {}) {
   if (!filePath) throw new Error('shared-memory filePath is required');
 
   let cache = null;
@@ -167,6 +167,7 @@ export function createSharedMemoryStore({ filePath, getConfig = () => DEFAULT_SH
     const maxOut = Math.min(200, Math.max(1, Number(limit) || 50));
 
     const filtered = all.filter((item) => {
+      if (isHidden(item.id)) return false;
       if (!canReadOwner && item.visibility !== 'public') return false;
       if (visibility === 'owner' || visibility === 'public') {
         if (item.visibility !== visibility) return false;

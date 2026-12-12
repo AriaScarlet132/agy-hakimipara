@@ -92,6 +92,7 @@ function parseGif(buf) {
   if (packed & 0x80) pos += 3 * (2 << (packed & 0x07)); // 全局颜色表
   let frames = 0;
   let durationCs = 0;
+  const times = [];
   let alpha = false;
   let delayCs = 0;
   let guard = 0;
@@ -124,6 +125,7 @@ function parseGif(buf) {
       pos += 1; // LZW 最小码长
       pos = skipGifSubBlocks(buf, pos);
       frames += 1;
+      if (times.length < 600) times.push(durationCs * 10);
       durationCs += delayCs || 0;
       delayCs = 0;
       continue;
@@ -134,7 +136,7 @@ function parseGif(buf) {
     width,
     height,
     frames: Math.max(1, frames),
-    durationMs: durationCs > 0 ? durationCs * 10 : 0,
+    times, durationMs: durationCs > 0 ? durationCs * 10 : 0,
     alpha
   };
 }
@@ -160,28 +162,52 @@ function parseWebp(buf) {
   }
   // 动图：RIFF 里出现 ANIM（动画头）与若干个 ANMF（帧）。只数块头，不解析负载。
   let frames = 0;
-  let pos = 12;
+  let pos = 12, durationMs = 0;
+  const times = [];
   let guard = 0;
   while (pos + 8 <= buf.length && ++guard < 1_000_000) {
     const id = buf.toString('ascii', pos, pos + 4);
     const size = buf.readUInt32LE(pos + 4);
-    if (id === 'ANMF') frames += 1;
+    if (pos + 8 + size > buf.length) break;
+    if (id === 'ANMF' && size >= 16) {
+      if (times.length < 600) times.push(durationMs);
+      durationMs += buf.readUIntLE(pos + 20, 3);
+      frames++;
+    }
     pos += 8 + size + (size & 1);
   }
   const alpha = fourcc === 'VP8X' ? (buf[20] & 0x10) !== 0 : true;
-  return { width, height, frames: Math.max(1, frames), durationMs: 0, alpha };
+  return { width, height, frames: Math.max(1, frames), durationMs, times, alpha };
 }
 
 function parsePng(buf) {
   if (buf.length < 26) return null;
-  const colorType = buf[25];
-  return {
-    width: buf.readUInt32BE(16),
-    height: buf.readUInt32BE(20),
-    frames: 1,
-    durationMs: 0,
-    alpha: colorType === 4 || colorType === 6
-  };
+  let declared = 0, frames = 0, durationMs = 0, alpha = [4, 6].includes(buf[25]);
+  let payload = false;
+  const times = [];
+  // Chunk lengths exclude the 4-byte type and CRC. Never search image
+  // payloads for signatures or allocate from the untrusted frame count.
+  for (let pos = 8, chunks = 0; pos + 12 <= buf.length && ++chunks <= 100000; ) {
+    const size = buf.readUInt32BE(pos);
+    if (pos + 12 + size > buf.length) break;
+    const tag = buf.toString('ascii', pos + 4, pos + 8);
+    if (tag === 'IEND') break;
+    if (tag === 'IDAT') payload = true;
+    if (tag === 'tRNS') alpha = true;
+    if (tag === 'acTL' && size === 8 && !payload && !declared) declared = buf.readUInt32BE(pos + 8);
+    if (tag === 'fcTL' && size === 26 && declared) {
+      if (times.length < 600) times.push(Math.round(durationMs));
+      const numerator = buf.readUInt16BE(pos + 28);
+      const denominator = buf.readUInt16BE(pos + 30) || 100;
+      durationMs += numerator * 1000 / denominator;
+      frames++;
+    }
+    pos += size + 12;
+  }
+  // FFmpeg writes UINT32_MAX for non-seekable APNG outputs.
+  const animated = payload && (frames === declared || declared === 0xffffffff) && frames > 1;
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20), alpha,
+    frames: animated ? frames : 1, durationMs: animated ? Math.round(durationMs) : 0, times: animated ? times : [] };
 }
 
 function parseJpeg(buf) {
@@ -228,6 +254,7 @@ export function sniffImage(buf) {
     frames: Math.max(1, parsed.frames || 1),
     durationMs: parsed.durationMs || 0,
     animated: (parsed.frames || 1) > 1,
+    ...(parsed.frames > 1 ? { times: parsed.times || [] } : {}),
     alpha: !!parsed.alpha
   };
 }
@@ -261,16 +288,26 @@ export function planAnimation(info, limits = {}) {
   const wanted = clampInt(limits.gifFrames, 2, 12, MEDIA_DEFAULTS.gifFrames);
   const frames = Math.max(1, info?.frames || 1);
   // 帧比想要的多才有意思抽帧；帧本来就少就全用上（不重复填充没信息量的格子）。
-  const sample = Math.min(wanted, frames);
+  // Bound decoding as well as output size. Sample by frame number even for
+  // unequal frame delays, and report how far the grid actually reaches.
+  const covered = Math.min(600, frames);
+  const sample = Math.min(wanted, covered);
+  const indexes = Array.from({ length: sample }, (_, i) => Math.round(i * (covered - 1) / Math.max(1, sample - 1)));
   // 布局偏好：6→3×2、9→3×3、8→4×2（都填满），其余按接近正方形算。
   const layout = { 2: [2, 1], 3: [3, 1], 4: [2, 2], 5: [3, 2], 6: [3, 2], 7: [4, 2], 8: [4, 2], 9: [3, 3], 10: [5, 2], 11: [4, 3], 12: [4, 3] }[sample]
     ?? [Math.ceil(Math.sqrt(sample)), Math.ceil(sample / Math.ceil(Math.sqrt(sample)))];
   const [cols, rows] = layout;
-  // fps 必须让 ffmpeg 恰好产出 sample 帧；时长未知时按每帧 100 ms 估（QQ 表情的常见默认）。
+  // Retain fps for existing consumers. Unknown timestamps are marked as estimates.
   const durationMs = info?.durationMs > 0 ? info.durationMs : frames * 100;
   const seconds = Math.max(0.05, durationMs / 1000);
   const fps = Math.min(30, Math.max(0.05, Number((sample / seconds).toFixed(4))));
-  return { cols, rows, fps, sampleFrames: sample, totalFrames: frames, durationMs };
+  const points = indexes.map(n => ({ n, ms: info.durationMs && Number.isFinite(info.times?.[n]) ? info.times[n] : null }));
+  return { cols, rows, fps, sampleFrames: sample, totalFrames: frames, durationMs, points, covered, partial: covered < frames };
+}
+
+export function coverageNote(layout) {
+  const marks = layout.points.map(p => '#' + (p.n + 1) + (p.ms == null ? '' : '@' + (p.ms / 1000).toFixed(2) + 's'));
+  return (layout.partial ? '仅覆盖前 ' + layout.covered + '/' + layout.totalFrames + ' 帧，' : '') + marks.join(' ');
 }
 
 // ── ffmpeg 调用 ──────────────────────────────────────────────────────────
@@ -374,7 +411,9 @@ export async function normalizeImageForModel(buf, mimeType, opts = {}) {
       const layout = planAnimation(info, opts);
       const tileWidth = clampInt(opts.gifTile, 64, 400, MEDIA_DEFAULTS.gifTile);
       const outFile = path.join(dir, 'strip.jpg');
-      const vf = `fps=${layout.fps},scale=${tileWidth}:-1:flags=lanczos,` +
+      const selection = layout.points.map(p => 'eq(n,' + p.n + ')').join('+');
+      const vf = "trim=end_frame=" + layout.covered + ",select='" + selection + "',scale=" + tileWidth + ":" + tileWidth +
+        ":force_original_aspect_ratio=decrease:flags=lanczos," +
         `tile=${layout.cols}x${layout.rows}:padding=4:margin=4:color=white`;
       const run = await runFfmpeg(ffmpeg, [
         '-v', 'error', '-y', '-i', inFile,
@@ -383,13 +422,13 @@ export async function normalizeImageForModel(buf, mimeType, opts = {}) {
       ], { timeoutMs: opts.timeoutMs });
       const out = run.ok ? readIfExists(outFile) : null;
       if (out && out.length <= maxBytes) {
-        const seconds = (layout.durationMs / 1000).toFixed(1);
+        const seconds = info.durationMs ? (layout.durationMs / 1000).toFixed(1) : '约' + (layout.durationMs / 1000).toFixed(1);
         return {
           ok: true,
           buffer: out,
           mimeType: 'image/jpeg',
           // 这段文字会原样出现在工具结果里（外面还会再包一层括号），所以**不要用嵌套括号**。
-          note: `动图 ${layout.totalFrames} 帧/${seconds}s，已抽 ${layout.sampleFrames} 帧拼成 ${layout.cols}×${layout.rows} 网格，行优先 左上→右下；原图 ${(bytes / 1024 / 1024).toFixed(2)}MB`
+          note: `动图 ${layout.totalFrames} 帧/${seconds}s，已抽 ${layout.sampleFrames} 帧拼成 ${layout.cols}×${layout.rows} 网格，行优先 左上→右下，${coverageNote(layout)}，原图 ${(bytes / 1024 / 1024).toFixed(2)}MB`
         };
       }
       // 拼图失败（没 ffmpeg / 超时 / 还是太大）：退化到「能看多少算多少」。
@@ -397,8 +436,8 @@ export async function normalizeImageForModel(buf, mimeType, opts = {}) {
         return {
           ok: true,
           buffer: buf,
-          mimeType: mimeType || 'image/gif',
-          note: `动图 ${layout.totalFrames} 帧（抽帧拼图失败：${run.ok ? '输出仍超限' : run.error}，只提供首帧）`
+          mimeType: mimeType || 'image/' + info.format,
+          note: `动图 ${layout.totalFrames} 帧（抽帧拼图失败：${run.ok ? '输出仍超限' : run.error}，原文件保留，无法确认预览覆盖范围）`
         };
       }
       return { ok: false, error: `动图 ${(bytes / 1024 / 1024).toFixed(2)}MB 无法压缩（${run.ok ? '输出仍超限' : run.error}）` };
