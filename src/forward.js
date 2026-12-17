@@ -7,6 +7,7 @@
 // - forward id 只允许安全字符，长度受限，避免把任意内容当参数传给 OneBot/日志
 // - 只格式化，不访问网络；调用方负责“id 必须来自当前会话已见消息”的校验
 
+import { displaySegments, markdownText } from './qq-display-segments.js';
 import { truncateText } from './md-to-plain.js';
 
 export function sanitizeForwardId(value) {
@@ -40,6 +41,7 @@ function segmentText(seg) {
   const d = seg.data ?? {};
   switch (seg.type) {
     case 'text': return String(d.text ?? '');
+    case 'markdown': return markdownText(seg);
     case 'at': return d.qq === 'all' ? '@全体成员' : `@${d.qq ?? ''}`;
     case 'face': return `[表情${d.id ?? ''}]`;
     case 'image': return '[图片]';
@@ -60,12 +62,12 @@ function sanitizeCqString(s) {
 
 function contentToText(content) {
   if (typeof content === 'string') return sanitizeCqString(content);
-  if (Array.isArray(content)) return sanitizeCqString(content.map(segmentText).join('').trim());
+  if (Array.isArray(content)) return sanitizeCqString(Array.from(displaySegments(content), segmentText).join('').trim());
   if (content && typeof content === 'object') {
     // 兼容单条 segment 对象（例如 { type:'text', data:{...} }）
     if (content.type) return sanitizeCqString(segmentText(content).trim());
     if (typeof content.text === 'string') return sanitizeCqString(content.text);
-    if (Array.isArray(content.content)) return sanitizeCqString(content.content.map(segmentText).join('').trim());
+    if (Array.isArray(content.content)) return contentToText(content.content);
   }
   return '';
 }

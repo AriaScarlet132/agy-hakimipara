@@ -42,6 +42,7 @@ import { StickerVectors } from './sticker-vectors.js';
 import { stickerDocument } from './sticker-ranking.js';
 import { AUDIO_EXTS, cleanupTemp, describeAudio, formatBytes, formatDuration, inspectAudio, listAudioFiles, parseTargetKey, processAudioVolume, resolveAudioProcessing, resolveAudioSource, safeJoinLibrary } from './send-voice-lib.js';
 import { hardenDir, manualDirCommand } from './state-acl.mjs';
+import { displaySegments, markdownText } from './qq-display-segments.js';
 import { extractForwardIds, forwardIdFromData, sanitizeForwardId, formatForwardResponse } from './forward.js';
 import { GOOGLE_OFFICIAL_PRICE_TABLE, resolvePriceTable } from './model-prices.js';
 import { createTokenLedger } from './token-ledger.js';
@@ -1375,7 +1376,7 @@ async function segmentsToText(segments, options = {}) {
   // 有些 OneBot 实现直接把纯文本消息放在 message 字段里（string）
   if (typeof segments === 'string') return segments.trim();
   const out = [];
-  for (const seg of segments ?? []) {
+  for (const seg of displaySegments(segments)) {
     const d = seg?.data ?? {};
     switch (seg?.type) {
       case 'text': out.push(d.text ?? ''); break;
@@ -1417,12 +1418,7 @@ async function segmentsToText(segments, options = {}) {
         break;
       }
       case 'json': out.push('[卡片消息]'); break;
-      // markdown：OneBot 网关 1.14.9 的线上段落是 `{type:'markdown',data:{content}}`。
-      // 上游 1.14.17+（commit 1934e4e7「include text alongside received markdown」）
-      // 起还会带上 `data.text`。两个形状都读，这样将来升级 OneBot 网关 运行时不会退化成
-      // 字面量 `[markdown]` 被喂给模型。SDK 的 KnownMessageSegment 联合里没有 markdown，
-      // 所以段类型是运行时多出来的 —— 这正是 default 分支原来会命中的情况。
-      case 'markdown': out.push(String(d.text ?? d.content ?? '[Markdown]')); break;
+      case 'markdown': out.push(markdownText(seg)); break;
       case 'forward': {
         const fid = forwardIdFromData(d);
         out.push(fid ? `[转发消息 id=${fid}]` : '[转发消息]');

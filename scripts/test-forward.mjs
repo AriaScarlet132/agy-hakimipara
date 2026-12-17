@@ -51,6 +51,24 @@ check('extractForwardIds 提取并去重', JSON.stringify(ids) === JSON.stringif
 check('extractForwardIds 忽略非法 id', !ids.includes('bad id'));
 check('extractForwardIds 非数组返回空', JSON.stringify(extractForwardIds(null)) === '[]');
 
+// 网关可把同一条机器人回复同时编码为 markdown 和纯文本。
+const md = { type: 'markdown', data: { content: '一条回复' } };
+const plain = { type: 'text', data: { text: '一条回复' } };
+const render = (...message) => nodeText({ message });
+check('合并相邻的 Markdown 和纯文本副本', render(md, plain) === '一条回复');
+check('兼容反向排列及 data.text', render(plain, { type: 'markdown', data: { text: '一条回复' } }) === '一条回复');
+check('不删除同类型重复和单段中的复读', render(plain, plain) === '一条回复一条回复'
+  && render(md, md) === '一条回复一条回复' && render({ type: 'text', data: { text: '哈哈' } }) === '哈哈');
+check('每对只合并一次', render(md, plain, md) === '一条回复一条回复'
+  && render(md, plain, md, plain) === '一条回复一条回复');
+check('保留不同正文、引用及图片顺序', render({ type: 'reply' }, md, { type: 'image' }, plain,
+  { type: 'markdown', data: { content: '补充' } }) === '[引用]一条回复[图片]一条回复补充');
+check('独立消息互不影响', formatForwardResponse({ messages: [{ message: [md, plain] }, { message: [md, plain] }] })
+  .messages.map(m => m.text).join('|') === '一条回复|一条回复');
+check('嵌套 content 支持换行差异', nodeText({ content: { content: [
+  { type: 'markdown', data: { content: '甲\r\n乙' } }, { type: 'text', data: { text: '甲\n乙' } }
+] } }) === '甲\n乙');
+
 // 3. formatForwardResponse / nodeText
 const data = {
   messages: [
