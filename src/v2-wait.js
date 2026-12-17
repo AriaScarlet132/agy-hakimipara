@@ -76,3 +76,51 @@ export function shouldFallbackPrivateV2Reply({
   if (!cleaned || looksLikeV2InternalSummary(cleaned)) return '';
   return cleaned;
 }
+
+// AGY 在 180 秒时取消整次 MCP 调用。预留静默和传输时间，
+// 只有请求完整观察窗口的调用才能续接。进度仅保留在当前会话内存中。
+const AGENT_WAIT_MS = 150_000;
+const AGENT_DEADLINE_MS = 165_000;
+
+export function planV2Wait(st, { agent, replyWait, requestedTimeoutMs, preSleepWaitMs, start }) {
+  const attempt = !replyWait && requestedTimeoutMs >= preSleepWaitMs;
+  const segmented = agent && attempt && preSleepWaitMs > AGENT_WAIT_MS;
+  const previous = st.pendingSleepWait;
+  const resume = segmented && previous?.windowMs === preSleepWaitMs
+    && previous.lastActionAt === st.lastActionAt && previous.startedAt <= start;
+  const observation = segmented ? (resume ? previous : {
+    startedAt: start, seq: st.lastUnreadSeq || 0, windowMs: preSleepWaitMs, lastActionAt: st.lastActionAt
+  }) : null;
+  const remainingMs = observation ? Math.max(0, observation.startedAt + preSleepWaitMs - start) : requestedTimeoutMs;
+  const timeoutMs = agent ? Math.min(AGENT_WAIT_MS, remainingMs) : requestedTimeoutMs;
+  return { attempt, observation, timeoutMs, deadlineMs: agent ? AGENT_DEADLINE_MS : Infinity };
+}
+
+// 首次来信、静默和截止时刻共用一个预算。每次睡醒先检查序号，
+// 避免在分段边界或两次工具调用之间漏看新消息。
+export async function pollV2Messages(st, plan, {
+  start, minNew, quietMs, maxQuietMs, cancelled, sleep, now = Date.now
+}) {
+  const baseline = plan.observation?.seq ?? (st.lastUnreadSeq || 0);
+  const deadline = start + Math.min(plan.deadlineMs, plan.timeoutMs + maxQuietMs + 5000);
+  let seq = baseline;
+  let lastNewAt = 0;
+  let arrived = false;
+  while (!cancelled()) {
+    const time = now();
+    const latest = st.lastUnreadSeq || 0;
+    const expired = time >= start + plan.timeoutMs;
+    if (latest > seq) {
+      seq = latest;
+      lastNewAt = time;
+    }
+    // 不足 minNew 的来信也不能被当成整段无人说话。
+    if (seq - baseline >= minNew || (expired && plan.attempt && seq > baseline)) arrived = true;
+    const remaining = arrived
+      ? Math.min(lastNewAt + quietMs, deadline) - time
+      : start + plan.timeoutMs - time;
+    if (remaining <= 0) break;
+    await sleep(Math.min(arrived ? 200 : 300, remaining));
+  }
+  return { arrived, lastNewAt, baseline };
+}

@@ -32,7 +32,7 @@ import { createSharedMemoryStore, normalizeSharedMemoryConfig } from './shared-m
 import { checkPluginUpdate, getInstalledPluginDir, getLocalVersionInfo } from './self-updater.js';
 import { mdToPlain, splitForQQ, truncateText, truncateTextTail } from './md-to-plain.js';
 import { SENSITIVE_RE } from './sensitive.js';
-import { looksLikeUnfinished, isSendToolName, didSendToolDeliver, shouldFallbackPrivateV2Reply } from './v2-wait.js';
+import { planV2Wait, pollV2Messages, looksLikeUnfinished, isSendToolName, didSendToolDeliver, shouldFallbackPrivateV2Reply } from './v2-wait.js';
 import { createReplyDecider, eligible, evidence, MODES as REPLY_DECIDER_MODES, OpenAIDecisions, ordinaryMessage } from './reply-decider.js';
 import { compactModelMessage, describeAge, sanitizeUntrustedText } from './qq-model-view.js';
 import { safeFetchBuffer, looksLikeImageBuffer } from './safe-fetch.js';
@@ -4170,6 +4170,7 @@ async function main() {
     const st = socialV2.conversations.get(key);
     if (st) {
       // 保留旧 token 在脱敏集合中，但撤销它的调用权限。
+      st.pendingSleepWait = null;
       st.agentToken = crypto.randomBytes(24).toString('hex');
       rememberAgentToken(key, st.agentToken);
       st.bootstrapSent = false;
@@ -7281,6 +7282,7 @@ async function main() {
             }, 400);
             return;
           }
+          st.pendingSleepWait = null;
           const markedCount = acknowledgeMessagesV2(st, throughSeq);
           st.lastActionAt = Date.now();
           st.wakeConfig.noActionCount = 0;
@@ -7446,7 +7448,7 @@ async function main() {
           // 已成功设置下一次唤醒：本轮沉睡前观察标记作废，下次想再睡需重新走 5 分钟观察。
           st.preSleepWaitSatisfiedAt = 0;
           st.preSleepWaitObservedAt = 0;
-          st.preSleepWaitAccumMs = 0;
+          st.pendingSleepWait = null;
           saveSocialV2State();
           wakeConfigUpdatedKeys.add(key);
           wakeConfigMissCount.delete(key);
@@ -7904,7 +7906,7 @@ async function main() {
             if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
             st.preSleepWaitSatisfiedAt = 0;
             st.preSleepWaitObservedAt = 0;
-            st.preSleepWaitAccumMs = 0;
+            st.pendingSleepWait = null;
             saveSocialV2State();
             log(`[reserved2] 工具拍一拍 ${key}${kind === 'group' ? ' -> ' + targetUserId : ''}`);
             appendActivity(`${key} [reserved2] 工具拍一拍${kind === 'group' ? ' -> ' + targetUserId : ''}`);
@@ -8374,7 +8376,7 @@ async function main() {
             st.wakeConfig.noActionCount = 0;
             st.preSleepWaitSatisfiedAt = 0;
             st.preSleepWaitObservedAt = 0;
-            st.preSleepWaitAccumMs = 0;
+            st.pendingSleepWait = null;
             saveSocialV2State();
             scheduleReplyCheckV2(key);
             log(`[sticker] 工具发送表情 ${key}: ${sent.entry?.id || stickerId}`);
@@ -8592,8 +8594,8 @@ async function main() {
           const defaultMs = Number(waitCfg.defaultMs) || 30000;
           const minMs = Math.max(100, Number(waitCfg.minMs) || 5000);
           const maxMs = Math.max(minMs, Number(waitCfg.maxMs) || 600000);
-          const requestedTimeoutMs = Math.min(maxMs, Math.max(minMs, Math.round(Number(body.timeoutMs) || defaultMs)));
-          const timeoutMs = requestedTimeoutMs;
+          const timeoutMs = Math.min(maxMs, Math.max(minMs, Math.round(Number(body.timeoutMs) || defaultMs)));
+          const preSleepWaitMs = Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000);
           const st = getSocialV2State(key);
           // 同一会话只允许一个长轮询等待，避免并发挂起耗尽 HTTP handler。
           // 租约按**归一后的** key 记账：`group:0123` 与 `group:123` 是同一个会话，
@@ -8616,10 +8618,9 @@ async function main() {
           activeWaits.set(leaseKey, leaseStamp);
           // 只由「自己那一份租约」负责删除：超时接管后，旧等待结束时不能把新租约删掉。
           const finishWait = () => { if (activeWaits.get(leaseKey) === leaseStamp) activeWaits.delete(leaseKey); };
-          req.on('close', finishWait);
-          // 响应关闭也兜底清租约：handler 中途抛错时由外层 catch 回一个 JSON，
-          // 那条路径不会经过下面的 finishWait()，会留下 15 分钟的假 429。
-          res.on('close', finishWait);
+          let aborted = false;
+          // 请求体已读完不代表客户端断开。只在响应关闭时中止等待并清除自己的租约。
+          res.on('close', () => { aborted = true; finishWait(); });
           const minQuietAfterNewMs = Number.isFinite(Number(waitCfg.minQuietAfterNewMs)) ? Math.max(0, Number(waitCfg.minQuietAfterNewMs)) : 10000;
           const suggestedQuietMs = Math.max(suggestQuietMsV2(st), minQuietAfterNewMs);
           const rawQuietMs = body.quietMs != null ? Number(body.quietMs) : suggestedQuietMs;
@@ -8636,12 +8637,14 @@ async function main() {
           // A reply wait must also include messages received while the model
           // was reading/thinking after its snapshot, before this HTTP request.
           const requestSeq = st.lastUnreadSeq || 0;
-          const baseline = replyWait && (v2ToolEnabled('getUnread') || v2ToolEnabled('getRecent')) ? readThroughSeqV2(st) : requestSeq;
+          let baseline = replyWait && (v2ToolEnabled('getUnread') || v2ToolEnabled('getRecent')) ? readThroughSeqV2(st) : requestSeq;
           const start = Date.now();
           let arrived = false;
           let lastNewAt = 0;
-          let aborted = false;
-          req.on('close', () => { aborted = true; });
+          const plan = planV2Wait(st, {
+            agent: !!req.headers['x-agent-token'], replyWait, requestedTimeoutMs: timeoutMs, preSleepWaitMs, start
+          });
+          const { timeoutMs: pollTimeoutMs, attempt: preSleepCountsAsObservation, observation } = plan;
           if (replyWait) {
             const incomingAt = () => {
               const value = Number(st.lastIncomingAt);
@@ -8651,73 +8654,55 @@ async function main() {
             let observedSeq = st.lastUnreadSeq || 0;
             // Batch delay and model reading time already count towards quiet.
             // New arrivals restart quiet, but timeoutMs remains a hard budget.
-            while (!aborted && Date.now() - start < timeoutMs) {
+            while (!aborted && Date.now() - start < pollTimeoutMs) {
               if ((st.lastUnreadSeq || 0) !== observedSeq) {
                 observedSeq = st.lastUnreadSeq || 0;
                 lastNewAt = incomingAt();
               }
               const remaining = quietMs - (Date.now() - lastNewAt);
               if (remaining <= 0) break;
-              await sleep(Math.max(1, Math.min(100, remaining, timeoutMs - (Date.now() - start))));
+              await sleep(Math.max(1, Math.min(100, remaining, pollTimeoutMs - (Date.now() - start))));
             }
             // A message may arrive during the final sleep, exactly at timeout.
             // Its timestamp must still invalidate the previous quiet window.
             lastNewAt = incomingAt();
             arrived = (st.lastUnreadSeq || 0) > baseline;
-          } else while (Date.now() - start < timeoutMs && !aborted) {
-            let nowSeq = st.lastUnreadSeq || 0;
-            if (nowSeq - baseline >= minNew) {
-              arrived = true;
-              lastNewAt = Date.now();
-              // 已等到新消息：继续等到“最后一条新消息之后 quietMs 内不再有新消息”再返回。
-              // 这里不再受原始 timeoutMs 限制，确保对方可能连续发消息时不会抢话。
-              while (Date.now() - lastNewAt < quietMs && Date.now() - start < timeoutMs + maxQuietMs + 5000 && !aborted) {
-                if ((st.lastUnreadSeq || 0) > nowSeq) {
-                  nowSeq = st.lastUnreadSeq || 0;
-                  lastNewAt = Date.now();
-                }
-                await sleep(200);
-              }
-              break;
-            }
-            await sleep(300);
+          } else {
+            ({ arrived, lastNewAt, baseline } = await pollV2Messages(st, plan, {
+              start, minNew, quietMs, maxQuietMs, cancelled: () => aborted || activeWaits.get(leaseKey) !== leaseStamp, sleep
+            }));
+          }
+          if (aborted || res.destroyed) {
+            finishWait();
+            return;
           }
           const waitedMs = Date.now() - start;
-          if (socialV2.conversations.get(canonicalV2Key(key)) !== st ||
+          if (activeWaits.get(leaseKey) !== leaseStamp || socialV2.conversations.get(canonicalV2Key(key)) !== st ||
+              (observation && observation.lastActionAt !== st.lastActionAt) ||
               (req.headers['x-agent-token'] && (currentMode !== 'reserved2' || socialV2.paused || cfg.socialV2?.enabled === false
                 || !agentTokenOk(key, req.headers['x-agent-token']) || !v2SessionAllowed(key) || !v2ToolEnabled('waitMessages')))) {
             finishWait();
             sendJson({ ok: false, error: '等待期间会话已重置或权限已变化，请重新读取会话' }, 403);
             return;
           }
-          const rawPreSleepWaitMs = Math.max(0, Number(cfg.socialV2?.wake?.preSleepWaitMs) || 300000);
-          const preSleepWaitMs = rawPreSleepWaitMs;
-          const preSleepCountsAsObservation = !replyWait && requestedTimeoutMs >= preSleepWaitMs;
           const quiet = (replyWait || (arrived && quietMs > 0)) && (Date.now() - lastNewAt >= quietMs);
-          const preSleepAttempt = !replyWait && requestedTimeoutMs >= preSleepWaitMs;
-          const preSleepSatisfiedNow = !replyWait && (!arrived
-            ? waitedMs >= preSleepWaitMs - 1000
-            : (quiet && (Date.now() - lastNewAt) >= preSleepWaitMs));
+          const elapsed = Date.now() - (observation?.startedAt ?? start);
+          const preSleepSatisfiedNow = preSleepCountsAsObservation && (arrived
+            ? quiet && Date.now() - lastNewAt >= preSleepWaitMs
+            : elapsed >= preSleepWaitMs);
           if (preSleepSatisfiedNow) {
             st.preSleepWaitSatisfiedAt = Date.now();
             st.preSleepWaitObservedAt = 0;
-            st.preSleepWaitAccumMs = 0;
-          } else if (!replyWait && !arrived) {
-            // 短等待不累计：必须单次等满观察窗口（或实际安静时间已足够时由 preSleepWaitBlockedV2 放行）
-            st.preSleepWaitAccumMs = 0;
-          } else if (!replyWait) {
-            // 等待期间有新消息：
-            // - 如果这是一次沉睡前观察尝试，则标记“已观察”，AI 看过 newMessages 后可自行决定是否参与；
-            // - 否则只清空累计，不算完成沉睡前观察。
-            if (preSleepAttempt) {
-              st.preSleepWaitObservedAt = Date.now();
-            }
-            st.preSleepWaitAccumMs = 0;
+          } else if (preSleepCountsAsObservation && arrived) {
+            st.preSleepWaitObservedAt = Date.now();
           }
           const preSleepBlocked = preSleepWaitBlockedV2(st);
+          const sinceIncoming = st.lastIncomingAt ? Date.now() - st.lastIncomingAt : 0;
           const preSleepRemainingMs = preSleepBlocked
-            ? Math.max(0, preSleepWaitMs - ((st.lastIncomingAt || 0) ? Date.now() - st.lastIncomingAt : 0))
+            ? Math.max(0, preSleepWaitMs - Math.max(sinceIncoming, observation ? elapsed : 0))
             : 0;
+          const continuing = !!observation && preSleepBlocked && !arrived && !preSleepSatisfiedNow;
+          st.pendingSleepWait = continuing ? observation : null;
           if (!replyWait) saveSocialV2State();
           // Each buffer is governed by its own tool switch: the unread buffer by
           // getUnread, the recent buffer by getRecent. A disabled switch must not leak
@@ -8767,7 +8752,8 @@ async function main() {
             suggestedQuietMs,
             speakerLikelyDone: quiet,
             lastMessageUnfinished,
-            timeout: replyWait ? !quiet : !arrived || (quietMs > 0 && !quiet && Date.now() - start >= timeoutMs),
+            timeout: replyWait ? !quiet : !continuing && (!arrived || (quietMs > 0 && !quiet && waitedMs >= pollTimeoutMs)),
+            ...(continuing ? { observationPending: true, nextTimeoutMs: preSleepWaitMs } : {}),
             waitedMs,
             preSleepWaitSatisfied: preSleepSatisfiedNow,
             preSleepWaitObserved: !replyWait && !!st.preSleepWaitObservedAt,
@@ -12118,7 +12104,6 @@ async function main() {
         lastIncomingAt: 0,
         preSleepWaitSatisfiedAt: 0,
         preSleepWaitObservedAt: 0,
-        preSleepWaitAccumMs: 0,
         lastUnreadSeq: 0,
         lastReadThroughSeq: 0,
         modelSeenSeqs: new Set(),
@@ -12188,7 +12173,6 @@ async function main() {
             lastIncomingAt: Number(val.lastIncomingAt) || 0,
             preSleepWaitSatisfiedAt: Number(val.preSleepWaitSatisfiedAt) || 0,
             preSleepWaitObservedAt: Number(val.preSleepWaitObservedAt) || 0,
-            preSleepWaitAccumMs: Number(val.preSleepWaitAccumMs) || 0,
             lastUnreadSeq: Number(val.lastUnreadSeq) || 0,
             lastReadThroughSeq: Number.isSafeInteger(val.lastReadThroughSeq) && val.lastReadThroughSeq >= 0
               ? Math.min(val.lastReadThroughSeq, Number(val.lastUnreadSeq) || 0) : 0,
@@ -12277,7 +12261,6 @@ async function main() {
           lastIncomingAt: st.lastIncomingAt || 0,
           preSleepWaitSatisfiedAt: st.preSleepWaitSatisfiedAt || 0,
           preSleepWaitObservedAt: st.preSleepWaitObservedAt || 0,
-          preSleepWaitAccumMs: st.preSleepWaitAccumMs || 0,
           lastUnreadSeq: st.lastUnreadSeq || 0,
           lastReadThroughSeq: st.lastReadThroughSeq || 0,
           activeTopics: Array.isArray(st.activeTopics) ? st.activeTopics.slice(-50) : [],
@@ -13731,7 +13714,6 @@ async function main() {
     }
     st.preSleepWaitSatisfiedAt = 0; // 有新消息进来，之前的“沉睡前已等待/已观察”作废
     st.preSleepWaitObservedAt = 0;
-    st.preSleepWaitAccumMs = 0;
     st.recentMessages.push(msg);
     if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
     st.unread.push(msg);
@@ -13781,7 +13763,6 @@ async function main() {
     st.lastIncomingAt = Date.now();
     st.preSleepWaitSatisfiedAt = 0;
     st.preSleepWaitObservedAt = 0;
-    st.preSleepWaitAccumMs = 0;
     st.recentMessages.push(msg);
     if (st.recentMessages.length > recentLimit) st.recentMessages.splice(0, st.recentMessages.length - recentLimit);
     st.unread.push(msg);
@@ -13812,7 +13793,7 @@ async function main() {
     // AI 实际发言/参与了，说明这轮选择“继续回复”，沉睡前观察状态作废；下次想睡需重新走 5 分钟等待。
     st.preSleepWaitSatisfiedAt = 0;
     st.preSleepWaitObservedAt = 0;
-    st.preSleepWaitAccumMs = 0;
+    st.pendingSleepWait = null;
     saveSocialV2State();
   }
 
@@ -14538,7 +14519,7 @@ async function main() {
     }
     st.preSleepWaitSatisfiedAt = 0;
     st.preSleepWaitObservedAt = 0;
-    st.preSleepWaitAccumMs = 0;
+    st.pendingSleepWait = null;
     cancelReplyCheckV2(key); // 本次唤醒已接管，清理仍在排队的回复检查
     const wakeTime = Date.now();
     st.wakeTimes.push(wakeTime);

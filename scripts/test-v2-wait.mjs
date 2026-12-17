@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  planV2Wait, pollV2Messages,
   looksLikeUnfinished,
   UNFINISHED_PROMPT_REPLIES,
   END_ROUND_WAIT_MIN_MS,
@@ -189,6 +190,52 @@ assert(
   shouldFallbackPrivateV2Reply({ key: 'group:100001', text: '当然可以' }) === '',
   '群聊永不触发私聊兜底'
 );
+
+// 虚拟时钟覆盖完整的五分钟窗口，不接真实网关或模型。
+const waitState = { lastUnreadSeq: 3, lastActionAt: 100 };
+const request = { start: 10_000, agent: true, requestedTimeoutMs: 300_000, preSleepWaitMs: 300_000 };
+async function simulate(state, opts = request, arrivals = [], extra = {}) {
+  let time = opts.start;
+  const plan = planV2Wait(state, opts);
+  const result = await pollV2Messages(state, plan, {
+    start: time, minNew: 1, quietMs: 10_000, maxQuietMs: 120_000,
+    cancelled: () => false, now: () => time,
+    sleep: async ms => {
+      time += ms;
+      while (arrivals.length && arrivals[0] <= time - opts.start) {
+        arrivals.shift();
+        state.lastUnreadSeq++;
+      }
+    },
+    ...extra
+  });
+  return { ...result, plan, waited: time - opts.start };
+}
+const first = await simulate(waitState);
+assert(!first.arrived && first.waited === 150_000 && first.plan.attempt, '完整观察首段在 MCP 截止前返回');
+waitState.pendingSleepWait = first.plan.observation;
+const follow = { ...request, start: request.start + first.waited + 4000 };
+const second = await simulate(waitState, follow);
+assert(!second.arrived && second.waited === 146_000 && follow.start + second.waited === request.start + 300_000,
+  '第二段只等剩余时间，完整覆盖 5 分钟');
+const gap = await simulate({ ...waitState, lastUnreadSeq: 4 }, follow);
+assert(gap.arrived && gap.baseline === 3 && gap.waited === 10_000, '分段之间的来信进入静默并返回');
+const last = await simulate({ ...waitState }, follow, [146_000]);
+assert(last.arrived && last.waited === 156_000, '截止时刻来信仍保留静默期');
+const busy = await simulate({ lastUnreadSeq: 0 }, request, [149_999, 155_000, 164_999], { quietMs: 120_000 });
+assert(busy.arrived && busy.waited === 165_000 && busy.lastNewAt === request.start + busy.waited,
+  '连续来信和超长静默仍给 MCP 留出 15 秒余量');
+const restarted = await simulate({ ...waitState, lastActionAt: follow.start }, follow);
+assert(restarted.plan.observation.startedAt === follow.start && restarted.waited === 150_000,
+  '发言后不继承上轮进度');
+const short = await simulate(waitState, { ...follow, requestedTimeoutMs: 30_000 });
+assert(!short.plan.attempt && !short.plan.observation && short.waited === 30_000, '普通短等不能累积观察');
+const replyPlan = planV2Wait(waitState, { ...follow, replyWait: true });
+assert(!replyPlan.attempt && !replyPlan.observation && replyPlan.timeoutMs === 150_000, '首答等待受限且不能授予观察资格');
+const localPlan = planV2Wait(waitState, { ...request, agent: false });
+assert(localPlan.timeoutMs === 300_000 && !localPlan.observation, '控制台直连不受 MCP 分段限制');
+const stop = await simulate({ lastUnreadSeq: 0 }, request, [], { cancelled: () => true });
+assert(stop.waited === 0, '取消后立即停止轮询');
 
 if (failed) {
   console.error('\n❌ 测试失败');
