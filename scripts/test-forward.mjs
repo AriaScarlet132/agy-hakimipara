@@ -102,6 +102,15 @@ const fmtNode = formatForwardResponse(nodeData);
 check('formatForwardResponse 兼容标准 node.data 结构', fmtNode.messages[0].sender === '张三' && fmtNode.messages[0].text === '你好' && fmtNode.messages[0].userId === '10001' && fmtNode.messages[0].time === 100006);
 
 check('nodeText 清洗 CQ 字符串', nodeText({ message: '[CQ:image,file=x]' }) === '[媒体]');
+check(
+  'nodeText 解析转发内的卡片消息',
+  nodeText({
+    message: [{
+      type: 'json',
+      data: { data: JSON.stringify({ app: 'com.tencent.structmsg', meta: { news: { tag: '知乎', title: '测试文章', jumpUrl: 'https://zhuanlan.zhihu.com/p/1' } } }) }
+    }]
+  }) === '[卡片 知乎｜测试文章 https://zhuanlan.zhihu.com/p/1]'
+);
 
 // 4. 配置默认开关
 try {

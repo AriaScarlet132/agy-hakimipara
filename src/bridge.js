@@ -35,6 +35,7 @@ import { SENSITIVE_RE } from './sensitive.js';
 import { planV2Wait, pollV2Messages, looksLikeUnfinished, isSendToolName, didSendToolDeliver, shouldFallbackPrivateV2Reply } from './v2-wait.js';
 import { createReplyDecider, eligible, evidence, MODES as REPLY_DECIDER_MODES, OpenAIDecisions, ordinaryMessage } from './reply-decider.js';
 import { compactModelMessage, describeAge, sanitizeUntrustedText } from './qq-model-view.js';
+import { renderCardSegment } from './qq-share-card.js';
 import { safeFetchBuffer, looksLikeImageBuffer } from './safe-fetch.js';
 import { normalizeImageForModel, sniffImage } from './media-normalize.js';
 import { StickerState, explicitSticker, stickerHash, ownerStickerCommand } from './sticker-state.js';
@@ -1417,7 +1418,11 @@ async function segmentsToText(segments, options = {}) {
         out.push(replyText || '[引用消息]');
         break;
       }
-      case 'json': out.push('[卡片消息]'); break;
+      case 'json':
+      case 'xml':
+      case 'share':
+        out.push(renderCardSegment(seg) || '[卡片消息]');
+        break;
       case 'markdown': out.push(markdownText(seg)); break;
       case 'forward': {
         const fid = forwardIdFromData(d);
@@ -3462,7 +3467,10 @@ async function main() {
 
   // ── Bilibili 连接与增量监听运行时状态 ────────────────────────────────────
   cfg.bilibili = normalizeBiliConfig(cfg.bilibili);
-  const biliClient = createBiliClient({ dataDir: ROOT });
+  const biliClient = createBiliClient({
+    dataDir: ROOT,
+    ffmpegPath: process.env.FFMPEG_PATH || cfg.socialV2?.voice?.ffmpegPath || '',
+  });
   const biliRuntime = {
     running: false,
     busy: false,

@@ -9,6 +9,7 @@
 
 import { displaySegments, markdownText } from './qq-display-segments.js';
 import { truncateText } from './md-to-plain.js';
+import { renderCardSegment } from './qq-share-card.js';
 
 export function sanitizeForwardId(value) {
   const s = String(value ?? '').trim();
@@ -50,7 +51,10 @@ function segmentText(seg) {
     case 'file': return `[文件${d.name ?? ''}]`;
     case 'reply': return '[引用]';
     case 'forward': return '[转发]';
-    case 'json': return '[卡片消息]';
+    case 'json':
+    case 'xml':
+    case 'share':
+      return renderCardSegment(seg) || '[卡片消息]';
     default: return `[${seg.type ?? '未知'}]`;
   }
 }
