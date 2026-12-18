@@ -14,6 +14,7 @@ import { DailyDiary } from './daily-diary.js';
 import { MediaQueue } from './media-queue.js';
 import { CompanionAdmin } from './companion-admin.js';
 import { repeatWindow } from './companion-evaluation.js';
+import { detailWindow, withVideoSlot } from './video-detail.js';
 import { attachmentsOf, readAttachment, processAttachment, mediaCapabilities } from './qq-attachments.js';
 import { browserFiles, checkBrowser } from './browser-runtime.js';
 import { CompanionMemory, profileAction, revokeLightMemory, scrubRecalledMessage } from './companion-memory.js';
@@ -3540,7 +3541,7 @@ async function main() {
       const v = pick.video;
       const subPreview = v.subtitle?.lines?.length
         ? `【字幕节选 (${v.subtitle.lanDoc || v.subtitle.lan})】\n${v.subtitle.lines.slice(0, 25).join('\n')}`
-        : '【字幕】（无字幕轨道；如需细看画面可调用 bili_read_video 并传 visual="grid" 查看 3×3 九宫格雪碧图）';
+        : '【字幕】（无字幕轨道；可调用 bili_read_video 用 visual="grid" 预览，需核实时用 visual="detail" 加 startSec 细看）';
       const cmPreview = Array.isArray(v.comments) && v.comments.length
         ? `【热评参考】\n${v.comments.slice(0, 5).map((c, i) => `${i + 1}. [♥${c.like}] ${sanitizeUntrustedText(c.uname)}：${sanitizeUntrustedText(c.message)}`).join('\n')}`
         : '';
@@ -10147,9 +10148,11 @@ async function main() {
               const includeComments = url.searchParams.get('comments') !== '0';
               const maxSubtitleLines = Number(url.searchParams.get('maxSubLines')) || 120;
               const maxComments = Number(url.searchParams.get('maxComments')) || 10;
+              const sec = key => url.searchParams.has(key) ? Number(url.searchParams.get(key) || NaN) : undefined;
               const resVideo = await biliClient.readVideo(target, {
                 page,
                 visual,
+                startSec: sec('startSec'), endSec: sec('endSec'),
                 includeSubtitles,
                 includeComments,
                 maxSubtitleLines,
@@ -10630,15 +10633,24 @@ async function main() {
       const speech = body.speech === true;
       const songMode = String(body.songMode || 'clip');
       const start = Number(body.start ?? 0);
-      const job = mediaQueue.submit(key, { kind, refs: [row.id], fingerprint: [ref.tag, speech, songMode, start] },
+      let window;
+      if (body.startSec !== undefined || body.endSec !== undefined) {
+        if (kind !== 'video' || speech) fail('细看仅用于视频画面，转写请单独请求');
+        try { window = detailWindow(body.startSec, body.endSec); }
+        catch (err) { fail(err.message); }
+      }
+      const job = mediaQueue.submit(key, { kind, refs: [row.id], fingerprint: [ref.tag, speech, songMode, start, window] },
         async ({ check, signal }) => {
           const authorize = () => {
             check();
             if (!isCurrent() || !mediaAllowed(key, kind)) fail('会话权限已变更', 403);
           };
-          const buffer = await readAttachment({ scope: key, bot, source: row, ref, check: authorize, signal });
-          const result = await processAttachment({ buffer, kind, signal, speech, cfg: cfgMedia, songMode, start,
-            ffmpegPath: process.env.FFMPEG_PATH || cfg.socialV2?.voice?.ffmpegPath });
+          const processMedia = async () => {
+            const buffer = await readAttachment({ scope: key, bot, source: row, ref, check: authorize, signal });
+            return processAttachment({ buffer, kind, signal, speech, window, cfg: cfgMedia, songMode, start,
+              ffmpegPath: process.env.FFMPEG_PATH || cfg.socialV2?.voice?.ffmpegPath });
+          };
+          const result = kind === 'video' ? await withVideoSlot(processMedia) : await processMedia();
           authorize();
           return result;
         });
@@ -14060,7 +14072,7 @@ async function main() {
     const ageText = describeAge(newest.time, now);
     if (!ageText) return '';
     const { chatMin, silentMin } = timeSenseCfg();
-    const sender = String(newest.sender || '未知');
+    const sender = sanitizeUntrustedText(newest.sender || '未知');
     const ageMin = Math.max(0, Math.floor((now - Number(newest.time)) / 60000));
     const staleNow = ageMin >= chatMin;
     const tooOld = ageMin >= silentMin;
@@ -14259,7 +14271,7 @@ async function main() {
     const triggeredSeq = wakeReasonSeq(reason);
     const triggeredMsg = triggeredSeq ? findV2MessageBySeq(st, triggeredSeq) : null;
     const triggeredAgo = triggeredMsg ? describeAge(triggeredMsg.time, Date.now()) : '';
-    const triggeredLine = triggeredAgo ? `（触发这条是 ${triggeredAgo} 前发的${triggeredMsg?.sender ? `，来自「${triggeredMsg.sender}」` : ''}，不是刚刚）` : '';
+    const triggeredLine = triggeredAgo ? `（触发这条是 ${triggeredAgo} 前发的${triggeredMsg?.sender ? `，来自「${sanitizeUntrustedText(triggeredMsg.sender)}」` : ''}，不是刚刚）` : '';
     if (reason === 'bootstrap') {
       return `${base}【引导唤醒】你已接入 QQ 会话 ${key}。\n当前是二代仿真模式：你的文本输出不会自动发送到 QQ，所有发言必须通过工具完成。\n请先调用 qq_get_prompt 查看角色、推荐值、可用工具和状态；有待回应的消息先按首回复节奏处理，最后才用 qq_set_wake_config 设置你希望如何被唤醒。`;
     }

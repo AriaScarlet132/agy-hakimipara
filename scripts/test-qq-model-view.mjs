@@ -7,6 +7,8 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { compactModelMessage, compactModelData, serializeModelData, sanitizeUntrustedText } from '../src/qq-model-view.js';
+assert.equal(sanitizeUntrustedText('A\x06\x12\x04Name\x10\0'), 'A Name ');
+assert.equal(sanitizeUntrustedText('[引用 Name\0] @bot'), '[引用 Name ] @bot');
 import { renderCardSegment } from '../src/qq-share-card.js';
 import { parseCqCodeToSegments } from '../src/onebot-client.js';
 
@@ -402,6 +404,15 @@ test('MCP validates/forwards read watermarks and wait purposes against an isolat
     assert.equal(requests.at(-1).url, '/api/socialV2/media-job');
     assert.equal(requests.at(-1).token, common.token);
     assert.deepEqual(requests.at(-1).body, { key:common.key, action:'result', id:ref });
+    const clip = { startSec: 0, endSec: 1.5 };
+    await client.callTool({ name:'qq_media_job', arguments: { ...common, action:'read', messageId:'12', index:0, ...clip } });
+    assert.deepEqual(requests.at(-1).body, { key:common.key, action:'read', messageId:'12', index:0, ...clip });
+    await client.callTool({ name:'bili_read_video', arguments: { target:'av170001', visual:'detail', ...clip } });
+    const videoUrl = new URL(requests.at(-1).url, 'http://fixture');
+    assert.equal(videoUrl.pathname, '/api/bili/agent/video');
+    assert.equal(videoUrl.searchParams.get('visual'), 'detail');
+    assert.equal(videoUrl.searchParams.get('startSec'), '0');
+    assert.equal(videoUrl.searchParams.get('endSec'), '1.5');
     await client.callTool({ name:'bili_read_comments', arguments:{ thread:ref, limit:4 } });
     assert.equal(requests.at(-1).url, '/api/bili/agent/comments');
     assert.deepEqual(requests.at(-1).body, { key:common.key, thread:ref, limit:4 });

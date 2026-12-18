@@ -8,6 +8,7 @@ import { digest } from './companion-store.js';
 import { sanitizeUntrustedText } from './qq-model-view.js';
 import { resolveFfmpeg } from './voice-core.js';
 import { sniffImage, normalizeImageForModel } from './media-normalize.js';
+import { extractDetail } from './video-detail.js';
 import { safeFetchAttachment } from './safe-fetch.js';
 
 const run = promisify(execFile);
@@ -130,7 +131,7 @@ async function transcribe(dir, wav, cfg, signal) {
     partial: raw.segments.length > lines.length, untrusted_external_material: true };
 }
 
-export async function processAttachment({ buffer, kind, ffmpegPath, cfg = {}, signal, speech = false, songMode = 'clip', start = 0 }) {
+export async function processAttachment({ buffer, kind, ffmpegPath, cfg = {}, signal, speech = false, window, songMode = 'clip', start = 0 }) {
   const ffmpeg = resolveFfmpeg({ ffmpegPath });
   if (kind === 'picture') {
     const info = sniffImage(buffer);
@@ -147,7 +148,7 @@ export async function processAttachment({ buffer, kind, ffmpegPath, cfg = {}, si
     signal?.throwIfAborted();
     return run(ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', inspect ? 'info' : 'error', '-y',
       '-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,ogg,flac',
-      '-max_pixels', '16777216', '-threads', '2', '-ss', String(offset), '-t', String(length), '-i', file, ...args],
+      '-max_pixels', '16777216', '-threads', '1', '-filter_threads', '1', '-ss', String(offset), '-t', String(length), '-i', file, ...args],
     { cwd: dir, signal, windowsHide: true, timeout: 30_000, maxBuffer: MiB, env: workerEnv() });
   };
   try {
@@ -170,6 +171,7 @@ export async function processAttachment({ buffer, kind, ffmpegPath, cfg = {}, si
       if (result.toString('ascii', 0, 4) !== 'RIFF' || result.toString('ascii', 8, 12) !== 'WAVE') throw invalid('invalid_audio');
       return { buffer: result, mime: 'audio/wav', summary: { mode: songMode, start: full ? 0 : start, maxSeconds: full ? 240 : 30 } };
     }
+    if (window) return await extractDetail({ ffmpeg, file: input, window, signal });
     const grid = path.join(dir, 'grid.jpg');
     const vf = "select='isnan(prev_selected_t)+gte(t-prev_selected_t,6)',scale=320:260:force_original_aspect_ratio=decrease,"
       + 'showinfo,tile=3x3:padding=3:margin=3:color=white';

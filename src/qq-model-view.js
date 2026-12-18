@@ -75,7 +75,7 @@ export function sanitizeUntrustedText(value) {
   return String(value ?? '')
     .replace(/\u3010/g, '[')
     .replace(/\u3011/g, ']')
-    .replace(/[\r\n\u2028\u2029\u0085\u000b\u000c]+/g, ' ')
+    .replace(/[\x00-\x08\x0a-\x1f\x7f\u2028\u2029\u0085]+/g, ' ')
     .replace(/[\u200b-\u200f\u2060\ufeff]/g, '');
 }
 

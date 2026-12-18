@@ -14,6 +14,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { renderQrDataUrl } from './bili-qr.js';
+import { detailWindow, withVideoSlot } from './video-detail.js';
+import { biliDetail } from './bili-detail.js';
 import { CommentReader } from './bili-comments.js';
 import { sniffImage } from './media-normalize.js';
 import { resolveDataDir } from './runtime-paths.js';
@@ -1002,7 +1004,7 @@ export function createBiliClient({
   }
 
   // ── 安全下载受限体积媒体流 & FFmpeg 3×3 九宫格雪碧图提取 ─────────────────
-  async function fetchSafeBiliBytes(rawUrl, { referer = 'https://www.bilibili.com/', maxBytes = 20 * 1024 * 1024, rangeBytes = 0 } = {}) {
+  async function fetchSafeBiliBytes(rawUrl, { referer = 'https://www.bilibili.com/', maxBytes = 20 * 1024 * 1024, rangeBytes = 0, offset = 0, exact = false, signal } = {}) {
     const targetUrl = String(rawUrl || '').startsWith('//') ? `https:${rawUrl}` : String(rawUrl || '');
     const u = new URL(targetUrl);
     if (u.protocol !== 'https:' && u.protocol !== 'http:') {
@@ -1015,13 +1017,21 @@ export function createBiliClient({
     const headers = {
       'user-agent': DEFAULT_UA,
       referer,
-      ...(rangeBytes > 0 ? { range: `bytes=0-${rangeBytes - 1}` } : {}),
+      ...(rangeBytes > 0 ? { range: `bytes=${offset}-${offset + rangeBytes - 1}` } : {}),
     };
     await throttle();
     const res = await fetchImpl(u.href, {
       headers, redirect: 'error',
-      signal: AbortSignal.timeout(25_000),
+      signal: signal || AbortSignal.timeout(25_000),
     });
+    if (exact) {
+      const range = /^bytes (\d+)-(\d+)\/\d+$/.exec(res.headers.get('content-range') || '');
+      if (!res.body?.getReader || res.status !== 206 || !range ||
+          +range[1] !== offset || +range[2] !== offset + rangeBytes - 1) {
+        await res.body?.cancel?.();
+        throw new Error('媒体服务器未返回请求的分段');
+      }
+    }
     if (!res.ok && res.status !== 206) {
       throw new Error(`媒体拉取失败 HTTP ${res.status}`);
     }
@@ -1050,6 +1060,7 @@ export function createBiliClient({
     } finally {
       try { await reader.cancel(); } catch {}
     }
+    if (exact && total !== rangeBytes) throw new Error('视频分段不完整');
     return { buffer: Buffer.concat(chunks), contentType };
   }
 
@@ -1103,7 +1114,9 @@ export function createBiliClient({
               '-hide_banner',
               '-loglevel', 'error',
               '-y',
-              '-i', inMp4,
+              '-nostdin', '-threads', '1', '-filter_threads', '1', '-protocol_whitelist', 'file',
+              '-format_whitelist', 'mov,mp4,m4a,3gp,3g2,mj2', '-max_pixels', '9437184',
+              '-i', inMp4, '-threads', '1',
               '-vf', vf,
               '-frames:v', '1',
               '-q:v', '5',
@@ -1117,7 +1130,7 @@ export function createBiliClient({
                   mimeType: 'image/jpeg',
                   bytes: jpgBuf.length,
                   base64: jpgBuf.toString('base64'),
-                  note: `FFmpeg 3×3 九宫格画面抽帧（步长约 ${stepSec}s）`,
+                  note: `FFmpeg 3×3 九宫格预览（从开头约每 ${stepSec}s 抽帧，仅限前 18 MiB，可能不完整）`,
                 };
               }
             }
@@ -1186,9 +1199,14 @@ export function createBiliClient({
     includeSubtitles = true,
     includeComments = true,
     visual = 'none',
+    startSec, endSec,
     maxSubtitleLines = 120,
     maxComments = 10,
   } = {}) {
+    if (visual !== 'detail' && (startSec !== undefined || endSec !== undefined)) {
+      throw new Error('指定秒数时请使用 visual="detail"');
+    }
+    const window = visual === 'detail' ? detailWindow(startSec, endSec) : null;
     const resolvedText = await resolveShortUrlIfNeeded(rawInput);
     const idObj = parseVideoIdentifier(resolvedText);
     if (!idObj) {
@@ -1255,6 +1273,28 @@ export function createBiliClient({
       subtitle: null,
       comments: [],
     };
+
+    if (window) {
+      const ffmpeg = detectFfmpegBinary(ffmpegPath);
+      if (!ffmpeg || !wbiImg || !bvid || !cid) throw new Error('无法获得细看所需的视频信息或解码器');
+      if (desiredPage !== activePageNum) throw new Error('该分集不存在');
+      if (summary.durationSec && startSec >= summary.durationSec) throw new Error('起点超出分集时长');
+      summary.visual = await withVideoSlot(async () => {
+        const signal = AbortSignal.timeout(30_000);
+        const query = signWbi({ bvid, cid, qn: 64, fnval: 16, fourk: 0 }, wbiImg, now());
+        const play = await apiGetJson(`${API_ORIGIN}/x/player/wbi/playurl?${query}`, { cred, referer, signal });
+        if (play?.code !== 0) throw new Error('无法获取播放信息，请稍后再试');
+        return biliDetail({
+          videos: play.data?.dash?.video, window, ffmpeg, signal,
+          fetchRange: async (url, first, last) => (await fetchSafeBiliBytes(url, {
+            referer, signal, exact: true, offset: first, rangeBytes: last - first + 1, maxBytes: last - first + 1,
+          })).buffer,
+        });
+      });
+      summary.coverage = { ...summary.visual.coverage, subtitles: 0, comments: 0, cover: false };
+      summary.untrusted_external_material = true;
+      return summary;
+    }
 
     if (includeSubtitles && cid && wbiImg) {
       try {
@@ -1333,16 +1373,9 @@ export function createBiliClient({
 
     const normVisual = String(visual || 'none').toLowerCase();
     if (normVisual === 'grid' || (normVisual === 'auto' && !summary.subtitle)) {
-      summary.visual = await buildVideoVisual({
-        bvid,
-        cid,
-        durationSec: summary.durationSec,
-        coverUrl,
-        cred,
-        wbiImg,
-        referer,
-        mode: 'grid',
-      });
+      const opts = { bvid, cid, durationSec: summary.durationSec, coverUrl, cred, wbiImg, referer };
+      summary.visual = await withVideoSlot(() => buildVideoVisual(opts))
+        .catch(() => buildVideoVisual({ ...opts, mode: 'cover' }));
     } else if (normVisual === 'cover' || (normVisual === 'auto' && summary.subtitle)) {
       summary.visual = await buildVideoVisual({
         bvid,

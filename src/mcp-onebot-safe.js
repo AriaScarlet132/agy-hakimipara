@@ -1489,13 +1489,19 @@ if (cfg.socialV2?.tools?.sendSelfImage !== false) {
   );
 }
 
+const videoTimes = {
+  startSec: z.number().min(0).max(86400).optional().describe('仅细看视频时填。指定时间取一帧，单位秒，可带小数'),
+  endSec: z.number().min(0).max(86400).optional().describe('需要看动作时加结束秒数，跨度 0.25–12 秒，按时间顺序采样最多四帧'),
+};
+
 server.tool(
   'qq_media_job',
-  '在当前会话列出任务和可见附件。read 根据原始 messageId 和附件 index 读取视频、图片文件或主人提供的音频。可查进度、取消、取结果，或发送尚未投递的成品。视频可选本地转写。',
+  '在当前会话列出任务和可见附件。read 根据原始 messageId 和附件 index 读取视频、图片文件或主人提供的音频。可查进度、取消、取结果，或发送尚未投递的成品。视频默认预览前54秒。read 传 startSec 可细看指定时刻，加 endSec 看动作。转写另行请求。',
   {
     key: z.string(), token: z.string(), action: z.enum(['list', 'read', 'status', 'result', 'cancel', 'send']),
     id: z.string().uuid().optional(), messageId: z.union([z.string(), z.number()]).optional(),
     index: z.number().int().min(0).max(99).optional(), background: z.boolean().optional(), speech: z.boolean().optional(),
+    ...videoTimes,
     songMode: z.enum(['clip', 'cover', 'full']).optional(), start: z.number().int().min(0).max(3600).optional(),
   },
   async ({ token, ...args }) => {
@@ -1742,22 +1748,25 @@ server.tool(
 
 server.tool(
   'bili_read_video',
-  '读取 B 站视频的标题、UP主、统计、简介、官方/AI 中文字幕时间轴、热门评论，以及 FFmpeg 3×3 九宫格画面雪碧图或高清封面（只读）。当群友或主人在聊天/私信中发来 BV 号、av 号或 bilibili.com / b23.tv 链接时调用。默认 visual="auto" 会在视频无字幕时自动抽取 3×3 九宫格画面雪碧图（仅耗 1 张图 Token 即可看清分镜与硬字幕），有字幕时附带封面；也可显式传 visual="grid" 强制看九宫格画面。',
+  '读取 B 站视频的标题、UP主、统计、简介、官方/AI 中文字幕时间轴、热门评论，以及 FFmpeg 3×3 九宫格画面雪碧图或高清封面（只读）。当群友或主人在聊天/私信中发来 BV 号、av 号或 bilibili.com / b23.tv 链接时调用。默认 visual="auto" 会在视频无字幕时自动抽取 3×3 九宫格画面雪碧图（仅用于粗略预览），有字幕时附带封面；也可显式传 visual="grid" 强制预览。需辨认文字或动作时用 visual="detail" 指定秒数。',
   {
     target: z.string().describe('视频 BV 号（如 BV1xx411c7mD）、av 号或完整的 bilibili / b23.tv 视频链接（支持 ?p=2 指定分集）'),
     page: z.number().int().min(1).max(200).optional().describe('可选：多 P 视频的分集页码（默认取链接中的 ?p= 或第 1 集）'),
-    visual: z.enum(['auto', 'grid', 'cover', 'none']).optional().describe('画面视觉模式：auto（默认，无字幕自动抽 3×3 九宫格雪碧图，有字幕附封面）、grid（强制抽取 3×3 九宫格画面）、cover（仅封面）、none（纯文本最省流）'),
+    visual: z.enum(['auto', 'grid', 'cover', 'none', 'detail']).optional().describe('画面视觉模式：auto（默认，无字幕自动抽 3×3 九宫格雪碧图，有字幕附封面）、grid（强制抽取 3×3 九宫格画面）、cover（仅封面）、none（纯文本）、detail（必填 startSec，可选 endSec，细看时跳过字幕和评论）'),
+    ...videoTimes,
     includeSubtitles: z.boolean().optional().describe('是否拉取视频字幕，默认 true'),
     includeComments: z.boolean().optional().describe('是否拉取热门评论，默认 true'),
     maxSubLines: z.number().int().min(10).max(400).optional().describe('最多返回多少行字幕，默认 120'),
     maxComments: z.number().int().min(1).max(30).optional().describe('最多返回多少条热评，默认 10'),
   },
-  async ({ target, page, visual = 'auto', includeSubtitles = true, includeComments = true, maxSubLines = 120, maxComments = 10 }) => {
+  async ({ target, page, visual = 'auto', startSec, endSec, includeSubtitles = true, includeComments = true, maxSubLines = 120, maxComments = 10 }) => {
     try {
       const q = new URLSearchParams({
         target: String(target || ''),
         ...(page ? { page: String(page) } : {}),
         visual: String(visual || 'auto'),
+        ...(startSec !== undefined ? { startSec: String(startSec) } : {}),
+        ...(endSec !== undefined ? { endSec: String(endSec) } : {}),
         subtitles: includeSubtitles === false ? '0' : '1',
         comments: includeComments === false ? '0' : '1',
         maxSubLines: String(maxSubLines),
@@ -1773,6 +1782,7 @@ server.tool(
           mimeType: visualObj.mimeType,
           bytes: visualObj.bytes,
           note: visualObj.note,
+          source: visualObj.source,
         };
       }
       const content = [{ type: 'text', text: serializeModelData(textPayload) }];

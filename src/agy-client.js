@@ -1468,7 +1468,9 @@ export class AgyApiClient {
       cliArgs.push('--print-timeout', `${secs}s`);
     }
     // agy 的 --print/-p 显式绑定提示词参数，使用 --print=<text> 传递多行提示词
-    cliArgs.push(`--print=${promptForCli}`);
+    // argv cannot contain NUL. Protect the final boundary too, including
+    // restored history, quoted names and input outside the QQ model view.
+    cliArgs.push(`--print=${promptForCli.replace(/\0/g, ' ')}`);
 
     const stepTextByIndex = new Map();
     const emittedAssistantSteps = new Set();

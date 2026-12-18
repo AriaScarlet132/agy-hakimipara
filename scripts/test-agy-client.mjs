@@ -413,7 +413,7 @@ try {
     })();
     unwrap(await api2.sessions.prompt({
       sessionId: 'qq-group-100001',
-      content: [{ type: 'text', text: '继续聊' }],
+      content: [{ type: 'text', text: '继续\0聊\n[引用 名\0字]' }],
     }), 'sessions.prompt second');
     await muxDone2;
 
@@ -426,7 +426,7 @@ try {
     assert.equal(capturedLines[0].args.includes('--effort'), false, 'model with effort suffix must omit --effort');
     assert.ok(capturedLines[1].args.includes('--conversation'));
     assert.ok(capturedLines[1].args.includes('conv-test-001'));
-    assert.equal(capturedLines[1].promptText, '继续聊');
+    assert.equal(capturedLines[1].promptText, '继续 聊\n[引用 名 字]');
   });
 
   await test('unsuffixed model keeps --effort while suffixed model omits --effort', async () => {
