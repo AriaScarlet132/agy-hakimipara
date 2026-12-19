@@ -8,6 +8,7 @@ import { digest } from './companion-store.js';
 import { sanitizeUntrustedText } from './qq-model-view.js';
 import { resolveFfmpeg } from './voice-core.js';
 import { sniffImage, normalizeImageForModel } from './media-normalize.js';
+import { prepareQQVideo } from './qq-video-range.js';
 import { extractDetail } from './video-detail.js';
 import { safeFetchAttachment } from './safe-fetch.js';
 
@@ -38,7 +39,7 @@ export function attachmentsOf(segments) {
   }).slice(0, 8);
 }
 
-export function matchAttachment(scope, source, index, tag, msg) {
+export function matchAttachment(scope, source, index, tag, msg, allowVideoRanges = false) {
   const [kind, peer] = scope.split(':');
   if (msg?.recalled || msg?.is_recalled || !source || !source.observed || source.recovered || source.suppressed || source.scope !== scope
       || String(msg?.message_id) !== source.id || String(msg?.sender?.user_id ?? msg?.user_id) !== source.author
@@ -49,18 +50,19 @@ export function matchAttachment(scope, source, index, tag, msg) {
   }
   const item = attachmentsOf(msg.message).find(a => a.index === index && a.tag === tag);
   if (!item) throw invalid('source_mismatch');
-  if (item.bytes > caps[item.kind]) throw invalid('file_too_large');
+  const canSeek = allowVideoRanges && item.kind === 'video' && Number.isSafeInteger(item.bytes) && item.bytes <= 512 * MiB;
+  if (!canSeek && item.bytes > caps[item.kind]) throw invalid('file_too_large');
   return { ...item, data: msg.message[index].data };
 }
 
 // Resolve every URL via a fresh, same-sender gateway read. File paths and URLs
 // supplied in tool arguments are never used, even on lookup failure.
-export async function readAttachment({ bot, scope, source, ref, check, signal, download = safeFetchAttachment }) {
+export async function readAttachment({ bot, scope, source, ref, check, signal, allowVideoRanges = false, download = safeFetchAttachment }) {
   let previous = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     check();
     const msg = await bot.getMessage(source.id, { timeoutMs: 7000 });
-    const item = matchAttachment(scope, source, ref.index, ref.tag, msg);
+    const item = matchAttachment(scope, source, ref.index, ref.tag, msg, allowVideoRanges);
     check();
     const d = item.data;
     const file = String(d.file_id || d.id || '');
@@ -75,12 +77,37 @@ export async function readAttachment({ bot, scope, source, ref, check, signal, d
     previous = url;
     check();
     try {
+      if (allowVideoRanges && item.kind === 'video' && item.bytes > caps.video) {
+        // Validate the first range while an expired gateway URL can still
+        // be refreshed. Subsequent reads must use this same URL and size.
+        let head = await download(url, MiB, signal, { start: 0, end: MiB - 1, total: item.bytes });
+        check();
+        return { size: item.bytes, async read(start, end) {
+          check();
+          if (head && start === 0 && end === MiB - 1) {
+            const part = head;
+            head = null;
+            return part;
+          }
+          const part = await download(url, end - start + 1, signal, { start, end, total: item.bytes })
+            .catch(error => {
+              signal?.throwIfAborted();
+              throw error.publicReason ? error : invalid('QQ 视频分段下载失败');
+            });
+          check();
+          return part;
+        } };
+      }
       const buffer = await download(url, caps[item.kind], signal);
       check();
       if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > caps[item.kind]) throw invalid('file_too_large');
       return buffer;
     } catch (error) {
-      if (attempt || !error.refreshable) throw error;
+      if (attempt || !error.refreshable) {
+        signal?.throwIfAborted();
+        if (error.publicReason) throw error;
+        throw invalid(error.code === 'MEDIA_TOO_LARGE' ? 'file_too_large' : 'QQ 附件下载失败');
+      }
     }
   }
   throw invalid('link_unavailable');
@@ -140,7 +167,9 @@ export async function processAttachment({ buffer, kind, ffmpegPath, cfg = {}, si
     if (!normalized.ok) throw invalid('image_unavailable');
     return { mime: normalized.mimeType, buffer: normalized.buffer, summary: { note: normalized.note || '', picture: true } };
   }
-  if (!['video', 'song'].includes(kind) || !validStream(buffer)) throw invalid('invalid_stream');
+  const ranged = kind === 'video' && !Buffer.isBuffer(buffer) && typeof buffer?.read === 'function';
+  if (!ranged && (!['video', 'song'].includes(kind) || !validStream(buffer))) throw invalid('invalid_stream');
+  if (ranged && speech) throw invalid('超过 40 MiB 的视频只支持画面，请关闭转写');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-watch-'));
   const input = path.join(dir, 'original.bin');
   const wav = path.join(dir, 'audio.wav');
@@ -152,6 +181,13 @@ export async function processAttachment({ buffer, kind, ffmpegPath, cfg = {}, si
     { cwd: dir, signal, windowsHide: true, timeout: 30_000, maxBuffer: MiB, env: workerEnv() });
   };
   try {
+    if (ranged) {
+      const meta = await prepareQQVideo({ source: buffer, input, window, ffmpeg, signal, env: workerEnv() });
+      const result = await extractDetail({ ffmpeg, file: input, window: window ||
+        { startSec: 0, endSec: Math.min(12, Math.max(0.25, meta.durationSec - 0.1)) }, signal });
+      Object.assign(result.summary.coverage, meta);
+      return result;
+    }
     fs.writeFileSync(input, buffer);
     if (kind === 'song') {
       if (!Number.isInteger(start) || start < 0 || start > 3600 || !['clip', 'cover', 'full'].includes(songMode)) throw invalid('invalid_song_request');

@@ -37,7 +37,7 @@ import { planV2Wait, pollV2Messages, looksLikeUnfinished, isSendToolName, didSen
 import { createReplyDecider, eligible, evidence, MODES as REPLY_DECIDER_MODES, OpenAIDecisions, ordinaryMessage } from './reply-decider.js';
 import { compactModelMessage, describeAge, sanitizeUntrustedText } from './qq-model-view.js';
 import { renderCardSegment } from './qq-share-card.js';
-import { safeFetchBuffer, looksLikeImageBuffer } from './safe-fetch.js';
+import { safeFetchBuffer, fetchQQImage, looksLikeImageBuffer } from './safe-fetch.js';
 import { normalizeImageForModel, sniffImage } from './media-normalize.js';
 import { StickerState, explicitSticker, stickerHash, ownerStickerCommand } from './sticker-state.js';
 import { StickerVectors } from './sticker-vectors.js';
@@ -10646,7 +10646,7 @@ async function main() {
             if (!isCurrent() || !mediaAllowed(key, kind)) fail('会话权限已变更', 403);
           };
           const processMedia = async () => {
-            const buffer = await readAttachment({ scope: key, bot, source: row, ref, check: authorize, signal });
+            const buffer = await readAttachment({ scope: key, bot, source: row, ref, check: authorize, signal, allowVideoRanges: kind === 'video' });
             return processAttachment({ buffer, kind, signal, speech, window, cfg: cfgMedia, songMode, start,
               ffmpegPath: process.env.FFMPEG_PATH || cfg.socialV2?.voice?.ffmpegPath });
           };
@@ -11238,12 +11238,12 @@ async function main() {
     const tryUrls = async () => {
       for (const url of urls) {
         try {
-          const fetched = await safeFetchBuffer(url, MAX_MEDIA_BYTES, { allowPorts: MEDIA_FETCH_ALLOW_PORTS });
+          const fetched = await fetchQQImage(url, MAX_MEDIA_BYTES, { allowPorts: MEDIA_FETCH_ALLOW_PORTS });
           const accepted = acceptImageBuffer(fetched.buffer, `${label} URL `);
-          if (accepted) return { ...accepted, mimeType: accepted.mimeType || mimeFromUrl(url) };
-          failures.push(`${url} 不是有效图片`);
+          if (accepted) return { ...accepted, thumbnail: fetched.thumbnail, mimeType: accepted.mimeType || mimeFromUrl(url) };
+          failures.push('无效图片');
         } catch (error) {
-          failures.push(`${url}: ${error?.message ?? error}`);
+          failures.push(error?.code || 'image_fetch_failed');
         }
       }
       return null;
@@ -11267,9 +11267,9 @@ async function main() {
         }
         if (obj.url) {
           try {
-            const fetched = await safeFetchBuffer(String(obj.url), MAX_MEDIA_BYTES, { allowPorts: MEDIA_FETCH_ALLOW_PORTS });
+            const fetched = await fetchQQImage(String(obj.url), MAX_MEDIA_BYTES, { allowPorts: MEDIA_FETCH_ALLOW_PORTS });
             const accepted = acceptImageBuffer(fetched.buffer, 'get_image URL 图片');
-            if (accepted) return { ...accepted, mimeType: accepted.mimeType || mimeFromUrl(obj.url) };
+            if (accepted) return { ...accepted, thumbnail: fetched.thumbnail, mimeType: accepted.mimeType || mimeFromUrl(obj.url) };
           } catch (error) {
             failures.push(`get_image url: ${error?.message ?? error}`);
           }
@@ -11366,7 +11366,7 @@ async function main() {
             continue;
           }
           totalBytes += prep.buffer.length;
-          parts.push({ type: 'text', text: label });
+          parts.push({ type: 'text', text: img.thumbnail ? label + '（原图超限，已用 QQ 缩略图）' : label });
           if (prep.note) parts.push({ type: 'text', text: `（${prep.note}）` });
           parts.push({ type: 'image', mediaType: prep.mimeType, data: prep.buffer.toString('base64'), name: `qq-${sticker ? 'sticker' : 'image'}-${index}.${(prep.mimeType || 'image/jpeg').split('/')[1]}` });
         } else if (prep && !prep.ok) {
@@ -11436,7 +11436,7 @@ async function main() {
             ...base,
             mimeType: prep.mimeType,
             data: prep.buffer.toString('base64'),
-            text: prep.note ? `（${prep.note}）` : ''
+            text: [img.thumbnail ? '原图超限，已用 QQ 缩略图' : '', prep.note].filter(Boolean).join(' ')
           };
           out.push(output);
           onViewed?.(media, img.buffer, output);

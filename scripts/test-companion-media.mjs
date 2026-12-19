@@ -286,3 +286,40 @@ test('transcript segments are only in the detailed result, never in list, status
   }
   assert.equal(queue.result(group, request.id).result.transcript.segments[0].text, words);
 });
+
+test('QQ image fallback and bounded video ranges keep the URL and byte checks', async t => {
+  const api = await import('../src/safe-fetch.js?qq-fixture');
+  const url = 'https://multimedia.nt.qq.com.cn/download?appid=1&spec=0&rkey=fixture';
+  const calls = [];
+  const png = Buffer.from('89504e470d0a1a0a00000000', 'hex');
+  t.mock.method(dns.promises, 'lookup', async () => [{address:'1.1.1.1',family:4}]);
+  t.mock.method(https, 'request', (options, connected) => {
+    const obj = () => Object.assign(new EventEmitter(), { destroy() { this.destroyed = true; } });
+    const req = obj();
+    req.end = () => {
+      calls.push(options);
+      const range = options.headers.range;
+      const res = Object.assign(obj(), { statusCode: range ? 206 : 200, headers: range
+        ? { 'content-range': 'bytes 0-11/99' }
+        : { 'content-length': options.path.includes('spec=720') ? '12' : '99' } });
+      connected(res);
+      if (!res.destroyed) { res.emit('data', png); res.emit('end'); }
+    };
+    return req;
+  });
+  const result = await api.fetchQQImage(url, 16);
+  assert.equal(result.thumbnail, true);
+  assert.deepEqual(result.buffer, png);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].path, '/download?appid=1&spec=720&rkey=fixture');
+  await assert.rejects(api.fetchQQImage('https://example.org/download?spec=0',16), /超过/);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(await api.safeFetchAttachment(url,12,undefined,{start:0,end:11,total:99}), png);
+  assert.equal(calls.at(-1).headers.range, 'bytes=0-11');
+  await assert.rejects(api.safeFetchAttachment(url,12,undefined,{start:1,end:12,total:99}), /不匹配/);
+  await assert.rejects(api.safeFetchAttachment(url,12,undefined,{start:0,end:12,total:99}), /范围/);
+  for(const bad of [url.replace('https:', 'http:'),url.replace('/download','/other'),
+      url.replace('.cn/', '.cn.evil.example/'),url.replace('.cn/', '.cn:444/')]) {
+    await assert.rejects(api.safeFetchAttachment(bad, 16), /不支持/);
+  }
+});

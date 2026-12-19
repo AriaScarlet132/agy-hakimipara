@@ -256,7 +256,7 @@ function validateLimit(value, name) {
  * 返回 `{ok:true,result}` 或 `{ok:false,error,retryable}`；retryable 只标记网络层失败
  * （连接失败/超时/正文中断），大小与图片签名等策略性拒绝不重试。
  */
-function attemptOnce(url, address, limit, binary, budgetMs, signal) {
+function attemptOnce(url, address, limit, binary, budgetMs, signal, range) {
   return new Promise((resolve) => {
     let settled = false;
     let req;
@@ -293,6 +293,7 @@ function attemptOnce(url, address, limit, binary, budgetMs, signal) {
         method: 'GET',
         headers: {
           host: url.host,
+          ...(range ? { range: 'bytes=' + range.start + '-' + range.end } : {}),
           'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36',
           accept: binary ? 'image/*,*/*;q=0.8' : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'accept-language': 'zh-CN,zh;q=0.9',
@@ -315,6 +316,17 @@ function attemptOnce(url, address, limit, binary, budgetMs, signal) {
           res.destroy();
           return;
         }
+        if (range && statusCode >= 200 && statusCode < 300 &&
+            (statusCode !== 206 || res.headers?.['content-range'] !== 'bytes ' + range.start + '-' + range.end + '/' + range.total)) {
+          fail(Object.assign(new Error('QQ 视频分段不匹配'), { publicReason: '视频服务器不支持精确分段' }), false);
+          res.destroy();
+          return;
+        }
+        const tooLarge = () => {
+          fail(Object.assign(new Error('图片超过大小限制（' + limit + ' 字节）'), { code: 'MEDIA_TOO_LARGE' }), false);
+          res.destroy();
+        };
+        if (binary && Number(res.headers?.['content-length']) > limit) return tooLarge();
         const chunks = [];
         const decoder = binary ? null : new StringDecoder('utf8');
         let size = 0;
@@ -332,11 +344,7 @@ function attemptOnce(url, address, limit, binary, budgetMs, signal) {
           if (settled) return;
           if (!binary) { appendText(decoder.write(chunk)); return; }
           size += chunk.length;
-          if (size > limit) {
-            fail(new Error(`图片超过大小限制（${limit} 字节）`), false);
-            res.destroy();
-            return;
-          }
+          if (size > limit) return tooLarge();
           chunks.push(chunk);
         });
         res.on('end', () => {
@@ -371,7 +379,7 @@ function attemptOnce(url, address, limit, binary, budgetMs, signal) {
  * 而「第一个地址是坏的 IPv6」不会再白等 20 秒。
  * 所有地址都失败时抛最后一个错误（保留原始错误文案，便于日志排查）。
  */
-async function requestOnce(url, addresses, limit, binary = false, signal) {
+async function requestOnce(url, addresses, limit, binary = false, signal, range) {
   const list = (Array.isArray(addresses) ? addresses : [addresses]).filter(Boolean);
   if (!list.length) throw new Error(`没有可用地址：${url.hostname}`);
   const deadline = Date.now() + REQUEST_TIMEOUT_MS;
@@ -383,7 +391,7 @@ async function requestOnce(url, addresses, limit, binary = false, signal) {
     const budget = list.length === 1
       ? REQUEST_TIMEOUT_MS
       : Math.min(ATTEMPT_TIMEOUT_MS, remaining);
-    const outcome = await attemptOnce(url, list[i], limit, binary, budget, signal);
+    const outcome = await attemptOnce(url, list[i], limit, binary, budget, signal, range);
     if (outcome.ok) return outcome.result;
     lastError = outcome.error;
     if (!outcome.retryable) throw outcome.error;
@@ -457,7 +465,11 @@ export async function safeFetchBuffer(urlString, maxBytes = 8 * 1024 * 1024, opt
 
 // Attachments have a separate binary reader so generic image callers never
 // accept arbitrary files. Verify each redirect and keep DNS pinning per hop.
-export async function safeFetchAttachment(raw, maxBytes, signal) {
+export async function safeFetchAttachment(raw, maxBytes, signal, range) {
+  if (range && (![range.start, range.end, range.total].every(Number.isSafeInteger) ||
+      range.start < 0 || range.end >= range.total || range.end - range.start + 1 !== maxBytes)) {
+    throw new Error('无效的附件范围');
+  }
   validateLimit(maxBytes, 'maxBytes');
   if (maxBytes > 40 * 1024 * 1024) throw new Error('附件超过大小限制');
   let next = String(raw);
@@ -465,20 +477,40 @@ export async function safeFetchAttachment(raw, maxBytes, signal) {
     signal?.throwIfAborted();
     const candidate = new URL(next);
     if (!/^https?:$/.test(candidate.protocol) || candidate.username || candidate.password
-        || !/(^|\.)(qq\.com|qpic\.cn|gtimg\.cn|gtimg\.com|qqmail\.com)$/i.test(candidate.hostname)) {
+        || (!/(^|\.)(qq\.com|qpic\.cn|gtimg\.cn|gtimg\.com|qqmail\.com)$/i.test(candidate.hostname)
+          && !isQQDownload(candidate))) {
       throw new Error('不支持的 QQ 附件地址');
     }
     const { url, addresses } = await validateFetchUrl(next, { allowPorts: [80, 443, 8080, 8443] });
-    const result = await requestOnce(url, addresses, maxBytes, true, signal);
+    const result = await requestOnce(url, addresses, maxBytes, true, signal, range);
     signal?.throwIfAborted();
     if (REDIRECT_STATUSES.has(result.statusCode) && result.redirect) {
       next = new URL(result.redirect, url).href;
       continue;
     }
-    if (result.statusCode !== 200) {
+    if (result.statusCode !== (range ? 206 : 200) || (range && result.buffer?.length !== maxBytes)) {
       throw Object.assign(new Error('附件读取失败'), { refreshable: [400, 401, 403, 404, 410].includes(result.statusCode) });
     }
     return result.buffer;
   }
   throw new Error('附件跳转过多');
+}
+
+function isQQDownload(url) {
+  return url.origin === 'https://multimedia.nt.qq.com.cn' && url.pathname === '/download'
+    && !url.username && !url.password;
+}
+
+// Only QQ's image endpoint understands spec=720. Keep the original byte,
+// DNS, redirect and image-signature checks for the smaller representation.
+export async function fetchQQImage(raw, maxBytes, opts) {
+  try {
+    return await safeFetchBuffer(raw, maxBytes, opts);
+  } catch (error) {
+    if (error?.code !== 'MEDIA_TOO_LARGE') throw error;
+    const url = new URL(raw);
+    if (!isQQDownload(url) || url.searchParams.get('spec') !== '0') throw error;
+    url.searchParams.set('spec', '720');
+    return { ...await safeFetchBuffer(url.href, maxBytes, opts), thumbnail: true };
+  }
 }

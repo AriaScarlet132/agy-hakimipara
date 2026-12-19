@@ -1496,7 +1496,7 @@ const videoTimes = {
 
 server.tool(
   'qq_media_job',
-  '在当前会话列出任务和可见附件。read 根据原始 messageId 和附件 index 读取视频、图片文件或主人提供的音频。可查进度、取消、取结果，或发送尚未投递的成品。视频默认预览前54秒。read 传 startSec 可细看指定时刻，加 endSec 看动作。转写另行请求。',
+  '在当前会话列出任务和可见附件。read 根据原始 messageId 和附件 index 读取视频、图片文件或主人提供的音频。可查进度、取消、取结果，或发送尚未投递的成品。普通视频默认预览前54秒，40–512 MiB 的 MP4 分段预览前12秒且不转写。read 传 startSec 可细看指定时刻，加 endSec 看动作。转写另行请求。',
   {
     key: z.string(), token: z.string(), action: z.enum(['list', 'read', 'status', 'result', 'cancel', 'send']),
     id: z.string().uuid().optional(), messageId: z.union([z.string(), z.number()]).optional(),
